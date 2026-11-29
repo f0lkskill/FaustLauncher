@@ -8,7 +8,7 @@
 2. **暴露 JS API**（``BuildApi``）：前端每 150ms 轮询 ``poll()`` 取事件队列。
 
 与原 Tk 版的差异（按需求）：
-  · **取消"版本信息地址"配置** —— 上传统一走服务端业务路由 ``/api/version/add``
+  · **取消"版本信息地址"配置** —— 上传统一走私有配置里的版本发布业务路由
     （带发布令牌，服务端只插入一条版本，不再回传整份笔记）；界面上不再有输入框；
   · 上传发布有**真实进度条**：蓝奏云 ``UploadFile`` 自带 ``progress_callback``（真百分比），
     版本信息上传则是阶段式进度（业务路由是单次 POST，拿不到字节级进度）。
@@ -70,7 +70,7 @@ BUILD_STEPS = [
 
 # --------------------------------------------------------------------------- 上传版本信息
 def upload_version_info(version, download_url: str = "", log=None) -> bool:
-    """提交新版本到服务端业务路由 ``/api/version/add``（不再回传整份笔记）。
+    """提交新版本到私有配置里的 ``version_add`` 业务路由（不再回传整份笔记）。
 
     服务端负责在锁内读取 ``FaustLauncher.version_info``、插入一条版本记录并写回，
     因此历史版本不会被本地旧缓存覆盖；版本号重复时服务端幂等返回。
@@ -85,7 +85,7 @@ def upload_version_info(version, download_url: str = "", log=None) -> bool:
         # 版本信息改走服务端业务路由：只提交“新增一条版本”，不再回传整份笔记。
         # 重复版本由服务端判定并幂等返回，历史版本不会被覆盖。
         log(f"· 提交版本信息 {version} …\n")
-        result = post_publish("/api/version/add", {
+        result = post_publish("version_add", {
             "version": version,
             "url": download_url or "",
             "description": "",

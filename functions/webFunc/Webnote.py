@@ -31,7 +31,6 @@ CACHE_DIR = os.path.join(_PROJECT_ROOT, "cache", "webnote")
 DEFAULT_BASES = (
     "https://folkskill.pythonanywhere.com/note/{key}",
 )
-DEFAULT_UPDATE_URL = "https://folkskill.pythonanywhere.com/api/note/write"
 
 CONNECT_TIMEOUT = 15
 READ_TIMEOUT = 15
@@ -54,7 +53,7 @@ _HEADERS = {
 }
 
 # 写笔记令牌：只存在于维护者本机/发布环境，绝不随客户端发布。
-# 服务端 /update/ 已改为强制鉴权：没有令牌一律 403。
+# 服务端写入口已改为强制鉴权：没有令牌一律 403。
 _NOTE_WRITE_TOKEN_FILE = os.path.join(_PROJECT_ROOT, "config", "note_write_token.key")
 
 
@@ -86,16 +85,31 @@ def get_note_bases():
         bases = []
     return bases or list(DEFAULT_BASES)
 
-def get_update_url():
-    """返回版本信息接口的 URL，配置里没有则用内置地址。"""
+def _publish_route(name):
+    """从私有配置读取业务发布路由，源码里不再硬编码这些路径。"""
     try:
         from functions.base.web_config import get_web_config
-        url = (get_web_config() or {}).get("webnote_update_url")
-        if isinstance(url, str) and url.strip():
-            return url.strip()
+        routes = (get_web_config() or {}).get("publish_routes")
+        if isinstance(routes, dict):
+            path = routes.get(name)
+            if isinstance(path, str) and path.strip():
+                return path.strip()
     except Exception:
         pass
-    return DEFAULT_UPDATE_URL
+    return ""
+
+
+def get_update_url():
+    """写笔记 URL 由 api_base + 私有配置里的 note_write 路由拼出。"""
+    try:
+        from functions.base.web_config import get_api_base
+        path = _publish_route("note_write")
+        base = get_api_base()
+        if path and base:
+            return base.rstrip("/") + path
+    except Exception:
+        pass
+    return ""
 
 def _build_url(template, key):
     """把笔记 key 填进 URL 模板；模板没有 ``{key}`` 占位时直接拼到末尾。"""
@@ -466,8 +480,8 @@ def parse_write_response(r):
 def write_note(key, value, update_url=None):
     """把一段文本写回云端笔记（仅维护者，必须配置写令牌）。
 
-    服务端写入口 ``/api/note/write``（兼容保留 ``/update/``）已关闭匿名写入并移除
-    GET 写：这里只用 POST + ``Authorization: Bearer`` 头传令牌，令牌不进 URL、不进日志。
+    服务端写入路由由私有配置提供，已关闭匿名写入并移除 GET 写：
+    这里只用 POST + ``Authorization: Bearer`` 头传令牌，令牌不进 URL、不进日志。
     没配置令牌时直接本地失败，不发任何请求。
 
     Args:
@@ -525,21 +539,33 @@ def note_write_token():
     return _note_write_token()
 
 
-def publish_url(path):
-    """根据当前写入地址推导同主机的业务发布路由 URL。"""
-    url = get_update_url().rstrip("/")
-    marker = "/api/"
-    base = url.split(marker, 1)[0] if marker in url else url.rsplit("/", 1)[0]
-    return base + (path if path.startswith("/") else "/" + path)
+def publish_url(name):
+    """从私有配置拼出业务发布路由 URL（name 是配置里的逻辑名）。"""
+    path = _publish_route(name)
+    if not path:
+        return ""
+    try:
+        from functions.base.web_config import get_api_base
+        base = get_api_base()
+    except Exception:
+        base = ""
+    if not base:
+        return ""
+    if not path.startswith("/"):
+        path = "/" + path
+    return base.rstrip("/") + path
 
 
-def post_publish(path, payload, timeout=60):
+def post_publish(name, payload, timeout=60):
     """向业务发布路由提交 JSON（带 Bearer 令牌），返回与 write_note 同结构的结果。"""
     token = _note_write_token()
     if len(token) < 16:
         return {"status": 0, "method": "", "req_id": None,
                 "error": "未配置 NOTE_WRITE_TOKEN（环境变量或 config/note_write_token.key），已拒绝发布"}
-    url = publish_url(path)
+    url = publish_url(name)
+    if not url:
+        return {"status": 0, "method": "", "req_id": None,
+                "error": f"私有配置缺少 publish_routes.{name}，已拒绝发布"}
     headers = dict(_HEADERS)
     headers["Authorization"] = "Bearer " + token
     headers["Content-Type"] = "application/json"
@@ -561,12 +587,12 @@ def post_publish(path, payload, timeout=60):
                             out[k] = info[k]
                 return out
             last_err = str(info.get("error"))
-            print(f"[Cloud] {path} 发布失败: {last_err} ({cost:.2f}s)")
+            print(f"[Cloud] {name} 发布失败: {last_err} ({cost:.2f}s)")
             break
         except Exception as e:
             cost = time.time() - t0
             last_err = f"{type(e).__name__}: {str(e)[:140]}"
-            print(f"[Cloud] {path} 发布第 {attempt} 次失败: {last_err} ({cost:.2f}s)")
+            print(f"[Cloud] {name} 发布第 {attempt} 次失败: {last_err} ({cost:.2f}s)")
             if attempt == 1 and _is_conn_error(e):
                 time.sleep(0.4)
                 continue
