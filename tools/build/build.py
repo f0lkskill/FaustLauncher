@@ -399,7 +399,8 @@ class BuildApi(WindowChromeBridge):
             pass
         try:
             shutil.copytree("config", f"build_{vi}/config", dirs_exist_ok=True,
-                            ignore=shutil.ignore_patterns("web_config.json"))
+                            ignore=shutil.ignore_patterns(
+                                "web_config.json", "*.key", "*.env", ".env"))
         except Exception as exc:  # noqa: BLE001
             self._fail(6, f"复制 config 失败：{exc}")
             self._building = False
