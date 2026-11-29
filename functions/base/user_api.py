@@ -17,6 +17,7 @@ DEFAULT_API_BASE = "https://folkskill.pythonanywhere.com"
 CONNECT_TIMEOUT = 10
 READ_TIMEOUT = 20
 _SESSION_FILE = "session.json"
+_DEVICE_TOKEN_FILE = "device_token.json"
 _LOGIN_COOKIES = ("login_user", "login_sig")
 _AVATAR_CACHE_DIR_NAME = "avatar_cache"
 _AVATAR_MANIFEST_NAME = "manifest.json"
@@ -34,6 +35,34 @@ def user_data_dir() -> str:
 def session_file() -> str:
     """session文件相关处理。"""
     return os.path.join(user_data_dir(), _SESSION_FILE)
+
+def device_token_file() -> str:
+    """设备令牌文件：每个安装一份，绝不随账号/头像一起同步。"""
+    return os.path.join(user_data_dir(), _DEVICE_TOKEN_FILE)
+
+
+def _load_device_token() -> str:
+    """读取（或首次生成）本机设备令牌；发帖/工坊/成就等写入都必须带它。"""
+    token = ""
+    try:
+        data = read_json(device_token_file())
+        if isinstance(data, dict):
+            token = str(data.get("token") or "").strip()
+    except Exception:
+        pass
+    if len(token) < 16:
+        token = os.urandom(32).hex()
+        _save_device_token(token)
+    return token
+
+
+def _save_device_token(token: str) -> None:
+    try:
+        os.makedirs(user_data_dir(), exist_ok=True)
+        write_json(device_token_file(), {"token": str(token or "")})
+    except Exception:
+        pass
+
 
 def api_base() -> str:
     """apibase相关处理。"""
@@ -157,6 +186,7 @@ def _get_session():
             session.headers.update({
                 "User-Agent": "FaustLauncher-Client/1.0",
                 "Accept": "application/json",
+                "X-Device-Token": _load_device_token(),
             })
             _restore_cookies(session, base)
             _session = session
@@ -193,6 +223,10 @@ def _request(method: str, path: str, payload: dict | None = None,
         print(f"[UserAPI] {label} -> {status} 成功 ({cost:.2f}s)")
         if keep_cookies:
             _save_cookies(session)
+            device_token = str(data.get("device_token") or "").strip()
+            if len(device_token) >= 16:
+                _save_device_token(device_token)
+                session.headers["X-Device-Token"] = device_token
         return {"ok": True, "data": data, "error": "", "status": status, "offline": False}
 
     msg = str(data.get("msg") or data.get("error") or "").strip()
