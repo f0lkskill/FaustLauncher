@@ -28,6 +28,25 @@ _avatar_lock = threading.RLock()
 _session = None
 _session_base = ""
 
+
+def api_path(name: str, **parts) -> str:
+    """从私有 web_config.json 读取 API 路由，源码里不再硬编码路径。"""
+    try:
+        from functions.base.web_config import get_web_config
+        routes = (get_web_config() or {}).get("routes") or {}
+    except Exception:
+        routes = {}
+    path = str(routes.get(name) or "").strip()
+    if not path.startswith("/"):
+        return ""
+    if parts:
+        try:
+            return path.format(**parts)
+        except Exception:
+            return ""
+    return path
+
+
 def user_data_dir() -> str:
     """返回启动器用户数据目录，与设置、登录态和头像缓存共用。"""
     return get_launcher_user_dir()
@@ -85,23 +104,26 @@ def mask_uid(uid) -> str:
         return head + "•" * rest
     return head + "•" * (rest - 2) + text[-2:]
 
-_PATH_ACTIONS = {
-    "/api/register": "注册",
-    "/api/login": "登录",
-    "/api/logout": "退出",
-    "/api/me": "读取用户信息",
-    "/api/me/skins": "上报皮肤信息",
-    "/api/me/name": "上报昵称",
-    "/api/me/achievements": "上报成就 (用户信息路径)",
-    "/api/achievements/overwrite": "上报成就 (覆写)",
-    "/api/me/playtime": "上报游玩时长",
-    "/api/achievements/add": "上报成就 (单条添加)",
-    "/api/leaderboard": "读取排行榜信息",
-    "/api/download": "上报资源下载数据",
+_PATH_LABELS = {
+    "register": "注册",
+    "login": "登录",
+    "logout": "退出",
+    "me": "读取用户信息",
+    "me_skins": "上报皮肤信息",
+    "me_name": "上报昵称",
+    "me_achievements": "上报成就 (用户信息路径)",
+    "achievements_overwrite": "上报成就 (覆写)",
+    "me_playtime": "上报游玩时长",
+    "achievements_add": "上报成就 (单条添加)",
+    "leaderboard": "读取排行榜信息",
+    "download": "上报资源下载数据",
 }
-_PATH_ACTION_PREFIXES = (
-    ("/api/user/", "读取用户信息"),
-    ("/api/profile/", "读取用户主页信息"),
+_PATH_ACTIONS = {api_path(k): v for k, v in _PATH_LABELS.items() if api_path(k)}
+_PATH_ACTION_PREFIXES = tuple(
+    (api_path(k), v) for k, v in (
+        ("user_prefix", "读取用户信息"),
+        ("profile_prefix", "读取用户主页信息"),
+    ) if api_path(k)
 )
 
 def _safe_path(path: str) -> str:
@@ -467,43 +489,43 @@ def register(uid: str, user_name: str | None = None, skins=None) -> dict:
         payload["user_name"] = str(user_name).strip()
     if skins is not None:
         payload["skins"] = [str(s) for s in (skins or [])]
-    return _request("POST", "/api/register", payload, keep_cookies=True,
+    return _request("POST", api_path("register"), payload, keep_cookies=True,
                     note=f"id={mask_uid(uid)}")
 
 def login(uid: str) -> dict:
     """login相关处理。"""
-    return _request("POST", "/api/login", {"id": str(uid or "").strip()}, keep_cookies=True,
+    return _request("POST", api_path("login"), {"id": str(uid or "").strip()}, keep_cookies=True,
                     note=f"id={mask_uid(uid)}")
 
 def logout() -> dict:
     """logout相关处理。"""
-    result = _request("GET", "/api/logout")
+    result = _request("GET", api_path("logout"))
     clear_session()
     return result
 
 def me() -> dict:
     """me相关处理。"""
-    return _request("GET", "/api/me")
+    return _request("GET", api_path("me"))
 
 def push_skins(skins) -> dict:
     """推送skins。"""
     items = [str(s) for s in (skins or [])]
-    return _request("POST", "/api/me/skins", {"skins": items}, note=f"{len(items)} 项")
+    return _request("POST", api_path("me_skins"), {"skins": items}, note=f"{len(items)} 项")
 
 def push_name(name: str) -> dict:
     """推送名称。"""
     clean = str(name or "").strip()
-    return _request("POST", "/api/me/name", {"user_name": clean}, note=f"昵称={clean}")
+    return _request("POST", api_path("me_name"), {"user_name": clean}, note=f"昵称={clean}")
 
 def public_user(uid: str) -> dict:
     """public用户相关处理。"""
-    return _request("GET", "/api/user/" + quote(str(uid or "").strip(), safe=""),
+    return _request("GET", api_path("user_prefix") + quote(str(uid or "").strip(), safe=""),
                     note=f"id={mask_uid(uid)}")
 
 def push_achievements(achievements) -> dict:
     """推送achievements。"""
     items = [str(a).strip() for a in (achievements or []) if str(a).strip()]
-    return _request("POST", "/api/me/achievements", {"achievements": items},
+    return _request("POST", api_path("me_achievements"), {"achievements": items},
                     note=f"{len(items)} 条")
 
 def overwrite_achievements(achievements, uid: str = "") -> dict:
@@ -512,7 +534,7 @@ def overwrite_achievements(achievements, uid: str = "") -> dict:
     payload: dict = {"achievements": items}
     if str(uid or "").strip():
         payload["id"] = str(uid).strip()
-    return _request("POST", "/api/achievements/overwrite", payload,
+    return _request("POST", api_path("achievements_overwrite"), payload,
                     note=f"{len(items)} 条" + (f" -> {mask_uid(uid)}" if uid else ""))
 
 def add_achievement(achievement_id: str, uid: str = "") -> dict:
@@ -523,11 +545,11 @@ def add_achievement(achievement_id: str, uid: str = "") -> dict:
     payload = {"achievement": aid}
     if uid:
         payload["id"] = str(uid)
-    return _request("POST", "/api/achievements/add", payload, note=f"单条 {aid}")
+    return _request("POST", api_path("achievements_add"), payload, note=f"单条 {aid}")
 
 def report_download(name: str, kind: str) -> dict:
     """上报下载。"""
-    return _request("POST", "/api/download",
+    return _request("POST", api_path("download"),
                     {"name": str(name or "").strip(), "type": str(kind or "").strip()},
                     note=f"{kind}:{name}")
 
@@ -538,7 +560,7 @@ def report_playtime(seconds: int, overwrite: bool = True) -> dict:
     except (TypeError, ValueError):
         value = 0
     payload = {"playtime": value} if overwrite else {"add": value}
-    return _request("POST", "/api/me/playtime", payload,
+    return _request("POST", api_path("me_playtime"), payload,
                     note=f"{'覆盖' if overwrite else '累加'} {value} 秒")
 
 def leaderboard(kind: str = "playtime", limit: int = 20) -> dict:
@@ -548,5 +570,5 @@ def leaderboard(kind: str = "playtime", limit: int = 20) -> dict:
     except (TypeError, ValueError):
         size = 20
     kind = str(kind or "playtime").strip() or "playtime"
-    path = f"/api/leaderboard?type={quote(kind, safe='')}&limit={size}"
+    path = api_path("leaderboard") + f"?type={quote(kind, safe='')}&limit={size}"
     return _request("GET", path, note=f"{kind} 前 {size} 名")
