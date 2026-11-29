@@ -216,7 +216,7 @@ def _get_session():
         return _session
 
 def _request(method: str, path: str, payload: dict | None = None,
-             keep_cookies: bool = False, note: str = "") -> dict:
+             keep_cookies: bool = False, note: str = "", _device_retry: bool = False) -> dict:
     """内部请求相关处理。"""
     url = api_base() + path
     label = f"{method} {_safe_path(path)}" + (f" [{note}]" if note else "")
@@ -240,6 +240,19 @@ def _request(method: str, path: str, payload: dict | None = None,
             data = parsed
     except Exception:
         data = {}
+
+    # 旧登录态没绑定当前设备令牌：用已保存的 ID 自动重新登录一次，注册后再重试。
+    first_msg = str(data.get("msg") or data.get("error") or "")
+    if status == 403 and not _device_retry and "设备令牌" in first_msg:
+        saved_uid = ""
+        try:
+            saved_uid = str(session.cookies.get("login_user") or "").strip()
+        except Exception:
+            pass
+        if saved_uid:
+            print("[UserAPI] 设备令牌未绑定，自动重新登录以重新绑定")
+            if login(saved_uid).get("ok"):
+                return _request(method, path, payload, keep_cookies, note, True)
 
     if status == 200 and data.get("ok"):
         print(f"[UserAPI] {label} -> {status} 成功 ({cost:.2f}s)")
