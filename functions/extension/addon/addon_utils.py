@@ -48,8 +48,10 @@ def is_valid_addon_dir_name(name: str) -> bool:
         bool: 能否原样在 ``addons/`` 下建出同名目录。
     """
     name = str(name or '')
+    # 判断传入是否是合法的
     if not name or name != name.strip() or name.endswith('.'):
         return False
+    # 是否有非法字符等等，能否符合 windows 目录命名
     if any(ch in _INVALID_DIR_CHARS or ord(ch) < 32 for ch in name):
         return False
     return name.split('.', 1)[0].upper() not in _RESERVED_DIR_NAMES
