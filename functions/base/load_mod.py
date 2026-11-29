@@ -115,6 +115,9 @@ def _start_with_mod_loader(launcher_mode: bool = False):
     # --launcher-mode 下 Steam 已经被启动项接管，mod loader 不能再让 Steam 启动游戏，
     # 必须自己起 exe，所以加 --file-mode。
     mode_args = [FILE_MODE_FLAG] if launcher_mode else []
+    # Mod 分区设置：是否让加载器在游戏退出时跳过资源探测/恢复。
+    no_clean = bool(_settings.get_setting('mod_loader_no_clean'))
+    clean_args = ['--no-clean'] if no_clean else []
 
     root = project_root()
     loader_py = os.path.join(root, "resources", "mod_loader", "_internal", "venv", "Bins", "python.exe")
@@ -124,10 +127,15 @@ def _start_with_mod_loader(launcher_mode: bool = False):
     # PyInstaller 打包的，main.py 被编进了 PYZ，改 _internal/main.py 对它无效：它不认识
     # --file-mode，仍会回头调 steam://rungameid，而 Steam 启动项此刻正指向启动器，
     # 结果是启动器套启动器，游戏永远起不来。
-    if launcher_mode and os.path.isfile(loader_py) and os.path.isfile(loader_script):
-        print(f"使用内置 mod loader (venv 直跑) 启动, 线程数: {thread_count}")
+    # --no-clean 是新版 _internal/main.py 才认识的参数；打包版 exe 里的 PYZ 无法
+    # 热更新，所以开启这个设置时优先走 venv 直跑源码，保证参数立即生效。
+    if ((launcher_mode or no_clean) and
+            os.path.isfile(loader_py) and os.path.isfile(loader_script)):
+        print(f"使用内置 mod loader (venv 直跑) 启动, 线程数: {thread_count}"
+              + ("，退出时不恢复资源" if no_clean else ""))
         proc = subprocess.Popen(
-            [loader_py, loader_script, game_exe, f"--threads={thread_count}", *mode_args],
+            [loader_py, loader_script, game_exe, f"--threads={thread_count}",
+             *mode_args, *clean_args],
             creationflags=subprocess.CREATE_NO_WINDOW)
         _open_progress(proc.pid)
         return
@@ -143,14 +151,14 @@ def _start_with_mod_loader(launcher_mode: bool = False):
     if os.path.exists(builtin_exe):
         print(f"使用内置 mod loader 启动: {builtin_exe}")
         flags = subprocess.CREATE_NO_WINDOW if _settings.get_setting("hide_mod_load") else 0
-        proc = subprocess.Popen([builtin_exe, game_exe, f"--threads={thread_count}", *mode_args],
-                                creationflags=flags)
+        proc = subprocess.Popen([builtin_exe, game_exe, f"--threads={thread_count}",
+                                 *mode_args, *clean_args], creationflags=flags)
         _open_progress(proc.pid)
         return
 
     print("使用内置 mod loader (venv 直跑) 启动...")
-    proc = subprocess.Popen([loader_py, loader_script, game_exe, f"--threads={thread_count}", *mode_args],
-                            creationflags=subprocess.CREATE_NO_WINDOW)
+    proc = subprocess.Popen([loader_py, loader_script, game_exe, f"--threads={thread_count}",
+                             *mode_args, *clean_args], creationflags=subprocess.CREATE_NO_WINDOW)
     _open_progress(proc.pid)
 
 

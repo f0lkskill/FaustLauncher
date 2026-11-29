@@ -206,6 +206,14 @@
         "description": "如果为空, 则使用启动器自带的改装后的mod加载器加载mod并启动游戏.\n否则使用存储路径处的外部mod加载器进行启动操作.",
         "page": "Mod"
     },
+    "mod_loader_no_clean": {
+        "name": "退出时不恢复Mod资源",
+        "type": "boolean",
+        "default": false,
+        "value": false,
+        "description": "开启后启动器拉起 Mod 加载器时附加 --no-clean 参数：游戏退出时不再探测并自动恢复资源文件。需要恢复时请关闭此选项并重启一次，或手动清理。",
+        "page": "Mod"
+    },
     "ai_app_key": {
         "name": "翻译 AI 密钥",
         "type": "string",
