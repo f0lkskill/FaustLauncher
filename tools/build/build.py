@@ -8,15 +8,14 @@
 2. **暴露 JS API**（``BuildApi``）：前端每 150ms 轮询 ``poll()`` 取事件队列。
 
 与原 Tk 版的差异（按需求）：
-  · **取消"版本信息地址"配置** —— 上传统一用 ``functions.base.web_config.get_webnote()``
-    里的配置（与 mod/addon/hook 索引同一套），界面上不再有输入框；
+  · **取消"版本信息地址"配置** —— 上传统一走服务端业务路由 ``/api/version/add``
+    （带发布令牌，服务端只插入一条版本，不再回传整份笔记）；界面上不再有输入框；
   · 上传发布有**真实进度条**：蓝奏云 ``UploadFile`` 自带 ``progress_callback``（真百分比），
-    版本信息上传则是阶段式进度（笔记接口是单次 POST，拿不到字节级进度）。
+    版本信息上传则是阶段式进度（业务路由是单次 POST，拿不到字节级进度）。
 """
 
 from __future__ import annotations
 
-import json
 import os
 import queue
 import shutil
@@ -24,7 +23,6 @@ import subprocess
 import sys
 import threading
 import time
-from datetime import datetime
 
 # 仓库根 = 本文件（tools/build/build.py）往上两级。
 # ⚠ 本文件挪进 tools/build/ 之后**不能**再拿"自己所在目录"当仓库根，否则两处会直接炸：
@@ -43,7 +41,6 @@ if _TOOLS_BUILD_DIR not in sys.path:
     sys.path.insert(0, _TOOLS_BUILD_DIR)
 
 from code_sign import load_config as load_signing_config, pfx_path, sign_file  # noqa: E402
-from functions.base.web_config import get_webnote  # noqa: E402
 from functions.base.skin_theme import window_background  # noqa: E402
 from functions.base.window_chrome import (  # noqa: E402
     WindowChromeBridge,
@@ -73,65 +70,31 @@ BUILD_STEPS = [
 
 # --------------------------------------------------------------------------- 上传版本信息
 def upload_version_info(version, download_url: str = "", log=None) -> bool:
-    """上传版本信息到 webnote —— 与其它笔记 (mod/addon/hook 索引) **完全同一套读写构造**。
+    """提交新版本到服务端业务路由 ``/api/version/add``（不再回传整份笔记）。
 
-    ⚠ 地址**不再由界面传入**：统一取 ``get_webnote('version_info')`` 的配置。
+    服务端负责在锁内读取 ``FaustLauncher.version_info``、插入一条版本记录并写回，
+    因此历史版本不会被本地旧缓存覆盖；版本号重复时服务端幂等返回。
 
-    构造（别再自己 requests，见 ``functions/webFunc/Webnote.py``）：
-      · 读: ``read_note_live()`` —— 多源 + IPv4 优先 + DoH 直连兜底；
-        **200 + 0 字节 / HTML 错误页一律算读取失败**，绝不当作"笔记是空的"
-        （以前自己 requests 读到空响应 → 当成全新笔记 → 上传后抹掉云端几十个版本历史）；
-      · 写: ``write_note()`` —— POST(/api/note/write，兼容 /update/) + Bearer 令牌
-        + 连接类错误重试 + 严格响应解析（HTML/414/非 JSON/status!=1 都算失败）。
-        令牌取自 NOTE_WRITE_TOKEN 或 config/note_write_token.key，未配置直接拒绝。
-
-    规则：读不到云端内容 → **跳过上传**；版本号已存在 → 跳过；只登记版本号与上传时间。
+    调用 ``functions/webFunc/Webnote.post_publish()``：POST JSON + Bearer 令牌，
+    令牌取自 NOTE_WRITE_TOKEN 或 config/note_write_token.key，未配置直接拒绝。
     """
     log = log or (lambda text, level="": None)
     try:
-        from functions.webFunc.Webnote import read_note_live, write_note
+        from functions.webFunc.Webnote import post_publish
 
-        address = str(get_webnote("version_info")[0] or "").strip()
-        if not address:
-            log("⚠ 未配置版本信息笔记名（config/web_config.json），跳过上传\n", LEVEL_WARN)
-            return False
-
-        log(f"· 读取云端版本信息（{address}）…\n")
-        text, used_key, err = read_note_live("version_info", address)
-        if not str(text or "").strip():
-            log("⚠ 读不到云端版本信息内容，为避免覆盖已有版本历史已跳过上传"
-                f"{f' ({err})' if err else ''}\n", LEVEL_WARN)
-            return False
-
-        try:
-            data = json.loads(text)
-        except Exception as exc:  # noqa: BLE001
-            log(f"⚠ 云端版本信息不是合法 JSON ({exc})，已跳过上传\n", LEVEL_WARN)
-            return False
-        if not isinstance(data, dict):
-            log("⚠ 云端版本信息结构异常（顶层不是对象），已跳过上传\n", LEVEL_WARN)
-            return False
-
-        versions = data.get("versions")
-        versions = versions if isinstance(versions, dict) else {}
-        if version in versions:
-            log(f"⏭ 版本 {version} 已存在于云端，跳过上传\n")
-            return True
-
-        new_versions = {version: {
-            "data": datetime.now().strftime("%Y-%m-%d-%H:%M:%S"),
-            "description": "",
+        # 版本信息改走服务端业务路由：只提交“新增一条版本”，不再回传整份笔记。
+        # 重复版本由服务端判定并幂等返回，历史版本不会被覆盖。
+        log(f"· 提交版本信息 {version} …\n")
+        result = post_publish("/api/version/add", {
+            "version": version,
             "url": download_url or "",
-        }}
-        new_versions.update(versions)          # 新版本插到最前（dict 顺序 = JSON 顺序）
-        data["versions"] = new_versions
-        if not data.get("latest_release_version"):
-            data["latest_release_version"] = ""   # 预置空值键，由服务器侧填写
-
-        log(f"· 上传版本信息 {version} …\n")
-        result = write_note(used_key, json.dumps(data, ensure_ascii=False, indent=4)) or {}
+            "description": "",
+        }) or {}
         if result.get("status") == 1:
-            log(f"✔ 版本信息上传成功：{version}\n", LEVEL_OK)
+            if result.get("added") is False:
+                log(f"⏭ 版本 {version} 已存在于云端，跳过上传\n")
+            else:
+                log(f"✔ 版本信息上传成功：{version}\n", LEVEL_OK)
             return True
         log(f"✕ 版本信息上传失败：{result.get('error') or result}\n", LEVEL_BAD)
         return False

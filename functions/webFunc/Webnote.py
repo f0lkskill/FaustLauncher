@@ -519,6 +519,61 @@ def write_note(key, value, update_url=None):
             break
     return {"status": 0, "error": last_err or "未知错误", "method": "", "req_id": None}
 
+
+def note_write_token():
+    """公开的令牌读取入口，给业务发布路由复用。"""
+    return _note_write_token()
+
+
+def publish_url(path):
+    """根据当前写入地址推导同主机的业务发布路由 URL。"""
+    url = get_update_url().rstrip("/")
+    marker = "/api/"
+    base = url.split(marker, 1)[0] if marker in url else url.rsplit("/", 1)[0]
+    return base + (path if path.startswith("/") else "/" + path)
+
+
+def post_publish(path, payload, timeout=60):
+    """向业务发布路由提交 JSON（带 Bearer 令牌），返回与 write_note 同结构的结果。"""
+    token = _note_write_token()
+    if len(token) < 16:
+        return {"status": 0, "method": "", "req_id": None,
+                "error": "未配置 NOTE_WRITE_TOKEN（环境变量或 config/note_write_token.key），已拒绝发布"}
+    url = publish_url(path)
+    headers = dict(_HEADERS)
+    headers["Authorization"] = "Bearer " + token
+    headers["Content-Type"] = "application/json"
+
+    last_err = ""
+    for attempt in (1, 2):
+        t0 = time.time()
+        try:
+            r = requests.post(url, json=payload, headers=headers, verify=False,
+                              timeout=(CONNECT_TIMEOUT, timeout))
+            ok, info = parse_write_response(r)
+            cost = time.time() - t0
+            if ok:
+                out = {"status": 1, "error": None, "method": "POST",
+                       "req_id": info.get("req_id") if isinstance(info, dict) else None}
+                if isinstance(info, dict):
+                    for k in ("added", "version", "total", "msg", "ok"):
+                        if k in info:
+                            out[k] = info[k]
+                return out
+            last_err = str(info.get("error"))
+            print(f"[Cloud] {path} 发布失败: {last_err} ({cost:.2f}s)")
+            break
+        except Exception as e:
+            cost = time.time() - t0
+            last_err = f"{type(e).__name__}: {str(e)[:140]}"
+            print(f"[Cloud] {path} 发布第 {attempt} 次失败: {last_err} ({cost:.2f}s)")
+            if attempt == 1 and _is_conn_error(e):
+                time.sleep(0.4)
+                continue
+            break
+    return {"status": 0, "error": last_err or "未知错误", "method": "", "req_id": None}
+
+
 class Note:
     """一个云端笔记的高层封装：记住 key、内容、来源和读取状态。
 
