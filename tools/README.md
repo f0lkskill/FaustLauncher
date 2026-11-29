@@ -26,6 +26,12 @@
 | `FaustLauncher.spec` | `python -m PyInstaller tools/build/FaustLauncher.spec` | PyInstaller 配方。源路径全部锚定仓库根（`SPECPATH` 现在是 `tools/build/`，不能直接拿来拼 `web/`、`config/`），所以不依赖当前工作目录 |
 | `assets_pack.py` | `python tools/build/assets_pack.py pack\|status\|fetch\|upload` | 素材资源包：制作 / 校验 / 拉取 / 发布。素材（`assets/images`、`assets/voices`、皮肤图片）不入库，靠它分发；包是"**解压到仓库根即合并**"的覆盖包，内含逐文件 sha256 清单 |
 
+> **发布写笔记需要令牌**：服务端 `/api/note/write`（兼容 `/update/`）已禁止匿名写入。
+> 运行 `build.py` 的版本信息上传、`workflow` 的 Mod/插件发布、`functions.hook.push_cloud()`
+> 前，在本机设置环境变量 `NOTE_WRITE_TOKEN`，或把令牌写入
+> `config/note_write_token.key`（该文件已 gitignore，不会随客户端发布）。未配置时
+> `write_note()` 会本地直接失败，不发任何请求。
+
 ## build_temp/
 
 | 文件 | 说明 |

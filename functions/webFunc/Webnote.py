@@ -6,8 +6,8 @@ TTL）→ 磁盘缓存 ``cache/webnote/`` → 网络；网络失败时回退磁�
 不能拿它去做“云端已不存在”的清理。
 
 DNS 解析异常时还会尝试 DoH + 固定 IPv4 兜底，避免在部分网络环境下彻底拿
-不到笔记内容。写接口（:func:`write_note`）需要 web_config 里的
-simplenote API key。
+不到笔记内容。写接口（:func:`write_note`）只允许维护者发布工具使用，必须配置 NOTE_WRITE_TOKEN
+（环境变量或 config/note_write_token.key）；普通客户端只读笔记，不会携带该凭据。
 """
 
 import json
@@ -31,7 +31,7 @@ CACHE_DIR = os.path.join(_PROJECT_ROOT, "cache", "webnote")
 DEFAULT_BASES = (
     "https://folkskill.pythonanywhere.com/note/{key}",
 )
-DEFAULT_UPDATE_URL = "https://folkskill.pythonanywhere.com/update/"
+DEFAULT_UPDATE_URL = "https://folkskill.pythonanywhere.com/api/note/write"
 
 CONNECT_TIMEOUT = 15
 READ_TIMEOUT = 15
@@ -52,6 +52,22 @@ _HEADERS = {
     "Accept-Language": "zh-CN,zh;q=0.9",
     "Cache-Control": "no-cache",
 }
+
+# 写笔记令牌：只存在于维护者本机/发布环境，绝不随客户端发布。
+# 服务端 /update/ 已改为强制鉴权：没有令牌一律 403。
+_NOTE_WRITE_TOKEN_FILE = os.path.join(_PROJECT_ROOT, "config", "note_write_token.key")
+
+
+def _note_write_token():
+    """返回维护者本地的写令牌；未配置时返回空串，write_note 会直接拒绝。"""
+    env = os.environ.get("NOTE_WRITE_TOKEN", "").strip()
+    if env:
+        return env
+    try:
+        with open(_NOTE_WRITE_TOKEN_FILE, "r", encoding="utf-8") as f:
+            return f.read().strip()
+    except OSError:
+        return ""
 
 _orig_getaddrinfo = socket.getaddrinfo
 _last_error = {}
@@ -448,7 +464,11 @@ def parse_write_response(r):
     return False, {"error": f"服务端返回失败: {str(data)[:160]}"}
 
 def write_note(key, value, update_url=None):
-    """把一段文本写回云端笔记；短文本走 GET，其余走 POST，各重试一次。
+    """把一段文本写回云端笔记（仅维护者，必须配置写令牌）。
+
+    服务端写入口 ``/api/note/write``（兼容保留 ``/update/``）已关闭匿名写入并移除
+    GET 写：这里只用 POST + ``Authorization: Bearer`` 头传令牌，令牌不进 URL、不进日志。
+    没配置令牌时直接本地失败，不发任何请求。
 
     Args:
         key: 笔记名。
@@ -464,41 +484,39 @@ def write_note(key, value, update_url=None):
     if not key:
         return {"status": 0, "error": "笔记名为空", "method": "", "req_id": None}
 
-    methods = ["POST"]
-    if len(value) <= 4000:
-        methods.append("GET")
+    token = _note_write_token()
+    if len(token) < 16:
+        return {"status": 0, "method": "", "req_id": None,
+                "error": "未配置 NOTE_WRITE_TOKEN（环境变量或 config/note_write_token.key），已拒绝写笔记"}
+
+    headers = dict(_HEADERS)
+    headers["Authorization"] = "Bearer " + token
 
     last_err = ""
-    for method in methods:
-        for attempt in (1, 2):
-            t0 = time.time()
-            try:
-                if method == "POST":
-                    r = requests.post(url, params={"key": key},
-                                      files={"value": (None, value.encode("utf-8"))},
-                                      headers=_HEADERS, verify=False,
-                                      timeout=(CONNECT_TIMEOUT, 60))
-                else:
-                    r = requests.get(url, params={"key": key, "value": value},
-                                     headers=_HEADERS, verify=False,
-                                     timeout=(CONNECT_TIMEOUT, 60))
-                ok, info = parse_write_response(r)
-                cost = time.time() - t0
-                if ok:
-                    print(f"[Cloud] {key} 写回成功 ({method}, {len(value)} 字节, {cost:.2f}s)")
-                    return {"status": 1, "error": None, "method": method,
-                            "req_id": info.get("req_id") if isinstance(info, dict) else None}
-                last_err = str(info.get("error"))
-                print(f"[Cloud] {key} 写回失败 ({method}): {last_err} ({cost:.2f}s)")
-                break               
-            except Exception as e:
-                cost = time.time() - t0
-                last_err = f"{type(e).__name__}: {str(e)[:140]}"
-                print(f"[Cloud] {key} 写回第 {attempt} 次失败 ({method}): {last_err} ({cost:.2f}s)")
-                if attempt == 1 and _is_conn_error(e):
-                    time.sleep(0.4)
-                    continue
-                break
+    for attempt in (1, 2):
+        t0 = time.time()
+        try:
+            r = requests.post(url, params={"key": key},
+                              files={"value": (None, value.encode("utf-8"))},
+                              headers=headers, verify=False,
+                              timeout=(CONNECT_TIMEOUT, 60))
+            ok, info = parse_write_response(r)
+            cost = time.time() - t0
+            if ok:
+                print(f"[Cloud] {key} 写回成功 (POST, {len(value)} 字节, {cost:.2f}s)")
+                return {"status": 1, "error": None, "method": "POST",
+                        "req_id": info.get("req_id") if isinstance(info, dict) else None}
+            last_err = str(info.get("error"))
+            print(f"[Cloud] {key} 写回失败 (POST): {last_err} ({cost:.2f}s)")
+            break
+        except Exception as e:
+            cost = time.time() - t0
+            last_err = f"{type(e).__name__}: {str(e)[:140]}"
+            print(f"[Cloud] {key} 写回第 {attempt} 次失败 (POST): {last_err} ({cost:.2f}s)")
+            if attempt == 1 and _is_conn_error(e):
+                time.sleep(0.4)
+                continue
+            break
     return {"status": 0, "error": last_err or "未知错误", "method": "", "req_id": None}
 
 class Note:

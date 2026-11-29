@@ -81,8 +81,9 @@ def upload_version_info(version, download_url: str = "", log=None) -> bool:
       · 读: ``read_note_live()`` —— 多源 + IPv4 优先 + DoH 直连兜底；
         **200 + 0 字节 / HTML 错误页一律算读取失败**，绝不当作"笔记是空的"
         （以前自己 requests 读到空响应 → 当成全新笔记 → 上传后抹掉云端几十个版本历史）；
-      · 写: ``write_note()`` —— POST(/update/) + 小内容 GET 兜底 + 连接类错误重试
-        + 严格响应解析（HTML/414/非 JSON/status!=1 都算失败）。
+      · 写: ``write_note()`` —— POST(/api/note/write，兼容 /update/) + Bearer 令牌
+        + 连接类错误重试 + 严格响应解析（HTML/414/非 JSON/status!=1 都算失败）。
+        令牌取自 NOTE_WRITE_TOKEN 或 config/note_write_token.key，未配置直接拒绝。
 
     规则：读不到云端内容 → **跳过上传**；版本号已存在 → 跳过；只登记版本号与上传时间。
     """

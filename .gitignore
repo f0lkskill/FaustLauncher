@@ -157,6 +157,8 @@ ModLoader.zip
 
 # 云端配置（webnote 等地址/凭据，禁止上传 GitHub）
 config/web_config.json
+# 发布工具写笔记令牌：只在维护者本机，绝不随客户端/仓库发布
+config/note_write_token.key
 
 # Pyre type checker
 .pyre/
