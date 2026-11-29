@@ -53,7 +53,7 @@ def apply_color_gradient_custom(text: str, start_color: str, end_color: str, gra
             result_parts.append(part['content'])
         else:
             if char_count > 1:
-                linear_ratio = char_index / char_count
+                linear_ratio = char_index / (char_count - 1)
                 ratio = 1 - (1 - linear_ratio) ** gradient_rate
             else:
                 ratio = 0

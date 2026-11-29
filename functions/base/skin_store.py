@@ -102,7 +102,6 @@ _REACH = {}
 _REACH_LOCK = threading.Lock()
 
 #: 下载进度节流: 4 次/秒足够顺滑, 又不会把 JS 桥刷爆。
-_PROGRESS_AT = {}  # 皮肤 id -> 上次推送进度的时间 (节流用)
 
 
 # ---------------- 云端皮肤信息 ----------------
@@ -808,25 +807,10 @@ def _pick_unlock(theme: dict, meta: dict) -> dict:
 
 
 def _notify(progress, task: str, event: str, done: int = 0, total: int = 0,
-            speed=0, percent=None, text: str = "", force: bool = False) -> None:
-    """把下载进度推给界面 (以任务名为单位节流到 5 次/秒)。
-
-    事件形状与下载中心的 ``HeadlessDownloadGUI`` 完全一致 (``task`` / ``text`` /
-    ``percent`` / ``downloaded`` / ``total`` / ``speed``), 前端下载抽屉的
-    ``updateDownloadTask`` 不需要为皮肤开特例。
-
-    节流键必须带上任务名: 否则同一时刻先跑的另一个皮肤 (或上一轮的收尾事件)
-    会把时间戳占掉, 新任务的进度就被整段吞掉。
-    """
+            speed=0, percent=None, text: str = "") -> None:
+    """传递皮肤下载进度和阶段文本。"""
     if progress is None:
         return
-    now = time.time()
-    # 状态行是给用户看的阶段提示, 不受节流影响 (它们本来就很少)
-    if event == "status":
-        force = True
-    if not force and now - _PROGRESS_AT.get(task, 0.0) < 0.2:
-        return
-    _PROGRESS_AT[task] = now
     if percent is None:
         percent = int(done * 100 / total) if total else 0
     # 每一类事件都给齐全部键: 前端按事件类型挑着读, 缺键会直接报错
@@ -963,6 +947,7 @@ class ProgressSink:
         self.is_downloading = True
         self._total = 0
         self._animated = 0.0
+        self._progress_at = 0.0
         self.state = {"percent": 0, "message": ""}
         # 下载链路里的"当前阶段"文案 (open_download_source / 解压) 都写到这
         self.current_file_var = _TextSink(self._on_stage)
@@ -971,7 +956,7 @@ class ProgressSink:
         """下载链路换阶段: 抽屉里那行小字跟着变。"""
         message = str(text)
         self.state["message"] = message
-        _notify(self.cb, self.task, "status", text=message, force=True)
+        _notify(self.cb, self.task, "status", text=message)
 
     def update_progress(self, percent, downloaded, total, speed):
         """下载中心 GUI 的进度回调 (percent 走 0-100, 速度单位 KB/s)。"""
@@ -983,7 +968,11 @@ class ProgressSink:
         total = total or self._total
         if total:
             self._total = total
-        self.state["percent"] = float(percent or 0)
+        self.state["percent"] = raw
+        now = time.monotonic()
+        if now - self._progress_at < 0.2 and raw < 100:
+            return
+        self._progress_at = now
         # 解压阶段也会走到这里 (传进来的恒是 100): 没有进度可画, 只报阶段文案,
         # 别让抽屉里的进度条刚跑到 100% 又被拉回去
         if total and downloaded and downloaded >= total:

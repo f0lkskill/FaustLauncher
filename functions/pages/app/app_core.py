@@ -172,7 +172,7 @@ class FaustLauncherCore:
     def update_translation(self):
         """更新翻译。"""
         from functions.pages.app.page_loader import download_and_launch
-        Thread(target=download_and_launch).start()
+        Thread(target=download_and_launch, kwargs={"manual": True}).start()
         
     def show_help(self):
         """显示help。"""

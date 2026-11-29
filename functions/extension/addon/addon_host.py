@@ -299,7 +299,7 @@ def spawn_host() -> bool:
     argv = [exe]
     if not getattr(sys, "frozen", False):
         argv.append(os.path.join(_root(), "main.py"))
-    argv.append(HOST_ARG)
+    argv.extend([HOST_ARG, "--game-handoff"])
     try:
         log = open(_log_file(), "ab", buffering=0)
     except OSError:
@@ -519,7 +519,7 @@ def _fire_gamestart(manager) -> None:
 def _watch(manager) -> None:
     """盯游戏进程：游戏退出就收摊，等不到游戏也不会永远常驻。"""
 
-    started = False
+    started = "--game-handoff" in sys.argv
     begin = time.time()
     while True:
         if os.path.exists(_stop_file()):
@@ -584,9 +584,13 @@ def run_host(debug: bool = False) -> None:
     except OSError:
         pass
 
-    print(f"[AddonHost] 启动 pid={os.getpid()} 游戏进程={_game_pids() or '未启动'}")
+    game_pids = _game_pids()
+    print(f"[AddonHost] 启动 pid={os.getpid()} 游戏进程={game_pids or '未启动'}")
     manager = None
     try:
+        if "--game-handoff" in sys.argv and not game_pids:
+            print("[AddonHost] 交接期间游戏已退出")
+            return
         from functions.extension.addon.addon_utils import AddonManager
 
         manager = AddonManager([], app=None)

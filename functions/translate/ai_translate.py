@@ -14,6 +14,8 @@ class AITranslator:
 
     def translate(self, text: str):
         """翻译相关处理。"""
+        if not self.appid:
+            raise ValueError("请在翻译设置中填写自己的翻译 AI 密钥。")
         text = self.prompt.replace("{text}", text)
         sess = requests.get(f'https://api.sizhi.com/chat?appid={self.appid}&userid={self.userid}&spoken={text}')
         answer = sess.json()

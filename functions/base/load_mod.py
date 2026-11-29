@@ -135,7 +135,8 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
     # 结果是启动器套启动器，游戏永远起不来。
     # --no-clean / --only-clean 是新版 _internal/main.py 才认识的参数；打包版 exe
     # 里的 PYZ 无法热更新，所以开启这些参数时优先走 venv 直跑源码，保证立即生效。
-    use_source = launcher_mode or no_clean or only_clean
+    external_available = bool(extra_mod_loader and os.path.isfile(extra_mod_loader))
+    use_source = launcher_mode or only_clean or (no_clean and not external_available)
     if use_source and not (os.path.isfile(loader_py) and os.path.isfile(loader_script)):
         if only_clean:
             print("内置 mod loader 源码不可用, 无法执行仅清理, 直接启动游戏")
@@ -153,10 +154,10 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
         _open_progress(proc.pid)
         return
 
-    if extra_mod_loader and os.path.exists(extra_mod_loader):
+    if external_available:
         print(f"使用外部 mod loader 启动: {extra_mod_loader}, 线程数: {thread_count}")
         flags = subprocess.CREATE_NO_WINDOW if _settings.get_setting("hide_mod_load") else 0
-        subprocess.Popen([extra_mod_loader, game_exe, f"--threads={thread_count}", *mode_args],
+        subprocess.Popen([extra_mod_loader, game_exe, f"--threads={thread_count}", *mode_args, *clean_args],
                          creationflags=flags)
         return
 

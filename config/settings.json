@@ -217,8 +217,8 @@
     "ai_app_key": {
         "name": "翻译 AI 密钥",
         "type": "string",
-        "default": "6ebba053fba445508aca80545dd1e90f",
-        "value": "6ebba053fba445508aca80545dd1e90f",
+        "default": "",
+        "value": "",
         "description": "翻译 AI 密钥, 用于翻译文本\n请确保密钥正确\n否则可能导致翻译失败和其他错误问题\n可以去思知官网获取您自己的apikey.",
         "page": "翻译"
     },

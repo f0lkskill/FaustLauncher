@@ -1,0 +1,169 @@
+import ast
+import json
+import sys
+import tempfile
+import unittest
+from pathlib import Path
+
+sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from functions.fancy.dialog_colorful import apply_color_gradient_custom
+from functions.pages.tools.custom_translation_window import TranslationEngine
+
+
+def load_functions(relative, scope, names, class_name=None):
+    path = Path(__file__).resolve().parents[1] / relative
+    tree = ast.parse(path.read_text(encoding="utf-8-sig"), str(path))
+    body = tree.body
+    if class_name:
+        body = next(node.body for node in body if getattr(node, "name", "") == class_name)
+    selected = [node for node in body if isinstance(node, ast.ImportFrom)
+                and node.module == "functions.base.common.translation_patches"
+                or isinstance(node, ast.FunctionDef) and node.name in names]
+    if class_name:
+        selected = [node for node in tree.body if isinstance(node, ast.ImportFrom)
+                    and node.module == "functions.base.common.translation_patches"] + selected
+    exec(compile(ast.Module(body=selected, type_ignores=[]), str(path), "exec"), scope)
+
+
+load_functions("functions/base/game_launcher.py", globals(), {"apply_changes_to_data"})
+classic_methods = {}
+load_functions("functions/pages/tools/custom_translation.py", classic_methods,
+               {"_compute_diff", "_recursive_apply"}, "CustomTranslationTool")
+ClassicEditor = type("ClassicEditor", (), classic_methods)
+
+
+class TranslationPatchTest(unittest.TestCase):
+    def setUp(self):
+        self.tmp = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tmp.cleanup)
+        self.lang = Path(self.tmp.name)
+        self.source = self.lang / "example.json"
+
+    def open(self, data=None):
+        if data is not None:
+            self.source.write_text(json.dumps(data), encoding="utf-8")
+        editor = TranslationEngine(str(self.lang))
+        self.assertTrue(editor.open_file(self.source.name)["ok"])
+        return editor
+
+    def patch(self, filename="changes.json"):
+        return json.loads((self.lang / filename).read_text(encoding="utf-8"))[self.source.name]
+
+    def test_plain_list_round_trip_in_every_reader(self):
+        original = {"dataList": [{"texts": ["A", "B", "C"], "other": "old"}],
+                    "title": "before"}
+        editor = self.open(original)
+        self.assertTrue(editor.set_value("root/dataList/[0]/texts/[2]", "X")["ok"])
+        self.assertTrue(editor.set_value("root/title", "after")["ok"])
+        self.assertTrue(editor.compute_and_save()["ok"])
+        expected = {"dataList": [{"texts": ["A", "B", "X"], "other": "old"}],
+                    "title": "after"}
+        classic = ClassicEditor()
+        for patch in (self.patch(), classic._compute_diff(original, expected)):
+            self.assertEqual(apply_changes_to_data(original, patch), expected)
+            classic_data = json.loads(json.dumps(original))
+            classic._recursive_apply(classic_data, patch)
+            self.assertEqual(classic_data, expected)
+        self.assertEqual(self.open().modified_data, expected)
+
+    def test_partial_revert_keeps_other_changes_across_layers(self):
+        original = {"lines": ["A", "B", "C"], "name": "old"}
+        editor = self.open(original)
+        editor.set_value("root/lines/[0]", "first")
+        editor.compute_and_save()
+        editor.create_layer("extra")
+        editor.set_value("root/lines/[1]", "second")
+        editor.set_value("root/lines/[2]", "third")
+        editor.compute_and_save()
+        editor.set_value("root/lines/[1]", "B")
+        editor.compute_and_save()
+        expected = {"lines": ["first", "B", "third"], "name": "old"}
+        self.assertEqual(self.open().modified_data, expected)
+        self.assertEqual(apply_changes_to_data(apply_changes_to_data(original, self.patch()),
+                                               self.patch("changes_extra.json")), expected)
+        editor.set_layer_disabled("extra", True)
+        self.assertEqual(self.open().modified_data, {"lines": ["first", "B", "C"], "name": "old"})
+
+    def test_restore_layer_value_and_keep_disabled_patch(self):
+        original = {"a": "one", "b": "two"}
+        (self.lang / "changes.json").write_text(json.dumps({self.source.name: {"a": "base"}}))
+        (self.lang / "changes_extra.json").write_text(json.dumps({self.source.name: {"a": "extra", "b": "TWO"}}))
+        (self.lang / "changes_hidden.json").write_text(json.dumps({self.source.name: {"b": "private"}}))
+        editor = self.open(original)
+        editor.set_layer_disabled("hidden", True)
+        editor.set_active_layer("extra")
+        editor.set_value("a", "base")
+        editor.compute_and_save()
+        self.assertEqual(self.open().modified_data, {"a": "base", "b": "TWO"})
+        self.assertEqual(self.patch("changes_extra.json"), {"b": "TWO"})
+        self.assertEqual(self.patch("changes_hidden.json"), {"b": "private"})
+
+    def test_legacy_id_and_positional_edits_keep_working(self):
+        original = {"dataList": [{"id": 1, "value": "a"}, {"id": 2, "value": "b"}],
+                    "lines": ["A", "B", "C"]}
+        patch = {"dataList": [{"id": 2, "changes": {"value": "B"}, "action": "modified"}],
+                 "lines": ["first", "second"]}
+        (self.lang / "changes.json").write_text(json.dumps({self.source.name: patch}))
+        editor = self.open(original)
+        expected = {"dataList": [{"id": 1, "value": "a"}, {"id": 2, "value": "B"}],
+                    "lines": ["first", "second", "C"]}
+        self.assertEqual(editor.modified_data, expected)
+        self.assertEqual(apply_changes_to_data(original, patch), expected)
+        self.assertTrue(editor.remove_field("root/lines/[0]")["ok"])
+        expected["lines"][0] = "A"
+        self.assertEqual(self.open().modified_data, expected)
+
+    def test_revert_one_saved_field_preserves_another_pending_edit(self):
+        editor = self.open(["A", "B", "C"])
+        editor.set_value("root/[1]", "saved")
+        editor.compute_and_save()
+        editor.set_value("root/[2]", "pending")
+        self.assertTrue(editor.remove_field("root/[1]")["ok"])
+        self.assertEqual(editor.modified_data, ["A", "B", "pending"])
+        self.assertEqual(editor.unsaved_count()["count"], 1)
+        editor.save_all()
+        self.assertEqual(self.open().modified_data, ["A", "B", "pending"])
+        self.assertEqual(apply_changes_to_data(["A", "B", "C"], self.patch()),
+                         ["A", "B", "pending"])
+
+    def test_id_legacy_row_reorder_preserves_other_fields_and_array_indices(self):
+        original = [{"id": 1, "lines": ["A", "B", "C"], "title": "old"},
+                    {"id": 2, "lines": ["D", "E", "F"], "title": "second"}]
+        patch = [{"id": "1", "changes": {"title": "saved", "lines": ["old-A"]}, "action": "modified"}]
+        (self.lang / "changes.json").write_text(json.dumps({self.source.name: patch}))
+        editor = self.open(original)
+        editor.set_value("root/[0]/lines/[2]", "new-C")
+        editor.compute_and_save()
+        reordered = list(reversed(original))
+        expected = [reordered[0], {"id": 1, "lines": ["old-A", "B", "new-C"], "title": "saved"}]
+        self.assertEqual(self.open(reordered).modified_data, expected)
+        self.assertEqual(apply_changes_to_data(reordered, self.patch()), expected)
+
+    def test_bulk_replace_can_restore_one_array_value(self):
+        editor = self.open({"lines": ["base-a", "base-b", "base-c"]})
+        editor.set_value("root/lines/[1]", "change-b")
+        editor.set_value("root/lines/[2]", "change-c")
+        editor.compute_and_save()
+        self.assertEqual(editor.replace_current_values("change-b", "base-b")["count"], 1)
+        expected = {"lines": ["base-a", "base-b", "change-c"]}
+        self.assertEqual(self.open().modified_data, expected)
+        self.assertEqual(apply_changes_to_data({"lines": ["base-a", "base-b", "base-c"]},
+                                               self.patch()), expected)
+
+    def test_patch_metadata_names_remain_editable_text_keys(self):
+        editor = self.open({"action": "old", "changes": {"text": "before"}})
+        editor.set_value("root/action", "new")
+        editor.set_value("root/changes/text", "after")
+        editor.compute_and_save()
+        self.assertEqual(self.open().modified_data,
+                         {"action": "new", "changes": {"text": "after"}})
+
+    def test_gradient_reaches_both_endpoints(self):
+        self.assertEqual(apply_color_gradient_custom("<b>A</b>\nB", "#000000", "#ffffff", 1),
+                         "<b><color=#000000>A</color></b>\n<color=#ffffff>B</color>")
+        self.assertEqual(apply_color_gradient_custom("A", "#123456", "#ffffff", 2),
+                         "<color=#123456>A</color>")
+
+
+if __name__ == "__main__":
+    unittest.main()

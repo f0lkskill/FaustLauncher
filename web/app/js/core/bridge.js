@@ -56,9 +56,13 @@ window.__onModBatIssues = function (issues) {
 };
 
 window.__onEvent = function (event, data) {
+  if (data && data.download_kind) {
+    if (event === 'status' || event === 'failed') addLog('⟳ ' + String(data.text || ''));
+    if (data.download_id) handleDownloadEvent(event, data);
+    return;
+  }
   if (event === 'progress') {
     if (data && data.task) {
-      updateDownloadTask(data.task, data);
       // 流水线 mods 阶段: 右侧详情逐个显示正在更新的 Mod/插件 (图标+进度+名称)
       const cur = pipeline.steps[pipeline.currentIdx];
       if (pipeline.running && cur && cur.key === 'mods') {
@@ -72,10 +76,9 @@ window.__onEvent = function (event, data) {
     // 汉化包/资源/气泡等主流程下载: 仅更新右侧详情进度条
     if (pipeline.running) updatePipeDownloadProgress(data);
   } else if (event === 'failed') {
-    // 后端明确判定这一行下载失败（终态）：标红并保留，等用户点 X 或重试
+    // 自动更新失败记录在日志中。
     if (data && data.task) {
       addLog('⟳ ' + String(data.text || ''));
-      failDownloadTask(data.task, String(data.text || '').slice(0, 80));
     }
     return;
   } else if (event === 'status') {
@@ -87,8 +90,6 @@ window.__onEvent = function (event, data) {
         if (txtEl) txtEl.textContent = String(data.text);
         setPipeDetailIconByTask(data.task);
       }
-      // 失败由后端单独的 'failed' 事件通知（上面分支），这里只看状态文本，
-      // 不再靠文本里有没有某个符号去猜 —— 中途的阶段文本也可能带"失败"。
       return;
     }
     // 对象形式 {text, icon}: 启动子步骤进度 → 更新流水线详情 (图标+文本)

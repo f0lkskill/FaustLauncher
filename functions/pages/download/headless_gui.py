@@ -78,7 +78,7 @@ class HeadlessDownloadGUI:
 
     """Headless下载界面。"""
     def __init__(self, config_path: str = "", auto_start: bool = True,
-                 download_func=None, task: str = None): # type: ignore
+                 download_func=None, task: str = None, download_task=None): # type: ignore
         """_初始化一个无头下载器_
 
         Args:
@@ -90,6 +90,7 @@ class HeadlessDownloadGUI:
         self.config_path = config_path
         self.is_downloading = True
         self.task = task
+        self.download_task = download_task
         self._push_progress = None
         self._on_done = None
         self.current_file_var = _VarHook(self._on_status, "初始化下载组件...")
@@ -102,27 +103,26 @@ class HeadlessDownloadGUI:
         if auto_start:
             self.start_download(download_func)
 
-    def _on_status(self, text):
-        """内部响应状态。"""
+    def _emit(self, event, data):
         import functions.web_update.zeroasso_download as zd
+        task = self.download_task
+        if task is None:
+            data['task'] = self.task
+        else:
+            data.update(download_kind=task[0], task=task[1], download_id=task[2])
         try:
-            getattr(zd, "_web_progress", lambda e, d: None)("status", {
-                "task": self.task, "text": text,
-            })
+            getattr(zd, '_web_progress', lambda e, d: None)(event, data)
         except Exception:
             pass
 
+    def _on_status(self, text):
+        self._emit('status', {'text': text})
+
     def update_progress(self, percent, downloaded, total, speed):
-        """更新进度。"""
-        import functions.web_update.zeroasso_download as zd
-        try:
-            getattr(zd, "_web_progress", lambda e, d: None)("progress", {
-                "task": self.task,
-                "percent": round(float(percent), 1),
-                "downloaded": downloaded, "total": total, "speed": speed,
-            })
-        except Exception:
-            pass
+        self._emit('progress', {
+            'percent': round(float(percent), 1),
+            'downloaded': downloaded, 'total': total, 'speed': speed,
+        })
         self.progress_var.set(percent)
         self.speed_var.set(f"速度: {speed:.1f} KB/s" if speed < 1024 else f"速度: {speed / 1024:.1f} MB/s")
 

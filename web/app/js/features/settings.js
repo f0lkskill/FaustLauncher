@@ -150,6 +150,7 @@ function pcHint(text, kind) {
 
 // 后端错误码 -> 人话
 function pcErrorText(err) {
+  if (err === 'save_failed') return '设置保存失败，请检查配置文件是否可写。';
   if (err === 'empty') return '路径不能为空';
   if (err === 'not_found') return '目录不存在';
   if (err === 'no_exe') return '这个目录里没有 ' + pcExeName;
@@ -323,6 +324,7 @@ async function pcAcceptDetected() {
   if (r && r.ok) { pcDone(r); return; }
   // 后端否掉了自动检测到的路径 (没 exe / 目录没了) -> 直接换成手选窗口
   const code = (r && r.error) || '';
+  if (code === 'save_failed') { pcHint(pcErrorText(code), 'error'); pcEndBusy(); return; }
   pcBusy = false;
   // 用后端回传的"真正被校验的路径 + 原因"渲染 —— 以前一律拿 pcLastRaw 说"没有 exe",
   // 会把"目录不存在 / 多个候选 / 写入异常"都误报成"没有 exe", 用户当然不服
@@ -352,6 +354,7 @@ async function pcPickManually() {
   const r = await api.apply_game_path(path).catch(e => ({ ok: false, error: String(e) }));
   if (r && r.ok) { pcDone(r); return; }
   const code = r && r.error;
+  if (code === 'save_failed') { pcHint(pcErrorText(code), 'error'); pcEndBusy(); return; }
   pcHint(code === 'no_exe'
     ? '这个目录里没有 ' + pcExeName + '。请选到游戏根目录（' + pcExeName + ' 所在的那个文件夹），否则启动器将无法继续使用。'
     : '这个路径不可用（' + pcErrorText(code) + '），请重新选择。', 'error');
@@ -424,6 +427,28 @@ function markChanged(key, value) {
   SETTING_CHANGES[key] = { value };
   const s = BOOT.settings_schema[key];
   if (s && s.key_el) s.key_el.dataset.changed = '1';
+}
+
+const pendingSettingWrites = new Map();
+
+function saveControlValue(key, value, restore) {
+  const previous = pendingSettingWrites.get(key) || Promise.resolve();
+  const write = previous.then(async () => {
+    try {
+      const result = api ? await api.set_setting(key, value) : true;
+      if (result !== true) throw new Error(result?.error || '设置保存失败');
+      markChanged(key, value);
+      updateBootSetting(key, value);
+      applySettingSideEffect(key, value);
+    } catch (error) {
+      toast(String(error.message || error), 'error');
+      if (pendingSettingWrites.get(key) === write) restore(getSettingValue(key));
+    }
+  });
+  pendingSettingWrites.set(key, write);
+  write.finally(() => {
+    if (pendingSettingWrites.get(key) === write) pendingSettingWrites.delete(key);
+  });
 }
 
 let settingsActiveTab = null;   // 当前激活的设置分区 tab (重渲染后保留)
@@ -623,10 +648,8 @@ function buildControl(key, s) {
   if (type === 'boolean') {
     wrap.innerHTML = '<label class="switch"><input type="checkbox" ' + (getSettingValue(key) ? 'checked' : '') + '><span class="slider"></span></label>';
     wrap.firstChild.querySelector('input').onchange = e => {
-      markChanged(key, e.target.checked);
-      if (key === 'glass_enabled') { if (BOOT && BOOT.settings_schema) BOOT.settings_schema[key].value = e.target.checked; applyHwAccel(); }   // 毛玻璃即时生效
-      if (key === 'char_enabled') { if (BOOT && BOOT.settings_schema) BOOT.settings_schema[key].value = e.target.checked; applyCharacterSetting(); }   // 角色小人即时装卸
-      if (api) api.set_setting(key, e.target.checked).catch(err => toast(String(err), 'error'));
+      const control = e.target;
+      saveControlValue(key, control.checked, v => { control.checked = v; });
     };
     return wrap;
   }
@@ -642,16 +665,7 @@ function buildControl(key, s) {
     });
     sel.selectedIndex = Math.min(cur, opts.length - 1);
     sel.onchange = () => {
-      markChanged(key, Number(sel.value));
-      if (key === 'translate_source') updateSourceChip();   // 主页汉化源立即同步
-      if (key === 'page_layout') {
-        // 快捷方式/工具布局切换即时重渲染
-        if (BOOT && BOOT.settings_schema) BOOT.settings_schema[key].value = Number(sel.value);
-        if (currentPage === 'features' && BOOT && BOOT.features) renderFeatures(BOOT.features);
-        if (currentPage === 'tools' && BOOT && BOOT.tools) renderTools(BOOT.tools);
-      }
-      if (key === 'frame_limit') { if (BOOT && BOOT.settings_schema) BOOT.settings_schema[key].value = Number(sel.value); applyFrameLimit(); }   // 帧率上限即时生效
-      if (api) api.set_setting(key, Number(sel.value)).catch(err => toast(String(err), 'error'));
+      saveControlValue(key, Number(sel.value), v => { sel.value = v; });
     };
     wrap.appendChild(sel);
     return wrap;
@@ -661,9 +675,7 @@ function buildControl(key, s) {
     inp.type = 'color';
     inp.value = getSettingValue(key) || '#181818';
     inp.onchange = () => {
-      markChanged(key, inp.value);
-      applyTheme(inp.value);
-      if (api) api.set_setting(key, inp.value).catch(err => toast(String(err), 'error'));
+      saveControlValue(key, inp.value, v => { inp.value = v; });
     };
     wrap.appendChild(inp);
     return wrap;
@@ -683,11 +695,7 @@ function buildControl(key, s) {
     range.oninput = () => { val.textContent = range.value; };
     range.onchange = () => {
       const v = type === 'integer' ? parseInt(range.value, 10) : parseFloat(range.value);
-      markChanged(key, v);
-      if (api) api.set_setting(key, v).catch(err => toast(String(err), 'error'));
-      if (key === 'bg_gaussian_blur_factor') refreshBackgrounds();   // 模糊度立即生效
-      if (key === 'glass_factor') { if (BOOT && BOOT.settings_schema) BOOT.settings_schema[key].value = v; applyGlassFactor(); }  // 毛玻璃系数即时生效
-      if (key === 'control_opacity_factor') { if (BOOT && BOOT.settings_schema) BOOT.settings_schema[key].value = v; applyControlOpacity(); }  // 控件透明度即时生效
+      saveControlValue(key, v, saved => { range.value = saved; val.textContent = saved; });
     };
     wrap.appendChild(rw);
     return wrap;
@@ -714,8 +722,7 @@ function buildControl(key, s) {
       const a = Number(iMin.value), b = Number(iMax.value);
       const lo = Math.min(a, b), hi = Math.max(a, b);
       iMin.value = lo; iMax.value = hi;   // 输入框同步, 避免显示 min>max
-      markChanged(key, [lo, hi]);
-      if (api) api.set_setting(key, [lo, hi]).then(() => updateBootSetting(key, [lo, hi])).catch(err => toast(String(err), 'error'));
+      saveControlValue(key, [lo, hi], saved => { [iMin.value, iMax.value] = saved; });
     };
     iMin.onchange = save; iMax.onchange = save;
     wrap.appendChild(row);
@@ -737,7 +744,7 @@ function buildControl(key, s) {
       // 游戏路径必须过 exe 硬校验 (与启动时的确认窗口同一套规则)
       const r = await api.apply_game_path(p).catch(e => ({ ok: false, error: String(e) }));
       if (!r || !r.ok) {
-        toast('这个目录不能用：' + pcErrorText(r && r.error) + '（目录里必须有 ' + pcExeName + '）', 'error', 6000);
+        toast(pcErrorText(r && r.error), 'error', 6000);
         return;
       }
       inp.value = r.path;
@@ -755,7 +762,8 @@ function buildControl(key, s) {
       if (!v) { toast('游戏路径不能为空', 'warn'); return; }
       const r = await api.apply_game_path(v).catch(e => ({ ok: false, error: String(e) }));
       if (!r || !r.ok) {
-        toast('路径无效：' + pcErrorText(r && r.error) + '（目录里必须有 ' + pcExeName + '）', 'error', 6000);
+        inp.value = getSettingValue(key) || '';
+        toast(pcErrorText(r && r.error), 'error', 6000);
         return;
       }
       if (r.path !== inp.value) inp.value = r.path;

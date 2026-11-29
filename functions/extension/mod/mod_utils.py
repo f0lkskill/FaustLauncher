@@ -725,7 +725,7 @@ class ModManager:
         
         return unloaded_mods
 
-    def unload_mod(self, mod_name: str, run_bat: bool = True) -> str | None:
+    def unload_mod(self, mod_name: str, run_bat: bool = True, *, source_dir=None) -> str | None:
         """卸载单个 Mod：清掉它在投放目录里的所有包。
 
         步骤：
@@ -746,16 +746,18 @@ class ModManager:
             mod_name: Mod 目录名。
             run_bat: 是否执行 Mod 自带的 `Uninstaller.bat`。批量清理时若不想
                 触发 Mod 脚本，可传 False。
+            source_dir: 安装更新后原 Mod 的备份目录。
 
         Returns:
             Mod 名（表示已处理）；Mod 目录不存在或处理异常时返回 None。
         """
-        mod_path = os.path.join(self.mod_dir, mod_name)
+        mod_path = source_dir if source_dir is not None else os.path.join(self.mod_dir, mod_name)
 
         # 没有 mod_info.json 的目录不视为 Mod，直接跳过
         if os.path.isdir(mod_path) and os.path.exists(os.path.join(mod_path, 'mod_info.json')):
             try:
-                mod_info = self.get_mod_info(mod_name)
+                mod_info = (read_json(os.path.join(mod_path, 'mod_info.json'))
+                            if source_dir is not None else self.get_mod_info(mod_name))
                 file_names = mod_info.get('file_names', [])
                 do_flag = False
 
@@ -772,20 +774,26 @@ class ModManager:
                         print(f"执行 {mod_name} Uninstaller.bat 失败(超时或异常): {e}", flush=True)
 
                 for file_name in file_names:
+                    if not isinstance(file_name, str) or not file_name:
+                        continue
+                    parts = file_name.replace('\\', '/').split('/')
+                    if any(part in ('', '.', '..') or ':' in part for part in parts):
+                        continue
                     stem, _ = os.path.splitext(file_name)
                     # 归属前缀：{Mod名}_{去掉扩展名的文件名}
-                    prefix = mod_name + '_' + stem
+                    deployed, prefix = os.path.split(mod_name + '_' + stem)
+                    deployed = os.path.join(target_dir, deployed)
                     try:
-                        targets = os.listdir(target_dir)
+                        targets = os.listdir(deployed)
                     except OSError:
-                        print(f"无法读取目标目录: {target_dir}")
+                        print(f"无法读取目标目录: {deployed}")
                         continue
                     for target_name in targets:
                         # 检查目标文件是否属于当前Mod
                         if not _target_belongs_to(target_name, prefix):
                             # 不属于
                             continue
-                        chosen_file = os.path.join(target_dir, target_name)
+                        chosen_file = os.path.join(deployed, target_name)
 
                         try:
                             os.remove(chosen_file)
@@ -797,7 +805,7 @@ class ModManager:
                         # .bank 的配套差分与版本标记一并清掉，否则会残留孤儿文件
                         if os.path.splitext(target_name)[1].lower() == ".bank":
                             cache = os.path.join(
-                                target_dir, os.path.splitext(target_name)[0] + ".rebank")
+                                deployed, os.path.splitext(target_name)[0] + ".rebank")
                             if os.path.isfile(cache):
                                 try:
                                     os.remove(cache)

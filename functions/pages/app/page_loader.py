@@ -951,10 +951,9 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
         def _sync_cloud_items():
             """内部同步cloud条目。"""
             try:
-                from functions.web_update import zeroasso_download as zd
                 from functions.web_update.web_trigger import WebTrigger
                 from functions.extension.mod.mod_utils import ModManager
-                from functions.web_update.zeroasso_download import download_and_extract_mod
+                from functions.pages.app.app_web import AppApi
                 import re as _re
                 import time as _time
 
@@ -987,44 +986,42 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
                     _cloud_sync_cache['ts'] = _time.time()
                     print(f"[PluginSync] 云端列表: {len(cloud_addons)} 插件 / {len(cloud_mods)} Mod")
 
+                core = getattr(obj, 'core', None)
+                resource_api = (getattr(obj, 'resource_api', None)
+                                or AppApi(core, {}, start_services=False))
                 local_addons = {}
                 try:
-                    assert obj is not None
-                    for a in obj.core.addon_manager.get_all_addons():
-                        local_addons[str(a.get('name', ''))] = str(a.get('info', {}).get('version', ''))
+                    for addon in core.addon_manager.get_all_addons():
+                        directory = addon['name']
+                        info = addon['info']
+                        name = str(info.get('name') or directory).strip()
+                        local_addons[name] = (directory, info.get('version'))
+                        local_addons.setdefault(directory, local_addons[name])
                 except Exception:
                     pass
                 local_mods = {}
                 try:
-                    for m in ModManager().get_all_mods():
-                        local_mods[str(m.get('name', ''))] = str(m.get('version', ''))
+                    manager = ModManager()
+                    for mod in manager.get_all_mods():
+                        directory = mod['name']
+                        info = manager.get_mod_info(directory)
+                        name = str(info.get('name') or directory).strip()
+                        local_mods[name] = (directory, info.get('version'))
+                        local_mods.setdefault(directory, local_mods[name])
                 except Exception:
                     pass
 
                 jobs = []
-                try:
-                    for page in cloud_addons:
-                        for it in (page or []):
-                            name = str(it.get('name', ''))
-                            if not name or it.get('disabled'):
-                                continue
-                            url = it.get('dowload_url') or it.get('download_url', '')
-                            if not url or name not in local_addons:
-                                continue
-                            if _ver(it.get('version')) > _ver(local_addons[name]):
-                                jobs.append(('addon', name, url, it.get('icon_url', '')))
-                    for page in cloud_mods:
-                        for it in (page or []):
-                            name = str(it.get('name', ''))
-                            if not name or it.get('disabled'):
-                                continue
-                            url = it.get('dowload_url') or it.get('download_url', '')
-                            if not url or name not in local_mods:
-                                continue
-                            if _ver(it.get('version')) > _ver(local_mods[name]):
-                                jobs.append(('mod', name, url, it.get('icon_url', '')))
-                except Exception as e:
-                    print(f"[PluginSync] 版本对比失败: {e}")
+                for kind, pages, local in (
+                        ('addon', cloud_addons, local_addons), ('mod', cloud_mods, local_mods)):
+                    for item in resource_api._iter_cloud_addons(pages):
+                        name = str(item.get('name') or '').strip()
+                        if name not in local or item.get('disabled'):
+                            continue
+                        url = resource_api._resource_download_url(item)
+                        directory, version = local[name]
+                        if url and _ver(item.get('version')) > _ver(version):
+                            jobs.append((kind, name, url, directory))
 
                 if not jobs:
                     print("插件与 Mod 均为最新版本")
@@ -1032,20 +1029,22 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
 
                 print(f"正在对比云端插件与 Mod 版本... 共 {len(jobs)} 项待更新")
 
-                for kind, name, url, _icon in jobs:
+                updated = set()
+                for kind, name, url, directory in jobs:
+                    if is_cancel_requested():
+                        break
+                    if (kind, directory) in updated:
+                        continue
                     label = '插件' if kind == 'addon' else 'Mod'
                     _push_status(name, f'正在更新 {label} {name} ...')
                     print(f"检测到 {label} {name} 有新版本, 正在更新...")
-                    target = 'addons' if kind == 'addon' else 'mods'
-                    download_files = [{'url': url, 'name': name, 'temp_filename': f"{name}.7z"}]
-                    gui = None
-                    if hasattr(zd, 'DownloadGUI'):
-                        gui = zd.DownloadGUI(None, target, False,
-                                             download_func=download_and_extract_gui)
                     try:
-                        ok = download_and_extract_mod(gui, target, download_files)
+                        ok = resource_api._install_cloud_archive(
+                            kind, name, url, directory, None, print, reload_addons=False,
+                            cancel=is_cancel_requested)
                         print(f"{label} {name} 更新完成" if ok else f"{label} {name} 更新失败")
                         if ok:
+                            updated.add((kind, directory))
                             # 自动更新不经过前端下载抽屉，这里补记下载次数；
                             # 后台执行，避免上报接口拖慢后续资源更新。
                             def _report_auto_download(kind=kind, name=name):
@@ -1205,9 +1204,7 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
 
         _push_step('launch')
 
-        if len(sys.argv) > 1 or need_run_game:
-            pass
-        else:
+        if not need_run_game:
             downloading = False
             try:
                 from functions.web_update import zeroasso_download as _zd

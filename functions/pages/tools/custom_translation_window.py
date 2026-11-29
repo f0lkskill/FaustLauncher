@@ -17,6 +17,7 @@ if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
 from functions.base.common.path_utils import get_web_root
+from functions.base.common.translation_patches import apply_patch as _recursive_apply, compute_diff as _compute_diff
 from functions.base.skin_theme import window_background
 from functions.base.window_chrome import (
     WindowChromeBridge,
@@ -69,82 +70,6 @@ def _normalize_path(path: str) -> str:
     """内部规范化路径。"""
     return path.replace("\\", "/")
 
-def _recursive_apply(original, changes):
-    """内部recursiveapply相关处理。"""
-    if isinstance(original, dict) and isinstance(changes, dict):
-        for k, v in changes.items():
-            if k in original:
-                if isinstance(original[k], (dict, list)) and isinstance(v, (dict, list)):
-                    _recursive_apply(original[k], v)
-                else:
-                    original[k] = v
-    elif isinstance(original, list) and isinstance(changes, list):
-        id_map = {}
-        for idx, item in enumerate(original):
-            if isinstance(item, dict) and "id" in item:
-                id_map[item["id"]] = idx
-        for key, value in list(id_map.items()):
-            id_map[str(key)] = value
-        for idx, change in enumerate(changes):
-            if isinstance(change, dict) and "id" in change and "changes" in change:
-                target_id = change["id"]
-                change_data = change.get("changes", {})
-                target_idx = id_map.get(target_id, id_map.get(str(target_id)))
-                if target_idx is not None:
-                    orig_item = original[target_idx]
-                    if isinstance(orig_item, (dict, list)) and isinstance(change_data, (dict, list)):
-                        _recursive_apply(orig_item, change_data)
-                    else:
-                        original[target_idx] = change_data
-            elif idx < len(original):
-                if isinstance(original[idx], (dict, list)) and isinstance(change, (dict, list)):
-                    _recursive_apply(original[idx], change)
-                else:
-                    original[idx] = change
-
-def _compute_diff(original, modified, _count=None):
-    """内部computediff相关处理。"""
-    if isinstance(original, dict) and isinstance(modified, dict):
-        changes = {}
-        for k, v in modified.items():
-            if k in original:
-                sub, n = _compute_diff(original[k], v, _count)
-                if sub is not None:
-                    changes[k] = sub
-            else:
-                changes[k] = v
-                if _count is not None:
-                    _count[0] += 1
-        return (changes if changes else None, _count[0] if _count is not None else -1)
-    elif isinstance(original, list) and isinstance(modified, list):
-        has_ids = all(isinstance(it, dict) and "id" in it for it in original)
-        if has_ids:
-            id_to_orig = {item["id"]: item for item in original}
-            changes_list = []
-            for item in modified:
-                if not isinstance(item, dict) or "id" not in item:
-                    continue
-                item_id = item["id"]
-                if item_id in id_to_orig:
-                    sub, n = _compute_diff(id_to_orig[item_id], item, _count)
-                    if sub is not None:
-                        changes_list.append({"id": item_id, "changes": sub, "action": "modified"})
-            return (changes_list if changes_list else None, _count[0] if _count is not None else -1)
-        else:
-            changes_list = []
-            min_len = min(len(original), len(modified))
-            for i in range(min_len):
-                sub, n = _compute_diff(original[i], modified[i], _count)
-                if sub is not None:
-                    changes_list.append(sub)
-            return (changes_list if changes_list else None, _count[0] if _count is not None else -1)
-    else:
-        if original != modified:
-            if _count is not None:
-                _count[0] += 1
-            return (modified, _count[0] if _count is not None else -1)
-        return (None, _count[0] if _count is not None else -1)
-
 def _coerce_value(original, raw):
     """内部coerce值相关处理。"""
     if isinstance(original, bool):
@@ -188,41 +113,9 @@ def _resolve_parts(container, path_str):
                     return [f"[{idx}]"] + sub, True
     return [], False
 
-def _diff_has_path(diff, nav):
-    """内部diffhas路径相关处理。"""
-    if not nav:
-        return bool(diff)
-    if isinstance(diff, dict):
-        if "action" in diff and isinstance(diff.get("changes"), dict):
-            action = diff.get("action")
-            if action in ("added", "deleted", "replaced"):
-                return True
-            if action == "modified":
-                return _diff_has_path(diff["changes"], nav)
-            return False
-        if nav in diff:
-            return True
-        if "/" in nav:
-            head, rest = nav.split("/", 1)
-            if head in diff:
-                return _diff_has_path(diff[head], rest)
-        return False
-    if isinstance(diff, list):
-        if nav.startswith("[") and "]" in nav:
-            end = nav.index("]")
-            idx_str = nav[1:end]
-            rest = nav[end + 1:]
-            if rest.startswith("/"):
-                rest = rest[1:]
-            if not idx_str.isdigit():
-                return False
-            idx = int(idx_str)
-            if 0 <= idx < len(diff):
-                if not rest:
-                    return True
-                return _diff_has_path(diff[idx], rest)
-        return False
-    return True
+def _diff_has_path(diff, original, parts):
+    _, hit = _diff_remove_aligned(diff, original, parts, remove=False)
+    return hit
 
 def _patch_has_value(patch, kw):
     """内部patchhas值相关处理。"""
@@ -273,36 +166,18 @@ def _replace_in_data(data, kw, replacement, count):
                 data[i] = re.sub(re.escape(kw), lambda m: replacement, it, flags=re.IGNORECASE)
                 count[0] += 1
 
-def _diff_remove_aligned(diff, original, parts):
+def _diff_remove_aligned(diff, original, parts, remove=True):
     """内部diffremovealigned相关处理。"""
     if not parts:
         return None, True
     part = parts[0]
     rest = parts[1:]
     if isinstance(diff, dict):
-        if "action" in diff and isinstance(diff.get("changes"), dict):
-            action = diff.get("action")
-            if action == "modified":
-                ch, hit = _diff_remove_aligned(diff["changes"], original, parts)
-                if not hit:
-                    return diff, False
-                if ch is None or not ch:
-                    return None, True
-                out = dict(diff)
-                out["changes"] = ch
-                return out, True
-            if action in ("added", "deleted", "replaced"):
-                return None, True
-            return diff, False
         if part in diff:
-            if not rest:
-                out = dict(diff)
-                out.pop(part, None)
-                return (out or None), True
-            sub_orig = original.get(part) if isinstance(original, dict) else None
-            sub, hit = _diff_remove_aligned(diff[part], sub_orig, rest)
-            if not hit:
-                return diff, False
+            sub_orig, _ = _navigate_get(original, [part])
+            sub, hit = _diff_remove_aligned(diff[part], sub_orig, rest, remove)
+            if not hit or not remove:
+                return diff, hit
             out = dict(diff)
             if sub is None or not sub:
                 out.pop(part, None)
@@ -310,101 +185,77 @@ def _diff_remove_aligned(diff, original, parts):
                 out[part] = sub
             return (out or None), True
         return diff, False
-    if isinstance(diff, list):
-        if part.startswith("[") and part.endswith("]"):
-            wrapped = all(isinstance(it, dict) and "id" in it and "changes" in it
-                          for it in diff)
-            if not wrapped:
-                return None, True
-            idx = int(part[1:-1])
-            real_idx = idx
-            if isinstance(original, list) and 0 <= idx < len(original):
-                oitem = original[idx]
-                if isinstance(oitem, dict) and "id" in oitem:
-                    for i, item in enumerate(diff):
-                        if isinstance(item, dict) and item.get("id") == oitem["id"]:
-                            real_idx = i
-                            break
-            if not (0 <= real_idx < len(diff)):
-                return diff, False
-            item = diff[real_idx]
-            if not rest:
-                out = list(diff)
-                out.pop(real_idx)
-                return (out or None), True
-            if isinstance(item, dict) and "changes" in item:
-                sub_orig = original[idx] if (isinstance(original, list) and 0 <= idx < len(original)) else None
-                ch, hit = _diff_remove_aligned(item["changes"], sub_orig, rest)
-                if not hit:
-                    return diff, False
-                out = list(diff)
-                if ch is None or not ch:
-                    out.pop(real_idx)
-                else:
-                    new_item = dict(item)
-                    new_item["changes"] = ch
-                    out[real_idx] = new_item
-                return (out or None), True
-            return diff, False
-        return diff, False
+    if isinstance(diff, list) and part.startswith("[") and part.endswith("]"):
+        idx = int(part[1:-1])
+        sub_orig = original[idx] if isinstance(original, list) and idx < len(original) else None
+        for entry_index, item in enumerate(diff):
+            if _id_entry(item):
+                if isinstance(sub_orig, dict) and str(sub_orig.get("id")) == str(item["id"]):
+                    sub, hit = _diff_remove_aligned(item["changes"], sub_orig, rest, remove)
+                    if not hit or not remove:
+                        return diff, hit
+                    out = list(diff)
+                    if sub is None:
+                        out.pop(entry_index)
+                    else:
+                        out[entry_index] = dict(item, changes=sub)
+                    return out or None, True
+            elif entry_index == idx:
+                if not remove:
+                    _, hit = _diff_remove_aligned(item, sub_orig, rest, remove=False)
+                    return diff, hit
+                return _diff_remove_aligned(_positional_patch(diff, original), original, parts)
     return diff, False
 
-def _diff_leaf_paths(diff, original, prefix=""):
-    """内部diffleafpaths相关处理。"""
-    out = []
-    if isinstance(diff, dict):
-        if "action" in diff and isinstance(diff.get("changes"), dict):
-            action = diff.get("action")
-            if action == "modified":
-                out.extend(_diff_leaf_paths(diff["changes"], original, prefix))
-            elif action in ("added", "deleted", "replaced"):
-                out.append(prefix or "root")
-            return out
-        for k, v in diff.items():
-            sub = prefix + "/" + k if prefix else k
-            sub_orig = original.get(k) if isinstance(original, dict) else None
-            if isinstance(v, (dict, list)):
-                out.extend(_diff_leaf_paths(v, sub_orig, sub))
-            else:
-                out.append(sub)
-    elif isinstance(diff, list):
-        for i, item in enumerate(diff):
-            oidx = i
-            if isinstance(item, dict) and "id" in item and isinstance(original, list):
-                for oi, oitem in enumerate(original):
-                    if isinstance(oitem, dict) and oitem.get("id") == item["id"]:
-                        oidx = oi
-                        break
-            sub = prefix + "/[" + str(oidx) + "]" if prefix else "[" + str(oidx) + "]"
-            sub_orig = original[oidx] if (isinstance(original, list) and 0 <= oidx < len(original)) else None
-            if isinstance(item, (dict, list)):
-                out.extend(_diff_leaf_paths(item, sub_orig, sub))
-            else:
-                out.append(sub)
-    else:
-        out.append(prefix)
+def _id_entry(item):
+    return isinstance(item, dict) and "id" in item and "changes" in item
+
+def _positional_patch(diff, original):
+    if not isinstance(diff, list):
+        return diff
+    out = {}
+    for idx, item in enumerate(diff):
+        if _id_entry(item):
+            idx = next((i for i, row in enumerate(original or [])
+                        if isinstance(row, dict) and str(row.get("id")) == str(item["id"])), None)
+            if idx is None:
+                continue
+            item = item["changes"]
+        out[f"[{idx}]"] = item
     return out
 
-def _diff_union(a, b):
+def _diff_leaf_paths(diff, original, path=()):
+    if isinstance(diff, dict):
+        for key, value in diff.items():
+            item, exists = _navigate_get(original, [key])
+            if exists:
+                yield from _diff_leaf_paths(value, item, (*path, key))
+    elif isinstance(diff, list) and isinstance(original, list):
+        indices_by_id = {str(row["id"]): idx for idx, row in enumerate(original)
+                         if isinstance(row, dict) and "id" in row}
+        for idx, entry in enumerate(diff):
+            if _id_entry(entry):
+                idx = indices_by_id.get(str(entry["id"]), len(original))
+                entry = entry["changes"]
+            if idx < len(original):
+                yield from _diff_leaf_paths(entry, original[idx], (*path, f"[{idx}]"))
+    elif path:
+        yield path
+
+def _diff_union(a, b, original):
     """内部diffunion相关处理。"""
     if b is None:
         return a
     if a is None:
         return b
+    if isinstance(original, list) and isinstance(b, dict):
+        a = _positional_patch(a, original)
     if isinstance(a, dict) and isinstance(b, dict):
-        if ("action" in a) != ("action" in b):
-            return b
-        if "action" in a and "action" in b:
-            if a.get("action") == "modified" and b.get("action") == "modified":
-                merged = _diff_union(a.get("changes") or {}, b.get("changes") or {})
-                if not merged:
-                    return None
-                return {"id": b.get("id", a.get("id")), "changes": merged, "action": "modified"}
-            return b
         out = {}
         for k in dict.fromkeys(list(a.keys()) + list(b.keys())):
             if k in a and k in b:
-                m = _diff_union(a[k], b[k])
+                sub_orig, _ = _navigate_get(original, [k])
+                m = _diff_union(a[k], b[k], sub_orig)
                 if m is not None:
                     out[k] = m
             elif k in a:
@@ -413,16 +264,17 @@ def _diff_union(a, b):
                 out[k] = b[k]
         return out or None
     if isinstance(a, list) and isinstance(b, list):
-        by_id_a = {it["id"]: it for it in a if isinstance(it, dict) and "id" in it}
-        by_id_b = {it["id"]: it for it in b if isinstance(it, dict) and "id" in it}
+        by_id_a = {str(it["id"]): it for it in a if _id_entry(it)}
+        by_id_b = {str(it["id"]): it for it in b if _id_entry(it)}
         if by_id_a or by_id_b:
             out = []
             for iid in dict.fromkeys(list(by_id_a.keys()) + list(by_id_b.keys())):
                 ia, ib = by_id_a.get(iid), by_id_b.get(iid)
                 if ia and ib:
-                    m = _diff_union(ia, ib)
-                    if m is not None:
-                        out.append(m)
+                    sub_orig = next((row for row in original or [] if isinstance(row, dict)
+                                     and str(row.get("id")) == str(iid)), None)
+                    changes = _diff_union(ia["changes"], ib["changes"], sub_orig)
+                    out.append(dict(ib, changes=changes))
                 elif ia:
                     out.append(ia)
                 else:
@@ -466,17 +318,15 @@ def _navigate_get(data, path_parts):
         return None, False
     cur = data
     for part in path_parts:
-        if part.startswith("[") and part.endswith("]"):
-            if not isinstance(cur, list):
-                return None, False
-            idx = int(part[1:-1])
-            if not (0 <= idx < len(cur)):
-                return None, False
-            cur = cur[idx]
-        else:
-            if not isinstance(cur, dict) or part not in cur:
-                return None, False
+        if isinstance(cur, dict) and part in cur:
             cur = cur[part]
+        elif isinstance(cur, list) and part.startswith("[") and part.endswith("]"):
+            index = part[1:-1]
+            if not index.isdecimal() or int(index) >= len(cur):
+                return None, False
+            cur = cur[int(index)]
+        else:
+            return None, False
     return cur, True
 
 def _navigate_and_set(data, path_parts, value):
@@ -856,12 +706,15 @@ class TranslationEngine:
             if not hidden_layers:
                 return False
             nav = path[5:] if path.startswith("root/") else path
+            parts, ok = _resolve_parts(self.original_data, nav)
+            if not ok:
+                return False
             sources = []
             for marker in self.layer_order():
                 if self.is_disabled(marker):
                     continue
                 patch = (self._layers.get(marker) or {}).get(self.current_relative)
-                if patch and _diff_has_path(patch, nav):
+                if patch and _diff_has_path(patch, self.original_data, parts):
                     sources.append(marker)
             if not sources:
                 return False
@@ -1053,10 +906,8 @@ class TranslationEngine:
             orig_ref = None
         if not ok or not parts:
             return {"ok": False, "msg": "无法定位该字段的路径，请尝试重新加载文件"}
-        had_unsaved = False
-        cur, has_cur = _navigate_get(self.modified_data, parts)
-        sv, has_sv = _navigate_get(self.saved_view, parts)
-        had_unsaved = has_cur != has_sv or (has_cur and has_sv and cur != sv)
+        pending, _ = _compute_diff(self.saved_view, self.modified_data)
+        pending, had_unsaved = _diff_remove_aligned(pending, orig_ref, parts)
         removed = []
         for marker in self.layer_order():
             patches = self._layers.get(marker) or {}
@@ -1074,6 +925,8 @@ class TranslationEngine:
             removed.append(self._layer_name(marker))
         self._remerge_current()
         self.saved_view = _deep_copy(self.modified_data)
+        if pending:
+            _recursive_apply(self.modified_data, pending)
         if had_unsaved:
             removed.append("临时修改")
         if not removed:
@@ -1081,42 +934,48 @@ class TranslationEngine:
         self._invalidate_flat()
         return {"ok": True, "msg": f"已撤销字段 '{path}' 的修改 ({', '.join(removed)})"}
 
-    def _compute_and_save(self, relative: str, marker: str):
-        """内部computeandsave相关处理。"""
-        base = self._merge_relative(relative, skip_layer=marker)
+    def _save_edited_values(self, relative, marker, previous, modified):
         count = [0]
-        diff, _ = _compute_diff(base, self.modified_data, count)
-        patches = self._layers.setdefault(marker, {})
-        if diff is None:
-            patches.pop(relative, None)
-        else:
+        edits, _ = _compute_diff(previous, modified, count)
+        if edits is None:
+            return 0
+        original = self.original_data
+        base = self._merge_relative(relative, skip_layer=marker)
+        target = _deep_copy(original)
+        # Strip edits from the active patch first. Only move an edited field
+        # from another layer when its visible value needs a new override.
+        pending = {}
+        for parts in _diff_leaf_paths(edits, original):
+            value, _ = _navigate_get(modified, parts)
+            base_value, _ = _navigate_get(base, parts)
+            pending.setdefault(marker, []).append(parts)
+            if value == base_value:
+                continue
+            _navigate_and_set(target, parts, value)
+            for other in self.layer_order():
+                if other != marker and not self.is_disabled(other):
+                    pending.setdefault(other, []).append(parts)
+
+        for layer, paths in pending.items():
+            patches = self._layers[layer]
             old = patches.get(relative)
-            patches[relative] = _diff_union(old, diff) if old else diff
-        self._persist_layer(marker)
-        if diff is not None and self.original_data is not None:
-            leaf_paths = _diff_leaf_paths(diff, self.original_data)
-            for omarker in self.layer_order():
-                if omarker == marker:
-                    continue
-                opatches = self._layers.get(omarker) or {}
-                opatch = opatches.get(relative)
-                if not opatch:
-                    continue
-                new_opatch = opatch
-                for leaf in leaf_paths:
-                    parts, ok = _resolve_parts(self.original_data, leaf)
-                    if not ok or not parts:
-                        continue
-                    sub, hit = _diff_remove_aligned(new_opatch, self.original_data, parts)
-                    if hit:
-                        new_opatch = sub
-                if new_opatch is not opatch:
-                    if new_opatch is None or not new_opatch:
-                        opatches.pop(relative, None)
-                    else:
-                        opatches[relative] = new_opatch
-                    self._persist_layer(omarker)
+            updated = old
+            for parts in paths:
+                updated, _ = _diff_remove_aligned(updated, original, parts)
+            if layer == marker:
+                diff, _ = _compute_diff(original, target)
+                updated = _diff_union(updated, diff, original)
+            if updated == old:
+                continue
+            if updated:
+                patches[relative] = updated
+            else:
+                patches.pop(relative, None)
+            self._persist_layer(layer)
         return count[0]
+
+    def _compute_and_save(self, relative: str, marker: str):
+        return self._save_edited_values(relative, marker, self.saved_view, self.modified_data)
 
     def compute_and_save(self):
         """computeandsave相关处理。"""
@@ -1250,36 +1109,7 @@ class TranslationEngine:
         _replace_in_data(new_data, kw, replacement, count)
         if count[0] == 0:
             return 0
-        diff_base = self._merge_relative(relative, skip_layer=self._active)
-        diff, _ = _compute_diff(diff_base, new_data, [0])
-        if diff is not None:
-            marker = self._active
-            patches = self._layers.setdefault(marker, {})
-            old = patches.get(relative)
-            patches[relative] = _diff_union(old, diff) if old else diff
-            self._persist_layer(marker)
-            leaf_paths = _diff_leaf_paths(diff, original)
-            for omarker in self.layer_order():
-                if omarker == marker:
-                    continue
-                opatches = self._layers.get(omarker) or {}
-                opatch = opatches.get(relative)
-                if not opatch:
-                    continue
-                new_opatch = opatch
-                for leaf in leaf_paths:
-                    parts, ok = _resolve_parts(original, leaf)
-                    if not ok or not parts:
-                        continue
-                    sub, hit = _diff_remove_aligned(new_opatch, original, parts)
-                    if hit:
-                        new_opatch = sub
-                if new_opatch is not opatch:
-                    if new_opatch is None or not new_opatch:
-                        opatches.pop(relative, None)
-                    else:
-                        opatches[relative] = new_opatch
-                    self._persist_layer(omarker)
+        self._save_edited_values(relative, self._active, base, new_data)
         return count[0]
 
     def _clear_current_state(self):

@@ -341,7 +341,7 @@ function confirmReinstall(kind, dirs, label) {
     (async () => {
       const r = await api.prepare_reinstall(kind, dirs[0]).catch(e => ({ error: String(e) }));
       if (r && r.ok && r.item) {
-        startDownloadItem(kind, r.item);
+        startDownloadItem(kind, {...r.item, local_dir: r.local_dir});
         toast('已开始重装' + label, 'info', 3000);
       } else if (r && r.error) {
         toast('准备重装失败: ' + r.error, 'error');
@@ -352,7 +352,7 @@ function confirmReinstall(kind, dirs, label) {
   const panel = document.createElement('div');
   panel.className = 'panel-overlay';
   panel.innerHTML = '<div class="panel-card"><div class="panel-head"><h3>重装所有' + label + '</h3><button class="panel-close"><svg class="ico" data-icon="close.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg></button></div>' +
-    '<div class="panel-body"><p>将删除本地资源，并使用启动时缓存的云端信息重新安装。是否继续？</p></div>' +
+    '<div class="panel-body"><p>下载包通过检查后，将在原目录重装并保留本地用户文件。是否继续？</p></div>' +
     '<div class="panel-foot"><button class="btn btn-ghost" data-no>取消</button><button class="btn btn-primary" data-yes>确认重装</button></div></div>';
   document.body.appendChild(panel);
   bindOverlayClose(panel);
@@ -366,7 +366,7 @@ function confirmReinstall(kind, dirs, label) {
     const prepared = [];
     for (const dir of dirs) {
       const r = await api.prepare_reinstall(kind, dir).catch(e => ({ error: String(e) }));
-      if (r && r.ok && r.item) prepared.push(r.item);
+      if (r && r.ok && r.item) prepared.push({...r.item, local_dir: r.local_dir});
       else if (r && r.error) toast('准备重装失败: ' + r.error, 'error');
     }
     prepared.forEach(item => startDownloadItem(kind, item));

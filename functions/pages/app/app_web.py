@@ -1037,7 +1037,7 @@ def _find_local_dep(name, kind=None):
 class AppApi:
 
     """AppApi类。"""
-    def __init__(self, core, window_ref):
+    def __init__(self, core, window_ref, *, start_services=True):
         """初始化对象状态。"""
         self.core = core
         self.window_ref = window_ref
@@ -1049,12 +1049,13 @@ class AppApi:
         self._notice_lock = threading.Lock()
         self._notice_manager = None
         self._user_sync_started = False
-        # 下载抽屉的取消: 任务名 -> 正在跑的 HeadlessDownloadGUI 列表
+        # 下载抽屉运行中的任务及其下载器，含尚未开始传输的任务。
         self._dl_lock = threading.Lock()
         self._dl_guis = {}
         self._dl_cancelled = set()
-        self._start_user_sync()
-        self._bind_skin_events()
+        if start_services:
+            self._start_user_sync()
+            self._bind_skin_events()
 
     def _bind_skin_events(self):
         """绑定皮肤的后台任务: 云端清单预取 + 当前皮肤的版本补齐。"""
@@ -1487,21 +1488,16 @@ class AppApi:
         cloud = skin_store.cloud_theme_map()
         return _skin_profile_uris(entries, cloud)
 
-    def _skin_pusher(self):
-        """生成皮肤下载的进度回调: 直接推下载抽屉那种 ``status``/``progress`` 事件。
-
-        与插件/Mod 下载完全同一条管线 —— 前端 ``__onEvent`` 收到后按任务名
-        更新下载抽屉里对应的那一行, 抽屉会自动弹出。
-        """
+    def _skin_pusher(self, skin_id, download_id=''):
+        """给手动皮肤下载的进度事件附上皮肤 ID 和本次请求 ID。"""
         def _push(payload):
-            """内部推送相关操作。"""
-            try:
-                self._push_event(str(payload.get("event") or "progress"), payload)
-            except Exception:
-                pass
+            self._push_event(str(payload.get('event') or 'progress'), {
+                **payload, 'download_kind': 'skin', 'skin_id': skin_id,
+                'download_id': str(download_id or ''),
+            })
         return _push
 
-    def prepare_skin(self, skin_id=""):
+    def prepare_skin(self, skin_id="", download_id=""):
         """确保皮肤已在本地: 版本不一致或未安装时下载并解压。
 
         下载动作会阻塞当前桥调用, 进度按下载抽屉的事件格式推给前端。
@@ -1511,12 +1507,12 @@ class AppApi:
         sid = str(skin_id or "").strip()
         if not sid:
             return {"ok": True, "active": "", "installed": True, "downloaded": False}
-        result = skin_store.ensure_skin_installed(sid, progress=self._skin_pusher())
+        result = skin_store.ensure_skin_installed(sid, progress=self._skin_pusher(sid, download_id))
         if result.get("ok"):
             _LAST_BG_PATH.pop("path", None)
         return result
 
-    def install_skin(self, skin_id=""):
+    def install_skin(self, skin_id="", download_id=""):
         """强制重新下载并覆盖安装皮肤 (``needs_update`` 的手动入口)。"""
         from functions.base import skin_store
 
@@ -1528,7 +1524,7 @@ class AppApi:
             return {"ok": False, "error": "云端没有该皮肤的信息"}
         if not theme.get("url"):
             return {"ok": False, "error": "云端没有该皮肤的下载地址"}
-        result = skin_store._install_from_cloud(sid, theme, self._skin_pusher())
+        result = skin_store._install_from_cloud(sid, theme, self._skin_pusher(sid, download_id))
         if result.get("ok"):
             _LAST_BG_PATH.pop("path", None)
         return result
@@ -1561,7 +1557,7 @@ class AppApi:
         if needs_work:
             print("[Skin] %s 需要补齐: 本地 %s -> 云端 %s" % (
                 sid, item.get("version") or "未安装", theme.get("version") or "未知"))
-        result = skin_store.ensure_skin_installed(sid, progress=self._skin_pusher())
+        result = skin_store.ensure_skin_installed(sid, progress=self._skin_pusher(sid))
         if result.get("ok"):
             _LAST_BG_PATH.pop("path", None)
             self._push_event("skin_assets_changed", {"skin_id": sid})
@@ -1773,8 +1769,8 @@ class AppApi:
                     "game_exe": GAME_EXE, "reason": reason}
         auto_fixed = os.path.normcase(picked) != os.path.normcase(norm)
         game_path = picked
-        self.core.settings_manager.set_setting("game_path", game_path)
-        self.core.settings_manager.save_settings()
+        if not self.core.settings_manager.commit_changes({"game_path": game_path}):
+            return {"ok": False, "error": "save_failed", "path": game_path}
         self.core.pending_steam_path = ""
         try:
             page = self.core.page_loader.get_page("settings")
@@ -1864,8 +1860,8 @@ class AppApi:
         if blocked:
             print(f"[User] 改名被冷却限制拒绝: {blocked}")
             return {"ok": False, "limited": True, "error": blocked}
-        self.core.settings_manager.set_setting(key, value)
-        self.core.settings_manager.save_settings()
+        if not self.core.settings_manager.commit_changes({key: value}):
+            return {"ok": False, "error": "设置保存失败，请检查配置文件是否可写。"}
         if str(key) == "user_name":
             self._mark_user_name_changed()
             self._push_user_name()
@@ -1877,15 +1873,17 @@ class AppApi:
         changes = changes or {}
         blocked = ""
         renamed = False
+        accepted = {}
         for key, value in changes.items():
             reason = self._guard_user_name(key, value)
             if reason:
                 blocked = reason
                 continue
-            self.core.settings_manager.set_setting(key, value)
+            accepted[key] = value
             if str(key) == "user_name":
                 renamed = True
-        self.core.settings_manager.save_settings()
+        if accepted and not self.core.settings_manager.commit_changes(accepted):
+            return {"ok": False, "error": "设置保存失败，请检查配置文件是否可写。"}
         if renamed:
             self._mark_user_name_changed()
             self._push_user_name()
@@ -1979,7 +1977,7 @@ class AppApi:
         def _run():
             """内部执行相关操作。"""
             from functions.pages.app.page_loader import download_and_launch
-            obj = type("WebAppShim", (), {"root": None, "core": self.core})()
+            obj = type("WebAppShim", (), {"root": None, "core": self.core, "resource_api": self})()
             try:
                 download_and_launch(obj=obj, need_run_game=True)
                 _monitor_game_process(self.window_ref)
@@ -2417,7 +2415,7 @@ class AppApi:
                 name = str(item.get('name') or '').strip()
                 if not name or name in index:
                     continue
-                url = item.get('dowload_url') or item.get('download_url') or item.get('url')
+                url = self._resource_download_url(item)
                 if url:
                     index[name] = item
 
@@ -2435,64 +2433,35 @@ class AppApi:
         return index.get(str(name).strip())
 
     def _reinstall_local(self, kind, local_dir):
-        """后台重装一个已安装资源：停插件/卸载 Mod → 删旧目录 → 下载新版。
+        """通过常规安装流程重装，使用现有资源的目录名。"""
+        prepared = self.prepare_reinstall(kind, local_dir)
+        if not prepared['ok']:
+            return prepared
+        item = prepared['item']
+        local_dir = prepared['local_dir']
+        name = str(item['name']).strip()
+        url = self._resource_download_url(item)
+        errors = []
 
-        插件删除前会先停宿主、结束占用目录的子进程，并用带重试的 rmtree
-        兜底；删除成功后立即重载插件，下载完成后下载链路还会再重载一次。
+        def log(message):
+            errors.append(message)
+            print(message)
 
-        Args:
-            kind: ``'addon'`` 或 ``'mod'``。
-            local_dir: 本地资源目录名。
-
-        Returns:
-            dict: ``{'ok': bool, 'error': str|None}``。
-        """
-        import json
-        root = 'addons' if kind == 'addon' else 'mods'
-        info_name = 'addon_info.json' if kind == 'addon' else 'mod_info.json'
-        local_dir = str(local_dir)
-        local_path = os.path.join(root, local_dir)
-        info_path = os.path.join(local_path, info_name)
-        if not os.path.isfile(info_path):
-            return {'ok': False, 'error': f'资源信息不存在: {local_dir}'}
         try:
-            info = read_json(info_path)
-            cloud = self._cached_resource(kind, str(info.get('name') or local_dir))
-            if cloud is None:
-                return {'ok': False, 'error': f'缓存中没有与 {info.get("name") or local_dir} 完全匹配的云端资源'}
-            cloud_name = str(cloud.get('name'))
-            url = cloud.get('dowload_url') or cloud.get('download_url') or cloud.get('url')
-
+            addon_pages = self._get_cached_list('addon')
             if kind == 'addon':
-                am = getattr(self.core, 'addon_manager', None)
-                if am is not None and hasattr(am, 'unload_addon'):
-                    am.unload_addon(local_dir)
-                self._release_addon_dir(local_dir)
-            if kind == 'mod':
-                try:
-                    from functions.extension.mod.mod_utils import ModManager
-                    ModManager().unload_mod(local_dir)
-                except Exception:
-                    pass
-            if os.path.isdir(local_path):
-                errs = self._rmtree_robust(local_path)
-                if errs or os.path.isdir(local_path):
-                    first = errs[0][0] if errs else local_path
-                    return {'ok': False, 'error': f'删除旧资源失败，仍被占用: {first}'}
-            if kind == 'addon':
-                # 旧插件已卸载，先重载（下载完成后下载链路还会再重载一次）。
-                self._reload_addons_async(notify=False)
-            from functions.web_update.zeroasso_download import download_and_extract_mod
-            gui = HeadlessDownloadGUI(root, auto_start=False, task=cloud_name)
-            ok = download_and_extract_mod(gui, root, [{
-                'url': url, 'name': cloud_name, 'temp_filename': f'{cloud_name}.7z'
-            }])
+                ok = self._install_addon_sync(
+                    name, url, addon_pages, log=log, local_dir=local_dir)
+            else:
+                mod_pages = self._get_cached_list('mod')
+                ok = self._install_mod_sync(
+                    name, url, addon_pages, mod_pages, log=log, local_dir=local_dir)
             if not ok:
-                return {'ok': False, 'error': f'下载失败: {cloud_name}'}
+                return {'ok': False, 'error': errors[-1] if errors else f'重装失败: {name}'}
             self._notify_res_changed(kind)
             return {'ok': True, 'error': None}
-        except Exception as e:
-            return {'ok': False, 'error': str(e)}
+        except Exception as exc:
+            return {'ok': False, 'error': str(exc)}
 
     def reinstall_resource(self, kind, local_dir):
         """在后台线程执行 :meth:`_reinstall_local`，失败时通知前端弹错。"""
@@ -2504,52 +2473,38 @@ class AppApi:
         threading.Thread(target=_run, daemon=True).start()
         return {'ok': True, 'error': None}
 
+    @staticmethod
+    def _resource_download_url(item):
+        for key in ('dowload_url', 'download_url', 'url'):
+            url = str((item or {}).get(key) or '').strip()
+            if url:
+                return url
+        return ''
+
     def prepare_reinstall(self, kind, local_dir):
-        """只删除旧资源并返回匹配到的云端条目，供前端启动下载抽屉。
+        """查询重装所需的云端信息并返回原目录名。"""
+        from functions.extension.addon.addon_utils import is_valid_addon_dir_name
 
-        与 :meth:`reinstall_resource` 的区别：这里不下载，前端拿到 ``item``
-        后自己调用 ``startDownloadItem``，进度显示更连贯。
-
-        Returns:
-            dict: ``{'ok': bool, 'error': str|None, 'item': dict|None}``。
-        """
-        import json
+        local_dir = str(local_dir or '')
+        if kind not in ('addon', 'mod') or not is_valid_addon_dir_name(local_dir):
+            return {'ok': False, 'error': '资源类型或目录名称无效'}
         root = 'addons' if kind == 'addon' else 'mods'
-        info_name = 'addon_info.json' if kind == 'addon' else 'mod_info.json'
-        local_dir = str(local_dir)
-        local_path = os.path.join(root, local_dir)
-        info_path = os.path.join(local_path, info_name)
+        info_path = os.path.join(root, local_dir, f'{kind}_info.json')
         if not os.path.isfile(info_path):
             return {'ok': False, 'error': f'资源信息不存在: {local_dir}'}
         try:
             info = read_json(info_path)
-            cloud = self._cached_resource(kind, str(info.get('name') or local_dir))
-            if cloud is None:
-                return {'ok': False, 'error': '缓存中没有完全匹配的云端资源'}
-            if kind == 'addon':
-                # 重装前先停插件线程、杀掉工作台等子进程，否则它们把插件目录
-                # 当工作目录，旧目录删不掉（文件删完、目录仍提示占用）。
-                am = getattr(self.core, 'addon_manager', None)
-                if am is not None and hasattr(am, 'unload_addon'):
-                    am.unload_addon(local_dir)
-                self._release_addon_dir(local_dir)
-            if kind == 'mod':
-                try:
-                    from functions.extension.mod.mod_utils import ModManager
-                    ModManager().unload_mod(local_dir)
-                except Exception as e:
-                    return {'ok': False, 'error': f'卸载旧 Mod 失败: {e}'}
-            if os.path.isdir(local_path):
-                errs = self._rmtree_robust(local_path)
-                if errs or os.path.isdir(local_path):
-                    first = errs[0][0] if errs else local_path
-                    return {'ok': False, 'error': f'删除旧资源失败，仍被占用: {first}'}
-            if kind == 'addon':
-                # 删除即重载：让管理器忘掉旧插件，下载完成后还会再重载一次。
-                self._reload_addons_async(notify=False)
-            return {'ok': True, 'error': None, 'item': cloud}
-        except Exception as e:
-            return {'ok': False, 'error': str(e)}
+            name = str(info.get('name') or local_dir).strip()
+            cloud = self._cached_resource(kind, name)
+            if cloud is None and name != local_dir:
+                cloud = self._cached_resource(kind, local_dir)
+            url = self._resource_download_url(cloud)
+            if not url:
+                return {'ok': False, 'error': f'缓存中没有与 {name} 匹配的云端下载地址'}
+            return {'ok': True, 'error': None,
+                    'item': {**cloud, 'dowload_url': url}, 'local_dir': local_dir}
+        except Exception as exc:
+            return {'ok': False, 'error': str(exc)}
 
     def reinstall_resources(self, kind, local_dirs):
         """批量后台重装：逐个走 :meth:`_reinstall_local`，失败只打印日志。"""
@@ -2608,7 +2563,7 @@ class AppApi:
         return '仅支持 zip/7z 压缩包'
 
     @staticmethod
-    def _find_manifest_dir(base, manifest):
+    def _find_manifest_dir(base, manifest, preferred_name=None):
         """找包含 ``manifest`` 的最浅目录，没有则返回 ``None``。
 
         压缩包可能把插件放在根目录，也可能多套一层包装目录；取最浅的一层
@@ -2617,69 +2572,221 @@ class AppApi:
         Args:
             base: 解压根目录。
             manifest: 要找的清单文件名。
+            preferred_name: 同层有多个清单时优先匹配的资源名。
 
         Returns:
             str|None: 命中的目录路径；没找到返回 None。
         """
-        found, found_depth = None, None
+        found, found_depth = [], None
         for root, _dirs, files in os.walk(base):
             if manifest not in files:
                 continue
             depth = 0 if root == base else os.path.relpath(root, base).count(os.sep) + 1
-            if found is None or depth < found_depth:
-                found, found_depth = root, depth
-        return found
+            if found_depth is None or depth < found_depth:
+                found, found_depth = [root], depth
+            elif depth == found_depth:
+                found.append(root)
+        if len(found) <= 1:
+            return found[0] if found else None
+        matching = []
+        for directory in found:
+            if os.path.basename(directory) == preferred_name:
+                matching.append(directory)
+                continue
+            if preferred_name:
+                try:
+                    info = read_json(os.path.join(directory, manifest))
+                except (OSError, ValueError):
+                    continue
+                if isinstance(info, dict) and str(info.get('name') or '').strip() == preferred_name:
+                    matching.append(directory)
+        if len(matching) == 1:
+            return matching[0]
+        raise ValueError(f'压缩包中有多个 {manifest}，无法确定要安装的资源')
+
+    @staticmethod
+    def _resource_package(directory, kind):
+        """验证资源清单和载入时依赖的本地文件。"""
+        import stat
+
+        for parent, folders, files in os.walk(directory):
+            for name in folders + files:
+                path = os.path.join(parent, name)
+                info = os.lstat(path)
+                if (stat.S_ISLNK(info.st_mode)
+                        or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                    raise ValueError(f'压缩包内包含链接: {name}')
+        if kind == 'addon':
+            from functions.extension.addon.addon_utils import validate_addon_dir
+            name, error = validate_addon_dir(directory)
+            if error:
+                raise ValueError(f'插件格式不合格: {error}')
+            return name
+
+        path = os.path.join(directory, 'mod_info.json')
+        try:
+            info = read_json(path)
+        except Exception as exc:
+            raise ValueError(f'mod_info.json 解析失败: {exc}') from exc
+        if not isinstance(info, dict):
+            raise ValueError('mod_info.json 必须是 JSON 对象')
+        if 'settings' in info and not isinstance(info['settings'], dict):
+            raise ValueError('mod_info.json 的 settings 必须是 JSON 对象')
+        from functions.extension.addon.addon_utils import is_valid_addon_dir_name
+
+        files = info.get('file_names', [])
+        if not isinstance(files, list) or any(
+            not isinstance(name, str)
+            or not all(is_valid_addon_dir_name(part)
+                       for part in name.replace('\\', '/').split('/'))
+            for name in files
+        ):
+            raise ValueError('mod_info.json 的 file_names 必须是包内路径列表')
+        if (not os.path.isfile(os.path.join(directory, 'Installer.bat'))
+                and any(not os.path.isfile(os.path.join(directory, name)) for name in files)):
+            raise ValueError('压缩包缺少 mod_info.json 声明的文件')
+        return os.path.basename(directory)
+
+    @staticmethod
+    def _copy_user_resource_files(old, staged, replace=False, excluded=(), prefix=''):
+        """保留旧包独有的文件，并优先保留用户的外观库内容。"""
+        import shutil
+        import stat
+
+        with os.scandir(old) as entries:
+            for entry in entries:
+                relative = os.path.join(prefix, entry.name)
+                if os.path.normcase(relative) in excluded or entry.name == '__pycache__':
+                    continue
+                dest = os.path.join(staged, entry.name)
+                attributes = getattr(entry.stat(follow_symlinks=False), 'st_file_attributes', 0)
+                if entry.is_symlink() or attributes & stat.FILE_ATTRIBUTE_REPARSE_POINT:
+                    raise ValueError(f'资源目录包含链接，无法安全重装: {entry.path}')
+                user_data = replace or entry.name in ('外来外观', '外观资源缓存')
+                if entry.is_dir(follow_symlinks=False):
+                    os.makedirs(dest, exist_ok=True)
+                    AppApi._copy_user_resource_files(
+                        entry.path, dest, replace=user_data, excluded=excluded, prefix=relative)
+                elif user_data or not os.path.lexists(dest):
+                    if os.path.isdir(dest):
+                        raise ValueError(f'新包目录与本地文件重名: {entry.path}')
+                    shutil.copy2(entry.path, dest)
+
+    _resource_install_lock = threading.Lock()
+
+    def _install_staged_resource(self, kind, target, local_dir, *, replace=True, cancelled=None):
+        """切换已验证的目录。如果提交失败，把原目录移回原处。"""
+        from functions.extension.addon.addon_utils import is_valid_addon_dir_name
+        import shutil
+        import stat
+
+        if not is_valid_addon_dir_name(local_dir):
+            raise ValueError(f'资源目录名称无效: {local_dir}')
+        root = os.path.abspath('addons' if kind == 'addon' else 'mods')
+        dest = os.path.join(root, local_dir)
+        os.makedirs(root, exist_ok=True)
+
+        # 备份与资源目录位于同一文件系统。恢复失败时把原目录留在此处。
+        with self._resource_install_lock:
+            if cancelled and cancelled():
+                return False
+            if not os.path.lexists(dest):
+                os.replace(target, dest)
+                return True
+            if not replace:
+                raise FileExistsError(f'插件 {local_dir} 已安装')
+            info = os.lstat(dest)
+            if (not stat.S_ISDIR(info.st_mode)
+                    or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
+                raise ValueError(f'现有资源路径不是普通目录: {dest}')
+
+            backup_root = tempfile.mkdtemp(prefix='.faust-resource-backup-', dir=os.path.dirname(root))
+            backup = os.path.join(backup_root, local_dir)
+            addon_stopped = False
+            try:
+                if kind == 'addon':
+                    addon_stopped = True
+                    manager = getattr(self.core, 'addon_manager', None)
+                    if manager is not None and hasattr(manager, 'unload_addon'):
+                        manager.unload_addon(local_dir)
+                    self._release_addon_dir(local_dir)
+                self._merge_resource_settings(kind, dest, target)
+                if cancelled and cancelled():
+                    if addon_stopped:
+                        self._reload_addons_async(notify=False)
+                    return False
+                os.replace(dest, backup)
+                try:
+                    os.replace(target, dest)
+                except OSError:
+                    try:
+                        os.replace(backup, dest)
+                    except OSError as restore_error:
+                        raise OSError(f'恢复旧资源失败，原文件保存在 {backup}: {restore_error}') from restore_error
+                    raise
+            except Exception:
+                if addon_stopped:
+                    self._reload_addons_async(notify=False)
+                raise
+            finally:
+                if not os.path.lexists(backup):
+                    os.rmdir(backup_root)
+
+            if kind == 'mod':
+                try:
+                    from functions.extension.mod.mod_utils import ModManager
+                    ModManager().unload_mod(local_dir, source_dir=backup)
+                except Exception as exc:
+                    print(f'清理旧 Mod 的游戏资源失败: {exc}')
+            shutil.rmtree(backup_root, ignore_errors=True)
+            return True
+
+    def _merge_resource_settings(self, kind, existing, staged):
+        info_name = f'{kind}_info.json'
+        try:
+            old_info = read_json(os.path.join(existing, info_name))
+        except (OSError, ValueError):
+            old_info = {}
+        old_info = old_info if isinstance(old_info, dict) else {}
+        excluded = ()
+        if kind == 'mod':
+            old_files = old_info.get('file_names')
+            if isinstance(old_files, list):
+                excluded = tuple(name for name in old_files if isinstance(name, str))
+            excluded += ('Installer.bat', 'Uninstaller.bat')
+        excluded = {os.path.normcase(os.path.normpath(path)) for path in excluded}
+        self._copy_user_resource_files(existing, staged, excluded=excluded)
+        settings = old_info.get('settings')
+        if isinstance(settings, dict):
+            target_info = os.path.join(staged, info_name)
+            new_info = read_json(target_info)
+            new_settings = new_info.get('settings')
+            if isinstance(new_settings, dict):
+                settings = {**new_settings, **settings}
+            new_info['settings'] = settings
+            with open(target_info, 'w', encoding='utf-8') as file:
+                json.dump(new_info, file, ensure_ascii=False, indent=4)
 
     def _install_from_archive(self, archive, kind):
-        """从本地 zip/7z 安装插件或 Mod。
-
-        临时解压目录使用压缩包名，不再让 ``faust_inst_*`` 随机名变成插件
-        目录。插件安装前先校验格式（``addon_info.json`` 可解析、``name``
-        能当目录名、``scr.py`` 存在）：不合格只清理临时目录，不落盘、不
-        重载；合格后按清单里的 ``name`` 安装，并在安装完成后立即重载插件。
-
-        Args:
-            archive: 本地 zip/7z 路径。
-            kind: ``'addon'`` 或 ``'mod'``。
-
-        Returns:
-            dict: ``{'ok': bool, 'error': str|None, 'name'?: str}``。
-        """
-        import shutil
-        info_name = 'addon_info.json' if kind == 'addon' else 'mod_info.json'
-        with tempfile.TemporaryDirectory(prefix='faust_inst_') as staging:
-            extract_dir = os.path.join(staging, self._archive_stage_name(archive))
-            os.makedirs(extract_dir, exist_ok=True)
-            error = self._extract_archive(archive, extract_dir)
-            if error:
-                return {'ok': False, 'error': error}
-            target = self._find_manifest_dir(extract_dir, info_name)
-            if target is None:
-                return {'ok': False, 'error': f'压缩包中未找到 {info_name}'}
-
-            if kind == 'addon':
-                from functions.extension.addon.addon_utils import (
-                    AddonManager, validate_addon_dir)
-                name, error = validate_addon_dir(target)
+        """验证本地 ZIP/7z，再将资源移入安装目录。"""
+        try:
+            with tempfile.TemporaryDirectory(prefix='.faust-install-', dir=os.getcwd()) as staging:
+                extract_dir = os.path.join(staging, self._archive_stage_name(archive))
+                os.mkdir(extract_dir)
+                error = self._extract_archive(archive, extract_dir)
                 if error:
-                    return {'ok': False, 'error': f'插件格式不合格: {error}'}
-                # 优先复用启动器正在用的管理器：新建实例会把
-                # current_manager() 指向一个立刻被丢弃的对象。
-                manager = getattr(self.core, 'addon_manager', None) or AddonManager()
-                if not manager.add_addon(target, name):
-                    return {'ok': False, 'error': f'插件 {name} 已安装或复制失败'}
-                # 本地导入不经过下载链路，重载必须在这里补上，否则新插件
-                # 只是躺在 addons/ 里，不会被执行。
+                    return {'ok': False, 'error': error}
+                info_name = f'{kind}_info.json'
+                target = self._find_manifest_dir(extract_dir, info_name)
+                if target is None:
+                    return {'ok': False, 'error': f'压缩包中未找到 {info_name}'}
+                name = self._resource_package(target, kind)
+                self._install_staged_resource(kind, target, name, replace=kind == 'mod')
+            if kind == 'addon':
                 self._reload_addons_async()
-                return {'ok': True, 'error': None, 'name': name}
-
-            name = os.path.basename(target) or 'mod'
-            dest = os.path.join('mods', name)
-            if os.path.exists(dest):
-                shutil.rmtree(dest, ignore_errors=True)
-            os.makedirs(os.path.dirname(dest), exist_ok=True)
-            shutil.copytree(target, dest)
-            return {'ok': True, 'error': None}
+            return {'ok': True, 'error': None, 'name': name}
+        except Exception as exc:
+            return {'ok': False, 'error': str(exc)}
 
     def install_addon_dialog(self):
         """安装插件dialog。"""
@@ -2772,10 +2879,12 @@ class AppApi:
                             print(f"重载插件后通知前端失败: {e}")
                     with _ADDON_RELOAD_LOCK:
                         if not _ADDON_RELOAD_STATE['pending']:
+                            _ADDON_RELOAD_STATE['running'] = False
                             return
-            finally:
+            except BaseException:
                 with _ADDON_RELOAD_LOCK:
                     _ADDON_RELOAD_STATE['running'] = False
+                raise
 
         threading.Thread(target=_run, name="faust-addon-reload", daemon=True).start()
 
@@ -3342,80 +3451,91 @@ if %errorlevel% equ 0 (
                 return item
         return None
 
-    def _install_addon_sync(self, name, url, pages, chain=(), log=print):
-        """同步安装一个插件；先把它声明的依赖装好，再装自己。
-
-        依赖关系来自云端条目的 ``requires``（由上传工具从本地 addon_info.json
-        带上去）。没有这个键就是没有依赖，什么都不做。
-        chain 记录当前递归路径，防止循环依赖把线程绕死。
-        """
-        import os, shutil
+    def _install_cloud_archive(self, kind, name, url, local_dir, download_task, log,
+                               *, reload_addons=True, cancel=None, gui=None):
+        """下载并解包到临时位置，再验证和提交安装。"""
         from functions.web_update.zeroasso_download import download_and_extract_mod
 
+        def cancelled():
+            return ((gui is not None and not gui.is_downloading)
+                    or self._dl_was_cancelled(download_task)
+                    or (cancel is not None and cancel()))
+
+        if cancelled():
+            return False
+        with tempfile.TemporaryDirectory(prefix='.faust-download-', dir=os.getcwd()) as staging:
+            unpacked = os.path.join(staging, 'package')
+            os.mkdir(unpacked)
+            if gui is None:
+                gui = HeadlessDownloadGUI(unpacked, auto_start=False, task=name,
+                                          download_task=download_task)
+            self._dl_register(gui)
+            try:
+                ok = download_and_extract_mod(gui, unpacked, [
+                    {'url': url, 'name': name, 'temp_filename': 'download.7z'},
+                ])
+                if not ok or cancelled():
+                    log(f'{name} 下载或解压失败，或已取消')
+                    return False
+                info_name = f'{kind}_info.json'
+                target = self._find_manifest_dir(unpacked, info_name, preferred_name=name)
+                if target is None:
+                    raise ValueError(f'压缩包中未找到 {info_name}')
+                package_name = self._resource_package(target, kind)
+                if local_dir is None:
+                    existing = _find_local_dep(name, kind)
+                    if existing is None and target != unpacked:
+                        existing = _find_local_dep(package_name, kind)
+                    local_dir = existing['dir'] if existing else (
+                        name if kind == 'mod' and target == unpacked else package_name)
+                if not self._install_staged_resource(
+                        kind, target, local_dir, cancelled=cancelled):
+                    return False
+            except (OSError, ValueError) as exc:
+                log(f'{name} 安装失败: {exc}')
+                return False
+            finally:
+                self._dl_release(gui)
+        if kind == 'addon' and reload_addons:
+            self._reload_addons_async(notify=False)
+        log(f'{name} 安装完成')
+        return True
+
+    def _install_addon_sync(self, name, url, pages, chain=(), log=print,
+                            local_dir=None, download_task=None, gui=None):
+        """同步安装插件，先补齐云端声明的依赖。"""
+        if self._dl_was_cancelled(download_task):
+            return False
+        chain = (*chain, name)
         item = self._cloud_addon_item(pages, name)
-        requires = _normalize_requires(item.get('requires') if item else None)
-        for dep in requires:
+        for dep in _normalize_requires(item.get('requires') if item else None):
             if dep in chain:
-                log(f'插件 {name} 的依赖出现环: {" -> ".join(list(chain) + [dep])}，跳过 {dep}')
+                log(f'插件 {name} 的依赖出现环: {" -> ".join([*chain, dep])}，跳过 {dep}')
                 continue
             if self.check_item_downloaded('addon', dep).get('downloaded'):
                 log(f'依赖 {dep} 已安装')
                 continue
-            dep_item = self._cloud_addon_item(pages, dep)
-            dep_url = str((dep_item or {}).get('dowload_url') or '').strip()
+            dep_url = self._resource_download_url(self._cloud_addon_item(pages, dep))
             if not dep_url:
                 log(f'依赖 {dep} 在云端找不到下载地址，放弃安装 {name}')
                 return False
             log(f'先安装 {name} 的依赖 {dep}')
-            if not self._install_addon_sync(dep, dep_url, pages, tuple(chain) + (name,), log):
+            if not self._install_addon_sync(
+                    dep, dep_url, pages, chain, log, download_task=download_task):
                 log(f'依赖 {dep} 安装失败，放弃安装 {name}')
                 return False
-
-        try:
-            shutil.rmtree(os.path.join('addons', name), ignore_errors=True)
-        except Exception:
-            pass
-        gui = HeadlessDownloadGUI('addons', auto_start=False, task=name)
-        self._dl_register(gui)
-        try:
-            ok = download_and_extract_mod(
-                gui, 'addons', [{'url': url, 'name': name, 'temp_filename': f"{name}.7z"}])
-        finally:
-            self._dl_release(gui)
-        if not ok and self._dl_was_cancelled(name):
-            log(f'插件 {name} 已取消下载')
-        else:
-            log(f'插件 {name} ' + ('下载并解压完成' if ok else '下载失败'))
-        return bool(ok)
+        return self._install_cloud_archive('addon', name, url, local_dir, download_task, log, gui=gui)
 
     def _install_mod_sync(self, name, url, addon_pages, mod_pages,
-                          chain=(), log=print):
-        """同步安装一个 Mod；先补齐云端条目声明的依赖，再装自己。
-
-        和 :meth:`_install_addon_sync` 同一套策略：依赖来自云端目录的
-        ``requires``（发布工具从 mod_info.json 带上去）；依赖可以跨类型——
-        Mod 依赖插件时走插件安装链路，依赖 Mod 时递归走本方法。
-        ``chain`` 记录递归路径，遇到环就跳过该依赖，避免线程绕死。
-
-        Args:
-            name: 要安装的 Mod 名字。
-            url: 该 Mod 的下载地址。
-            addon_pages: 云端插件目录缓存。
-            mod_pages: 云端 Mod 目录缓存。
-            chain: 递归链（内部使用）。
-            log: 单参数日志回调。
-
-        Returns:
-            bool: Mod 本体是否下载并解压成功。
-        """
-        import shutil
-        from functions.web_update.zeroasso_download import download_and_extract_mod
-
+                          chain=(), log=print, local_dir=None, download_task=None, gui=None):
+        """同步安装 Mod，兼容 Mod 和插件依赖。"""
+        if self._dl_was_cancelled(download_task):
+            return False
+        chain = (*chain, name)
         item = self._cloud_addon_item(mod_pages, name)
         for dep in _normalize_requires(item.get('requires') if item else None):
             if dep in chain:
-                log(f'Mod {name} 的依赖出现环: '
-                    f'{" -> ".join(list(chain) + [dep])}，跳过 {dep}')
+                log(f'Mod {name} 的依赖出现环: {" -> ".join([*chain, dep])}，跳过 {dep}')
                 continue
             if _find_local_dep(dep) is not None:
                 log(f'依赖 {dep} 已安装')
@@ -3426,44 +3546,21 @@ if %errorlevel% equ 0 (
             if dep_item is None:
                 dep_item = self._cloud_addon_item(addon_pages, dep)
                 dep_kind = 'addon'
-            dep_url = str((dep_item or {}).get('dowload_url') or '').strip()
+            dep_url = self._resource_download_url(dep_item)
             if not dep_url:
                 log(f'依赖 {dep} 在云端找不到下载地址，放弃安装 {name}')
                 return False
             log(f'先安装 {name} 的依赖 {dep}（{dep_kind}）')
             if dep_kind == 'addon':
                 ok = self._install_addon_sync(
-                    dep, dep_url, addon_pages, tuple(chain) + (name,), log)
+                    dep, dep_url, addon_pages, chain, log, download_task=download_task)
             else:
                 ok = self._install_mod_sync(
-                    dep, dep_url, addon_pages, mod_pages,
-                    tuple(chain) + (name,), log)
+                    dep, dep_url, addon_pages, mod_pages, chain, log, download_task=download_task)
             if not ok:
                 log(f'依赖 {dep} 安装失败，放弃安装 {name}')
                 return False
-
-        try:
-            from functions.extension.mod.mod_utils import ModManager
-            ModManager().unload_mod(name)
-        except Exception:
-            pass
-        try:
-            shutil.rmtree(os.path.join('mods', name), ignore_errors=True)
-        except Exception:
-            pass
-        gui = HeadlessDownloadGUI('mods', auto_start=False, task=name)
-        self._dl_register(gui)
-        try:
-            ok = download_and_extract_mod(
-                gui, 'mods',
-                [{'url': url, 'name': name, 'temp_filename': f'{name}.7z'}])
-        finally:
-            self._dl_release(gui)
-        if not ok and self._dl_was_cancelled(name):
-            log(f'Mod {name} 已取消下载')
-        else:
-            log(f'Mod {name} ' + ('下载并解压完成' if ok else '下载失败'))
-        return bool(ok)
+        return self._install_cloud_archive('mod', name, url, local_dir, download_task, log, gui=gui)
 
     def install_required_addon(self, name):
         """给「必需插件」检查用的下载器：从云端条目装一个插件。
@@ -3481,7 +3578,7 @@ if %errorlevel% equ 0 (
             print(f'读取云端插件列表失败（{want}）: {exc}')
             return False
         item = self._cloud_addon_item(pages, want)
-        url = str((item or {}).get('dowload_url') or '').strip()
+        url = self._resource_download_url(item)
         if not url:
             print(f'云端没有插件 {want} 的下载地址，跳过自动安装')
             return False
@@ -3494,133 +3591,106 @@ if %errorlevel% equ 0 (
                 print(f'必需插件 {want} 下载次数上报失败: {exc}')
         return ok
 
-    # ---- 下载抽屉: 任务取消 ----
+    # ---- 下载抽屉 ----
     def _dl_register(self, gui):
-        """登记一个正在下载的无头 GUI, 供 :meth:`cancel_download` 中途叫停。"""
-        name = str(getattr(gui, 'task', '') or '')
-        if not name:
+        task = gui.download_task
+        if task is None:
             return
         with self._dl_lock:
-            self._dl_guis.setdefault(name, []).append(gui)
-            cancelled = name in self._dl_cancelled
-        if cancelled:
-            gui.is_downloading = False
+            self._dl_guis[task].append(gui)
+            if task in self._dl_cancelled:
+                gui.is_downloading = False
 
     def _dl_release(self, gui):
-        """内部dlrelease相关处理。"""
-        name = str(getattr(gui, 'task', '') or '')
-        if not name:
+        task = gui.download_task
+        if task is None:
             return
         with self._dl_lock:
-            lst = self._dl_guis.get(name)
-            if not lst:
-                return
-            try:
-                lst.remove(gui)
-            except ValueError:
-                pass
-            if not lst:
-                self._dl_guis.pop(name, None)
+            self._dl_guis[task].remove(gui)
 
-    def _dl_was_cancelled(self, name):
-        """内部dlwascancelled相关处理。"""
+    def _dl_was_cancelled(self, task):
         with self._dl_lock:
-            return str(name or '') in self._dl_cancelled
+            return task in self._dl_cancelled
 
-    def _dl_clear_cancel(self, name):
-        """内部dlclearcancel相关处理。"""
+    def cancel_download(self, kind, name, download_id):
+        """取消一次下载。任务可能仍在读取目录或安装依赖。"""
+        task = (kind, name, str(download_id or ''))
         with self._dl_lock:
-            self._dl_cancelled.discard(str(name or ''))
-
-    def cancel_download(self, name):
-        """取消下载抽屉里的一个任务 (前端行上的 X 按钮)。
-
-        下载线程在下一个数据块处停下 —— 走 ``fast_download`` 的 cancel 回调
-        (``gui.is_downloading``)。返回 False 表示该任务已经结束或不存在。
-        """
-        name = str(name or '')
-        with self._dl_lock:
-            guis = list(self._dl_guis.get(name, ()))
-            if not guis:
+            guis = self._dl_guis.get(task)
+            if guis is None:
                 return False
-            self._dl_cancelled.add(name)
-        for gui in guis:
-            try:
+            self._dl_cancelled.add(task)
+            for gui in guis:
                 gui.is_downloading = False
-            except Exception:
-                pass
         return True
 
-    def _fail_download_task(self, task, text):
-        """把下载抽屉里的一行标记为失败。
+    def _queue_resource_download(self, kind, name, url, local_dir, download_id):
+        task = (kind, name, str(download_id or ''))
+        with self._dl_lock:
+            if any(active[:2] == task[:2] for active in self._dl_guis):
+                return False
+            self._dl_guis[task] = []
 
-        用独立的 ``failed`` 事件告诉前端这是终态失败，而不是靠文本里有没有
-        某个符号去猜 —— 阶段文本（"原链接失败，解析直链..."）也带"失败"二字，
-        按文本判断会把还在继续的任务误标红。
-        """
-        self._push_event('failed', {'task': str(task or ''), 'text': str(text or '')})
-
-    def download_addon(self, name, url):
-        """下载插件相关处理。"""
         def _run():
-            """内部执行相关操作。"""
-            try:
-                pages = None
-                try:
-                    pages = self._get_cached_list('addon')
-                except Exception as e:
-                    print(f"读取云端插件列表失败（将跳过依赖解析）: {e}")
-                if self._install_addon_sync(name, url, pages):
-                    try:
-                        self.core.addon_manager.reload_all_addons()
-                    except Exception:
-                        pass
-                    self._notify_res_changed('addon')
-                elif self._dl_was_cancelled(name):
-                    print(f"插件 {name} 已取消下载")
-                else:
-                    print(f"插件 {name} 下载失败")
-                    self._fail_download_task(name, f"{name} 下载失败")
-            except Exception as e:
-                if self._dl_was_cancelled(name):
-                    print(f"插件 {name} 已取消下载")
-                else:
-                    print(f"下载插件 {name} 失败: {e}")
-                    self._fail_download_task(name, f"下载失败: {e}")
-            finally:
-                self._dl_clear_cancel(name)
-        threading.Thread(target=_run, daemon=True).start()
-        return True
+            ok = False
+            text = f'{name} 安装失败'
 
-    def download_mod(self, name, url):
-        """下载 Mod：和插件一样先尝试补齐云端 requires 声明的依赖。"""
-        def _run():
-            """内部执行相关操作。"""
+            def report(message):
+                nonlocal text
+                text = str(message)
+                print(text)
+
             try:
-                mod_pages = addon_pages = None
+                addon_pages = mod_pages = None
                 try:
-                    mod_pages = self._get_cached_list('mod')
                     addon_pages = self._get_cached_list('addon')
-                except Exception as e:
-                    print(f"读取云端目录失败（将跳过依赖解析）: {e}")
-                if self._install_mod_sync(
-                        name, url, addon_pages or [], mod_pages or []):
-                    self._notify_res_changed('mod')
-                elif self._dl_was_cancelled(name):
-                    print(f"Mod {name} 已取消下载")
+                    if kind == 'mod':
+                        mod_pages = self._get_cached_list('mod')
+                except Exception as exc:
+                    print(f'读取云端目录失败（将跳过相应的依赖解析）: {exc}')
+                if kind == 'addon':
+                    ok = self._install_addon_sync(
+                        name, url, addon_pages, log=report, local_dir=local_dir, download_task=task)
                 else:
-                    print(f"Mod {name} 下载失败")
-                    self._fail_download_task(name, f"{name} 下载失败")
-            except Exception as e:
-                if self._dl_was_cancelled(name):
-                    print(f"Mod {name} 已取消下载")
-                else:
-                    print(f"下载 Mod {name} 失败: {e}")
-                    self._fail_download_task(name, f"下载失败: {e}")
+                    ok = self._install_mod_sync(
+                        name, url, addon_pages, mod_pages, log=report, local_dir=local_dir,
+                        download_task=task)
+                if ok:
+                    self._notify_res_changed(kind)
+            except Exception as exc:
+                text = f'{name} 安装失败: {exc}'
             finally:
-                self._dl_clear_cancel(name)
-        threading.Thread(target=_run, daemon=True).start()
+                with self._dl_lock:
+                    cancelled = task in self._dl_cancelled
+                    self._dl_cancelled.discard(task)
+                    self._dl_guis.pop(task, None)
+                if ok:
+                    event, text = 'completed', f'{name} 安装完成'
+                elif cancelled:
+                    event, text = 'cancelled', f'{name} 已取消下载'
+                else:
+                    event = 'failed'
+                self._push_event(event, {
+                    'task': name, 'download_kind': kind,
+                    'download_id': task[2], 'text': text,
+                })
+
+        try:
+            threading.Thread(target=_run, daemon=True).start()
+        except Exception:
+            with self._dl_lock:
+                self._dl_guis.pop(task, None)
+                self._dl_cancelled.discard(task)
+            raise
         return True
+
+    def download_addon(self, name, url, local_dir=None, download_id=''):
+        """从下载中心安装插件及其依赖。"""
+        return self._queue_resource_download('addon', name, url, local_dir, download_id)
+
+    def download_mod(self, name, url, local_dir=None, download_id=''):
+        """从下载中心安装 Mod 及其依赖。"""
+        return self._queue_resource_download('mod', name, url, local_dir, download_id)
 
     def get_icon(self, icon_url, item_name):
         """取一个 addon / mod 的图标，返回 ``data:image/png;base64,...``。

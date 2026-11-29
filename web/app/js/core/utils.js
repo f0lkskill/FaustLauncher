@@ -255,9 +255,9 @@ function hydrateIcons(root) {
     promises.push(resolveIconUri(url, name).then(uri => {
       setIconReady(img, uri);
       // 下载任务抽屉: 顺带把结果记到任务上, 下次渲染直接用
-      const taskName = img.getAttribute('data-icon-task');
-      if (taskName && typeof downloadTasks !== 'undefined') {
-        const task = downloadTasks.find(x => x.name === taskName);
+      const taskId = img.getAttribute('data-icon-task');
+      if (taskId && typeof downloadTasks !== 'undefined') {
+        const task = downloadTasks.find(x => x.id === taskId);
         if (task) task.iconUri = uri || '';
       }
     }));

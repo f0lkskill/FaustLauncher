@@ -30,7 +30,7 @@ function markItemDownloaded(kind, name) {
   downloadedSeen.add(kind + ':' + name);
   // 更新下载中心卡片: 标题旁显示"已安装" (按 data-name 精确匹配, 不受徽章文字干扰)
   document.querySelectorAll('#dc-list .res-card[data-name]').forEach(card => {
-    if (card.dataset.name === name) markCardInstalled(card);
+    if (card.dataset.kind === kind && card.dataset.name === name) markCardInstalled(card);
   });
   if (_currentRec && _currentRec.item && _currentRec.item.name === name &&
       (!kind || _currentRec.kind === kind)) {
@@ -48,106 +48,137 @@ let downloadTasks = [];
 function isRemoteIcon(u) { return /^https?:\/\//i.test(String(u || '')); }
 
 // ---- 任务模型: 新增 / 更新进度 / 失败 / 移除 ----
-function addDownloadTask(t) {
-  const idx = downloadTasks.findIndex(x => x.name === t.name);
-  const nextIcon = t.icon || PROJECT_ICON;
-  if (idx >= 0) {
-    downloadTasks[idx].status = 'waiting';
-    if (nextIcon !== downloadTasks[idx].icon) downloadTasks[idx].iconUri = null;
-    downloadTasks[idx].icon = nextIcon;
-    downloadTasks[idx].percent = 0;
-  } else {
-    downloadTasks.push({ name: t.name, kind: t.kind, icon: nextIcon, iconUri: null, status: 'waiting', percent: 0, downloaded: 0, total: 0, speed: 0 });
-  }
-  renderDownloadDrawer();
-  updateFabVisibility();
+const downloadSession = Date.now().toString(36) + '-' + Math.random().toString(36).slice(2);
+let nextDownloadId = 0;
+
+function isActiveDownload(t) {
+  return t.status === 'waiting' || t.status === 'downloading';
 }
 
-function updateDownloadTask(name, data) {
-  const t = downloadTasks.find(x => x.name === name);
-  if (!t) return;
+function addDownloadTask({ name, kind, icon, key = name }) {
+  const idx = downloadTasks.findIndex(t => t.kind === kind && t.key === key);
+  if (idx >= 0 && isActiveDownload(downloadTasks[idx])) return null;
+  const task = { id: downloadSession + '-' + (++nextDownloadId), name, kind, key, icon: icon || PROJECT_ICON,
+    iconUri: null, status: 'waiting', percent: 0, downloaded: 0, total: 0, speed: 0 };
+  if (idx >= 0) downloadTasks.splice(idx, 1, task);
+  else downloadTasks.push(task);
+  renderDownloadDrawer();
+  updateFabVisibility();
+  return task;
+}
+
+function downloadTaskRow(id) {
+  return document.querySelector('.dl-task[data-download-id="' + CSS.escape(id) + '"]');
+}
+
+function downloadTaskProgressText(t) {
+  if (t.cancelling) return '正在取消…';
+  if (t.message) return t.message;
+  if (t.status === 'waiting') return '等待中…';
+  if (t.percent >= 100) return '正在安装…';
+  return fmtBytes(t.downloaded) + ' / ' + fmtBytes(t.total) +
+    (t.speed ? ' · ' + fmtSpeed(t.speed) : '');
+}
+
+function updateDownloadTask(t, data) {
+  if (!isActiveDownload(t)) return;
   if (data.percent !== undefined) {
     t.percent = Math.max(0, Math.min(100, Number(data.percent) || 0));
     if (data.downloaded !== undefined) t.downloaded = data.downloaded;
     if (data.total !== undefined) t.total = data.total;
     if (data.speed !== undefined) t.speed = data.speed;
-    const wasDone = t.status === 'done';
-    t.status = t.percent >= 100 ? 'done' : 'downloading';
-    if (t.status === 'done' && !wasDone) {
-      toastTop(name + ' 下载完成', 'success');
-      // 即时更新下载中心/推荐卡的按钮为"已下载" (无需重启)
-      if (t.kind) markItemDownloaded(t.kind, name);
-      // 资源管理刷新由后端"解压完成"钩子 (__onResChanged) 触发, 保证落盘后再刷
-      setTimeout(() => removeDownloadTask(name, true), 300);
-    }
+    t.status = 'downloading';
+    t.message = '';
+  } else if (data.text) {
+    t.message = String(data.text);
   }
-  // 原位更新进度, 不重建 DOM (保证进度条过渡平滑)
-  const row = document.querySelector('.dl-task[data-name="' + CSS.escape(name) + '"]');
-  if (row && !row.classList.contains('leaving')) {
-    const pct = Math.round(t.percent || 0);
-    row.classList.remove('waiting', 'downloading', 'done', 'error');
-    row.classList.add(t.status);
-    row.querySelector('.dl-fill').style.width = pct + '%';
-    const meta = row.querySelector('.dl-meta');
-    if (t.status === 'done') meta.innerHTML = icoText('fileSuccess', '已完成');
-    else if (t.status === 'error') meta.innerHTML = icoText('caution', t.error || '下载失败');
-    else if (t.status === 'waiting') meta.textContent = '等待中…';
-    else meta.textContent = fmtBytes(t.downloaded) + ' / ' + fmtBytes(t.total) +
-      (t.speed ? ' · ' + fmtSpeed(t.speed) : '');
-  } else {
-    renderDownloadDrawer();
-  }
-  updateFabVisibility();
+  // 原位更新进度, 保留进度条过渡。
+  const row = downloadTaskRow(t.id);
+  if (!row) return;
+  row.classList.toggle('waiting', t.status === 'waiting');
+  row.classList.toggle('downloading', t.status === 'downloading');
+  row.querySelector('.dl-fill').style.width = Math.round(t.percent) + '%';
+  row.querySelector('.dl-meta').textContent = downloadTaskProgressText(t);
 }
 
-function failDownloadTask(name, text) {
-  const t = downloadTasks.find(x => x.name === name);
-  if (!t) return;
+function failDownloadTask(t, text) {
+  if (!isActiveDownload(t)) return;
   t.status = 'error';
   t.error = text;
-  // 失败的行不再自动消失: 留在抽屉里等用户点 X (或重新下载), 免得一闪而过看不清原因
   renderDownloadDrawer();
   updateFabVisibility();
 }
 
-// 取消下载: 前端先把行撤掉, 再通知后端让下载线程在下一个数据块处停下
-function cancelDownload(name) {
-  const t = downloadTasks.find(x => x.name === name);
-  if (!t) return;
-  if (api && typeof api.cancel_download === 'function') {
-    api.cancel_download(name).catch(() => {});
-  }
-  removeDownloadTask(name, true);
-  toastTop('已取消下载：' + name, 'info');
+function completeDownloadTask(t) {
+  if (!isActiveDownload(t)) return;
+  t.status = 'done';
+  t.percent = 100;
+  if (t.kind !== 'skin') markItemDownloaded(t.kind, t.name);
+  toastTop(t.name + ' 下载完成', 'success');
+  renderDownloadDrawer();
+  updateFabVisibility();
+  setTimeout(() => removeDownloadTask(t.id, true), 300);
 }
 
-function removeDownloadTask(name, animate) {
-  const row = document.querySelector('.dl-task[data-name="' + CSS.escape(name) + '"]');
-  if (animate && row) {
-    row.classList.add('leaving');
-    setTimeout(() => removeDownloadTask(name, false), 300);
+function handleDownloadEvent(event, data) {
+  const t = downloadTasks.find(task => task.id === data.download_id &&
+    task.kind === data.download_kind &&
+    (task.kind === 'skin' ? task.key === data.skin_id : task.name === data.task));
+  if (!t || !isActiveDownload(t)) return;
+  if (event === 'progress') {
+    updateDownloadTask(t, data);
+    if (t.kind === 'skin' && typeof setSkinProgress === 'function') {
+      setSkinProgress(t.key, t.percent, data.text || '');
+    }
+  } else if (event === 'status') updateDownloadTask(t, { text: data.text });
+  else if (event === 'failed') failDownloadTask(t, String(data.text || '下载失败'));
+  else if (event === 'completed') completeDownloadTask(t);
+  else if (event === 'cancelled') {
+    removeDownloadTask(t.id, false);
+    toastTop('已取消下载：' + t.name, 'info');
+  }
+}
+
+async function cancelDownload(id) {
+  const t = downloadTasks.find(task => task.id === id);
+  if (!t) return;
+  if (!isActiveDownload(t)) {
+    removeDownloadTask(id, true);
     return;
   }
-  const idx = downloadTasks.findIndex(x => x.name === name);
-  if (idx >= 0) downloadTasks.splice(idx, 1);
+  if (t.cancelling || t.kind === 'skin') return;
+  try {
+    if (await api.cancel_download(t.kind, t.name, t.id)) {
+      t.cancelling = true;
+      updateDownloadTask(t, {});
+    }
+  } catch (e) {
+    toast('取消下载失败: ' + e, 'error');
+  }
+}
+
+function removeDownloadTask(id, animate) {
+  const idx = downloadTasks.findIndex(t => t.id === id);
+  if (idx < 0) return;
+  const row = downloadTaskRow(id);
+  if (animate && row) {
+    row.classList.add('leaving');
+    setTimeout(() => removeDownloadTask(id, false), 300);
+    return;
+  }
+  downloadTasks.splice(idx, 1);
   renderDownloadDrawer();
   updateFabVisibility();
   maybeCloseDrawer();
 }
 
-// ---- 抽屉(FAB)开合与可见性 ----
 function updateFabVisibility() {
-  const fab = $('#dl-fab');
-  const active = downloadTasks.filter(t => t.status === 'downloading' || t.status === 'waiting');
-  // 图标是静态 SVG (save-one), 这里只切换显隐, 不再替换字符图标
-  fab.classList.toggle('visible', active.length > 0);
+  $('#dl-fab').classList.toggle('visible', downloadTasks.length > 0);
 }
 
-// 所有下载任务结束后自动关闭抽屉
 function maybeCloseDrawer() {
-  const active = downloadTasks.some(t => t.status === 'downloading' || t.status === 'waiting');
-  if (!active && $('#dl-drawer').classList.contains('open')) {
-    setTimeout(() => toggleDrawer(false), 200);
+  if (!downloadTasks.length && $('#dl-drawer').classList.contains('open')) {
+    setTimeout(() => { if (!downloadTasks.length) toggleDrawer(false); }, 200);
   }
 }
 
@@ -160,7 +191,7 @@ function renderDownloadDrawer() {
   const list = $('#dl-list');
   if (!list) return;
   const prevPos = new Map();
-  [...list.children].forEach(c => prevPos.set(c.dataset.name, c.getBoundingClientRect().top));
+  [...list.children].forEach(c => prevPos.set(c.dataset.downloadId, c.getBoundingClientRect().top));
   if (!downloadTasks.length) {
     list.innerHTML = '<div class="dl-empty">暂无下载任务</div>';
     return;
@@ -169,21 +200,19 @@ function renderDownloadDrawer() {
   downloadTasks.forEach(t => {
     const row = document.createElement('div');
     row.className = 'dl-task ' + t.status;
-    row.dataset.name = t.name;
+    row.dataset.downloadId = t.id;
     const pct = Math.round(t.percent || 0);
     const info = t.status === 'done' ? icoText('fileSuccess', '已完成')
       : t.status === 'error' ? icoText('caution', t.error || '下载失败')
-      : t.status === 'waiting' ? '等待中…'
-      : fmtBytes(t.downloaded) + ' / ' + fmtBytes(t.total) +
-        (t.speed ? ' · ' + fmtSpeed(t.speed) : '');
+      : esc(downloadTaskProgressText(t));
     // 图标: 优先用已解析好的 data URI; 远程链接先占位, 渲染后交给后端解析
     const needResolve = !t.iconUri && isRemoteIcon(t.icon);
     const iconSrc = t.iconUri || (needResolve ? PROJECT_ICON : (t.icon || PROJECT_ICON));
     const iconAttrs = needResolve
-      ? ' data-icon-url="' + esc(t.icon) + '" data-icon-name="' + esc(t.name) + '" data-icon-task="' + esc(t.name) + '"'
+      ? ' data-icon-url="' + esc(t.icon) + '" data-icon-name="' + esc(t.name) + '" data-icon-task="' + esc(t.id) + '"'
       : '';
-    // 皮肤包由后端 prepare_skin 下载, 没有可叫停的下载线程, 不显示 X
-    const canCancel = t.kind !== 'skin';
+    // 皮肤任务运行期间不能取消，结束后可以关闭。
+    const canCancel = t.kind !== 'skin' || !isActiveDownload(t);
     row.innerHTML =
       '<img class="dl-icon" src="' + esc(iconSrc) + '"' + iconAttrs +
         ' onerror="this.src=\'' + PROJECT_ICON + '\'">' +
@@ -203,7 +232,7 @@ function renderDownloadDrawer() {
   // FLIP: 保留下来的任务从旧位置平滑滑上去
   requestAnimationFrame(() => {
     [...list.children].forEach(c => {
-      const old = prevPos.get(c.dataset.name);
+      const old = prevPos.get(c.dataset.downloadId);
       if (old == null) return;
       const dy = old - c.getBoundingClientRect().top;
       if (dy) {
@@ -219,62 +248,40 @@ function renderDownloadDrawer() {
 function startDownloadItem(kind, item) {
   const url = item.dowload_url || item.download_url || item.url;
   if (!url) { toast('下载链接无效', 'error'); return; }
+  if (!api) { toast('浏览器预览模式', 'warn'); return; }
   const name = item.name || 'unknown';
-  // 静默处理重复下载: 已有活跃的同名任务则忽略, 不重复添加 (避免进度条抽搐)
-  if (downloadTasks.some(t => t.name === name && (t.status === 'downloading' || t.status === 'waiting'))) {
-    return;
-  }
+  const task = addDownloadTask({ name, kind, icon: item.icon_url });
+  if (!task) return;
   item.download_count = (Number(item.download_count) || 0) + 1;
-  updateDownloadCountDisplay(name, item.download_count);
-  addDownloadTask({ name, kind, icon: item.icon_url || PROJECT_ICON });
+  updateDownloadCountDisplay(kind, name, item.download_count);
   toggleDrawer(true);
-  if (api && kind === 'addon') {
-    api.increase_download_count(kind, name).catch(() => {});
-    api.download_addon(name, url).catch(e => { toast('下载失败: ' + e, 'error'); failDownloadTask(name, String(e)); });
-  } else if (api) {
-    api.increase_download_count(kind, name).catch(() => {});
-    api.download_mod(name, url).catch(e => { toast('下载失败: ' + e, 'error'); failDownloadTask(name, String(e)); });
-  } else {
-    toast('浏览器预览模式', 'warn');
-  }
+  api.increase_download_count(kind, name).catch(() => {});
+  const download = kind === 'addon' ? api.download_addon : api.download_mod;
+  download.call(api, name, url, item.local_dir || null, task.id).then(accepted => {
+    if (!accepted) failDownloadTask(task, '无法启动下载');
+  }).catch(e => {
+    toast('下载失败: ' + e, 'error');
+    failDownloadTask(task, String(e));
+  });
 }
-
-// ---- 皮肤包下载: 走同一个抽屉, kind 记成 'skin' ----
-// 后端由 prepare_skin 推送 'status'/'progress' 事件, 任务名统一用皮肤名,
-// 所以 __onEvent 不用区分是插件还是皮肤, 直接按名字更新这一行即可。
-const SKIN_DL_KIND = 'skin';
 
 function startSkinDownload(skin) {
-  if (!skin || !skin.id) return;
-  const name = skin.name || skin.id;
-  if (downloadTasks.some(t => t.name === name && (t.status === 'downloading' || t.status === 'waiting'))) {
-    toggleDrawer(true);
-    return;
-  }
-  // 卡片上的封面已经是 data URI (后端缓存过的云端图); 万一还没取到, 交给
-  // hydrateIcons 用云端 icon_url 现取一次, 抽屉里也能看到同一个图标
-  const icon = skin.profile_uri || skin.icon_url || PROJECT_ICON;
-  addDownloadTask({ name, kind: SKIN_DL_KIND, icon });
+  const task = addDownloadTask({
+    name: skin.name || skin.id, key: skin.id, kind: 'skin',
+    icon: skin.profile_uri || skin.icon_url,
+  });
   toggleDrawer(true);
+  return task;
 }
 
-function endSkinDownload(skin, ok, text) {
-  const name = (skin && (skin.name || skin.id)) || '';
-  if (!name) return;
-  const t = downloadTasks.find(x => x.name === name);
-  if (!t) return;
-  if (ok) {
-    t.percent = 100;
-    updateDownloadTask(name, { percent: 100, downloaded: t.total, total: t.total });
-  } else {
-    failDownloadTask(name, text || '下载失败');
-  }
+function endSkinDownload(task, ok, text) {
+  if (ok) completeDownloadTask(task);
+  else failDownloadTask(task, text || '下载失败');
 }
 
-function updateDownloadCountDisplay(name, count) {
-  // 用 data-name 精确定位卡片: 标题里还挂着"已安装/新发布"徽章, 靠 textContent 比对会误判
+function updateDownloadCountDisplay(kind, name, count) {
   document.querySelectorAll('#dc-list .res-card[data-name]').forEach(card => {
-    if (card.dataset.name !== name) return;
+    if (card.dataset.kind !== kind || card.dataset.name !== name) return;
     const el = card.querySelector('.dc-count');
     if (el) el.innerHTML = icoText('downloadTwo', String(count));
   });
@@ -387,6 +394,7 @@ function buildDCCard(item, kind) {
   const disabled = item.disabled;
   const card = document.createElement('div');
   card.className = 'res-card' + (disabled ? ' disabled' : '');
+  card.dataset.kind = kind;
   card.dataset.name = item.name || '';   // 供"下载数 +1 / 已安装"精确回写
   card.innerHTML =
     '<div class="res-card-main">' +
@@ -522,6 +530,6 @@ document.addEventListener('click', (e) => {
   const btn = e.target && e.target.closest ? e.target.closest('.dl-cancel') : null;
   if (!btn) return;
   const row = btn.closest('.dl-task');
-  if (!row || !row.dataset.name) return;
-  cancelDownload(row.dataset.name);
+  if (!row || !row.dataset.downloadId) return;
+  cancelDownload(row.dataset.downloadId);
 });

@@ -376,8 +376,9 @@ def pull_achievements_from_cloud(mode: str = "union") -> dict:
     if not result.get("ok"):
         return {"ok": False, "error": result.get("error") or "云端读取失败"}
     payload = result.get("data")
-    payload = payload if isinstance(payload, dict) else {}
-    remote = [str(x).strip() for x in (payload.get("achievements") or []) if str(x).strip()]
+    if not isinstance(payload, dict) or not isinstance(payload.get("achievements"), list):
+        return {"ok": False, "error": "云端响应缺少成就列表"}
+    remote = [str(x).strip() for x in payload["achievements"] if str(x).strip()]
     with _USER_LOCK:
         local = load_user()
         current = _value(local, "completed_achievements", [])
@@ -439,6 +440,9 @@ def sync_achievements(pull: bool = True, mode: str = "union") -> dict:
     pulled: dict = {"ok": False, "skipped": True}
     if pull:
         pulled = pull_achievements_from_cloud(mode=mode)
+        if not pulled.get("ok"):
+            return {"ok": False, "pull": pulled, "push": {"ok": False, "skipped": True},
+                    "local_count": len(completed_achievements())}
     pushed = push_achievements_to_cloud()
     return {"ok": bool(pushed.get("ok")), "pull": pulled, "push": pushed,
             "local_count": len(completed_achievements())}

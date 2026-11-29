@@ -26,6 +26,7 @@ let skinBgTimer = null;     // 自动轮播定时器
 let skinsInited = false;    // 玻璃窗首次进入标记
 let _skinBgSeq = 0;         // 背景列表请求序号 (防快速连点导致的并发乱序)
 let _skinApplySeq = 0;      // 应用皮肤序号 (只让最后一次点击收尾)
+let _skinWrite = Promise.resolve();
 
 // ---------------- 覆盖层样式 ----------------
 // 皮肤 CSS 由后端读成文本下发 (皮肤目录不在 http 根目录下, 前端取不到路径),
@@ -45,12 +46,12 @@ function applySkinCssText(css) {
   el.textContent = css;
 }
 
-async function loadSkinCss(skinId) {
+async function loadSkinCss(skinId, seq = _skinApplySeq) {
   let css = '';
   if (skinId && api) {
     css = await withTimeout(api.get_skin_css(skinId), 8000, '').catch(() => '') || '';
   }
-  applySkinCssText(css);
+  if (seq === _skinApplySeq && skinId === skinActiveId) applySkinCssText(css);
 }
 
 // 启动早期调用: Splash(转圈界面) 在 bootstrap/render 之前就显示了,
@@ -59,7 +60,7 @@ async function loadBootSkinEarly() {
   if (!api || typeof api.get_active_skin_css !== 'function') return;
   try {
     const css = await withTimeout(api.get_active_skin_css(), 6000, '') || '';
-    if (css) applySkinCssText(css);
+    if (css && !_skinApplySeq) applySkinCssText(css);
   } catch (e) { /* 拿不到就等 render 阶段正常注入 */ }
 }
 
@@ -70,11 +71,11 @@ function applyBootSkin(skinId) {
 }
 
 // 皮肤可能替换了 web/app/assets (assets/web) 与启动器图标, 切换后重新取一次
-async function refreshSkinAssets() {
+async function refreshSkinAssets(seq = _skinApplySeq) {
   if (!api) return;
   try {
     const b = await withTimeout(api.get_bootstrap(), 12000, null);
-    if (!b) return;
+    if (!b || seq !== _skinApplySeq) return;
     if (b.icon_uri) {
       PROJECT_ICON = b.icon_uri;
       document.querySelectorAll('.hero-aside .hero-bg-icon, .brand-icon, #titlebar .tb-icon')
@@ -100,6 +101,8 @@ async function loadSkins(opts) {
   const list = $('#skin-list');
   if (!list) return;
   const quiet = !!(opts && opts.silent) && skinList.length;
+  const seq = _skinApplySeq;
+  const selectedAtRequest = skinActiveId;
   // 已经有内容时静默刷新: 不闪"正在读取", 也不重播渐入动画
   if (!quiet) {
     list.innerHTML = '<div class="skin-empty">正在读取皮肤…</div>';
@@ -113,8 +116,9 @@ async function loadSkins(opts) {
   } catch (e) {
     toast('读取皮肤失败: ' + e, 'error');
   }
+  if (seq !== _skinApplySeq) return;
   skinList = d.skins || [];
-  skinActiveId = d.active || '';
+  if (!opts?.keepSelection && selectedAtRequest === skinActiveId) skinActiveId = d.active || '';
   renderSkinList(quiet ? 0 : _skinRevealSeq);
   // 右侧默认展示"当前正在用的"皮肤的背景 (只预览, 不写设置)
   const cur = skinList.find(s => s.id === skinActiveId) || skinList[0];
@@ -298,38 +302,45 @@ function syncSkinProgress(id) {
   });
 }
 
+const pendingSkinDownloads = new Map();
+
 // 等后端把皮肤包准备好 (下载 + 解压); 进度条跟着走
-async function ensureSkinReady(skin) {
+async function ensureSkinReady(skin, seq) {
   if (!api) return false;
   if (skin.installed !== false && !skin.needs_update) return true;
   if (skin.installed === false && skin.publishable === false) {
     toast('这款皮肤的皮肤包还没有发布, 请稍后再试', 'warn');
     return false;
   }
+  let pending = pendingSkinDownloads.get(skin.id);
+  if (!pending) {
+    pending = downloadSkinPackage(skin).finally(() => pendingSkinDownloads.delete(skin.id));
+    pendingSkinDownloads.set(skin.id, pending);
+  }
+  if (!await pending) return false;
+  // 装完之后本地信息变了, 重新拉一次列表 (保留当前高亮)
+  if (seq === _skinApplySeq) await loadSkins({ silent: true, keepSelection: true });
+  return true;
+}
+
+async function downloadSkinPackage(skin) {
+  const task = startSkinDownload(skin);
+  if (!task) return false;
   const label = skin.installed === false ? '正在下载皮肤…' : '正在更新皮肤…';
   toast(label, 'info');
   setSkinProgress(skin.id, 0, label);
-  // 先在原生下载抽屉里登记一行 (图标用云端缓存封面), 后端进度按皮肤名回填
-  if (typeof startSkinDownload === 'function') startSkinDownload(skin);
   let r;
   try {
-    r = await api.prepare_skin(skin.id);
+    r = await api.prepare_skin(skin.id, task.id);
   } catch (e) {
     r = { ok: false, error: String(e) };
   }
   clearSkinProgress(skin.id);
-  if (typeof endSkinDownload === 'function') {
-    endSkinDownload(skin, !!(r && r.ok), (r && r.error) || '');
-  }
+  endSkinDownload(task, !!(r && r.ok), (r && r.error) || '');
   if (!r || !r.ok) {
     toast('皮肤下载失败: ' + ((r && r.error) || '未知错误'), 'error');
     return false;
   }
-  // 装完之后本地信息变了, 重新拉一次列表 (保留当前高亮)
-  const keep = skinActiveId;
-  await loadSkins({ silent: true });
-  skinActiveId = keep;
-  renderSkinList();
   return true;
 }
 
@@ -340,39 +351,42 @@ async function pickSkin(skin) {
     if (typeof openSkinUnlockModal === 'function') openSkinUnlockModal(skin);
     return;
   }
-  const ready = await ensureSkinReady(skin);
-  if (!ready) return;
+  const seq = ++_skinApplySeq;
+  const ready = await ensureSkinReady(skin, seq);
+  if (!ready || seq !== _skinApplySeq) return;
   // 皮肤可能是刚下载的, 用列表里的新对象继续 (带上了 background_count 等信息)
   const fresh = skinList.find(s => s.id === skin.id) || skin;
   showSkinBackgrounds(fresh);
-  await applySkin(fresh);
+  await applySkin(fresh, seq);
 }
 
 // ---------------- 应用皮肤 ----------------
 // 连点不同皮肤时会有多个 applySkin 并发跑; 用序号保证只有**最后一次**点击
 // 负责收尾 (改列表高亮/提示), 避免先点的后返回把界面盖回旧皮肤。
-async function applySkin(skin) {
+async function applySkin(skin, seq = ++_skinApplySeq) {
   if (!api) { toast('浏览器预览模式', 'warn'); return; }
-  const seq = ++_skinApplySeq;
   let r;
   try {
-    r = await api.set_active_skin(skin.id);
+    const write = _skinWrite.then(() => {
+      if (seq === _skinApplySeq) return api.set_active_skin(skin.id);
+    });
+    _skinWrite = write.catch(() => {});
+    r = await write;
   } catch (e) {
     r = { error: String(e) };
   }
-  // 后端在应用前还会再核对一次皮肤包, 还是会自动下载并弹抽屉, 这里只接管失败
+  if (seq !== _skinApplySeq) return;
   if (r && r.error) {
     toast('切换皮肤失败: ' + r.error, 'error');
-    if (typeof endSkinDownload === 'function') endSkinDownload(skin, false, r.error);
     return;
   }
-  if (typeof endSkinDownload === 'function') endSkinDownload(skin, true);
-  if (seq !== _skinApplySeq) return;             // 期间又点了别的皮肤
   skinActiveId = skin.id;
   renderSkinList();
-  await loadSkinCss(skin.id);      // 覆盖层样式立即生效
+  await loadSkinCss(skin.id, seq);
+  if (seq !== _skinApplySeq) return;
   await refreshBackgrounds();      // 主背景换成该皮肤的图 (等它真的换完再收尾)
-  await refreshSkinAssets();       // 图标/卡片素材跟随皮肤
+  if (seq !== _skinApplySeq) return;
+  await refreshSkinAssets(seq);
   if (seq !== _skinApplySeq) return;
   toast('已应用皮肤: ' + skin.name, 'success');
 }

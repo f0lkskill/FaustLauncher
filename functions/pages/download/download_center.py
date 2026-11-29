@@ -6,7 +6,7 @@
 
 import tkinter as tk
 from tkinter import ttk, messagebox
-import os, shutil
+import os
 import threading
 import hashlib
 from PIL import Image, ImageTk
@@ -17,17 +17,6 @@ from functions.extension.addon.addon_utils import AddonManager
 from functions.base.color_scheme import C, darken_color, lighten_color, border_color
 from functions.base.custom_notebook import CustomNotebook
 from functions.base.style_utils import apply_scrollbar_style, RoundedFrame, RoundedButton
-
-def _safe_mod_dir_name(name) -> str:
-    """把 Mod 显示名转成可安全用作目录名的片段。"""
-    n = str(name or '').strip()
-    if not n or n in ('.', '..'):
-        return ''
-    if os.path.basename(n) != n:
-        return ''
-    if os.sep in n or (os.altsep and os.altsep in n):
-        return ''
-    return n
 
 class DownloadCenterPage:
     """下载Center页面。"""
@@ -812,96 +801,42 @@ class DownloadCenterPage:
         self.load_data()
         self.root.core.refresh_all_tabs()
 
-    def download_addon(self, addon, allow_update=True):
-        """触发插件下载。"""
-        import time
-        
-        download_url = addon.get('dowload_url')
-        if not download_url:
-            messagebox.showerror("错误", "插件下载链接无效")
+    def _download_resource(self, kind, item, allow_update):
+        """使用与主界面一致的暂存安装流程。"""
+        from functions.pages.app.app_web import AppApi
+        from functions.web_update.zeroasso_download import DownloadGUI
+
+        url = AppApi._resource_download_url(item)
+        name = str(item.get('name') or '').strip()
+        if not url or not name:
+            messagebox.showerror("错误", "资源下载链接无效")
             return
 
-        download_files = [{
-            'url': download_url,
-            'name': addon.get('name', 'unknown'),
-            'temp_filename': f"{addon.get('name', 'unknown')}.7z"
-        }]
+        installer = AppApi(self.root.core, {}, start_services=False)
 
-        try:
-            shutil.rmtree('addons/' + addon.get('name', 'unknown'))
-        except:
-            pass
-        
-        try:
-            from functions.web_update.zeroasso_download import download_and_extract_gui, DownloadGUI
-            addon_path = "addons"
+        def install(gui, _path):
+            gui.download_task = None
+            if kind == 'addon':
+                ok = installer._install_addon_sync(name, url, self.addon_data, gui=gui)
+            else:
+                ok = installer._install_mod_sync(
+                    name, url, self.addon_data, self.mod_data, gui=gui)
+            if ok and allow_update:
+                report = (self.web_trigger.add_download_number_addon if kind == 'addon'
+                          else self.web_trigger.add_download_number_mod)
+                threading.Thread(target=report, args=(name,), daemon=True).start()
+                self.root.root.after(0, self.refresh_center)
+            return ok
 
-            print(f"准备下载插件: {addon.get('name', 'unknown')}，下载链接: {download_url}")
+        DownloadGUI(self.root.root, auto_start=True, download_func=install)
 
-            def temp_func(gui, addon_path, download_files):
-                """临时调试入口。"""
-                download_and_extract_gui(gui, addon_path, download_files)
-                time.sleep(1)
-                print('插件下载完成, 正在重载所有插件...')
-                self.root.core._on_reload_addons()
-                
-            gui = DownloadGUI(self.root.root, addon_path, False, download_func=temp_func)
-            thread = threading.Thread(target=temp_func, args=(gui, addon_path, download_files), daemon=True)
-            thread.start()
-
-        except Exception as e:
-            messagebox.showerror("错误", f"下载过程中发生错误: {str(e)}")
-        finally:
-            pass
-        
-        if allow_update:
-            threading.Thread(target=self.web_trigger.add_download_number_addon, args=(addon.get('name', None),)).start()
-            threading.Thread(target=self.refresh_center).start()
+    def download_addon(self, addon, allow_update=True):
+        """触发插件下载。"""
+        self._download_resource('addon', addon, allow_update)
 
     def download_mod(self, mod, allow_update=True):
         """触发 Mod 下载。"""
-        download_url = mod.get('dowload_url')
-        if not download_url:
-            messagebox.showerror("错误", "Mod下载链接无效")
-            return
-
-        download_files = [{
-            'url': download_url,
-            'name': mod.get('name', 'unknown'),
-            'temp_filename': f"{mod.get('name', 'unknown')}.7z"
-        }]
-
-        local_name = _safe_mod_dir_name(mod.get('name'))
-
-        if not local_name:
-            print(f"[Download] 跳过卸载/删除本地旧目录: 名称不合法 ({mod.get('name')!r})", flush=True)
-        else:
-            try:
-                ModManager().unload_mod(local_name)
-            except Exception:
-                pass
-
-            try:
-                shutil.rmtree(os.path.join('mods', local_name))
-            except OSError:
-                pass
-
-        try:
-            from functions.web_update.zeroasso_download import download_and_extract_gui, DownloadGUI
-            mod_path = "mods"
-
-            gui = DownloadGUI(self.root.root, mod_path, False, download_func=download_and_extract_gui)
-            thread = threading.Thread(target=download_and_extract_gui, args=(gui, mod_path, download_files))
-            thread.start()
-
-        except Exception as e:
-            messagebox.showerror("错误", f"下载过程中发生错误: {str(e)}")
-        finally:
-            pass
-
-        if allow_update:
-            threading.Thread(target=self.web_trigger.add_download_number_mod, args=(mod.get('name', None),)).start()
-            threading.Thread(target=self.refresh_center).start()
+        self._download_resource('mod', mod, allow_update)
 
     def detect_mod_update(self):
         """检测 Mod 是否有新版本。"""

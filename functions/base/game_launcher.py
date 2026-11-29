@@ -13,6 +13,7 @@ import tkinter.messagebox as messagebox
 from functions.base.settings_manager import get_settings_manager
 import functions.web_update.translation_source as translation_source_lib
 from functions.extension.addon.addon_utils import AddonManager
+from functions.base.common.translation_patches import positional_entries
 from functions.base.common.json_io import read_json, write_json
 
 def safe_merge_dirs(src, dst, overwrite=True):
@@ -41,7 +42,7 @@ def safe_merge_dirs(src, dst, overwrite=True):
 
 def apply_changes_to_data(original_data, changes):
     """应用changesto数据。"""
-    if isinstance(changes, dict) and 'dataList' in changes:
+    if isinstance(original_data, list) and isinstance(changes, dict) and 'dataList' in changes:
         changes = changes['dataList']
 
     if isinstance(original_data, dict) and 'dataList' in original_data and isinstance(changes, list):
@@ -59,6 +60,16 @@ def apply_changes_to_data(original_data, changes):
                     result[key] = changes[key]
             else:
                 result[key] = value
+        return result
+
+    elif isinstance(original_data, list) and isinstance(changes, dict):
+        result = original_data.copy()
+        for index, change in positional_entries(changes, len(original_data)):
+            item = original_data[index]
+            if isinstance(item, (dict, list)) and isinstance(change, (dict, list)):
+                result[index] = apply_changes_to_data(item, change)
+            else:
+                result[index] = change
         return result
 
     elif isinstance(original_data, list) and isinstance(changes, list):

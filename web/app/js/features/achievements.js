@@ -257,7 +257,7 @@ async function cloudSyncAchievements() {
     }
     const r = await api.cloud_sync_achievements();
     await refreshAchievements();
-    if (r && r.ok) {
+    if (r && r.ok && r.pull_ok && r.push_ok) {
       toast('云端同步完成：云端 ' + (r.pull_count || 0) + ' 条 · 本地新增 ' +
             (r.local_added || 0) + ' 条 → 合计 ' + (r.local_count || 0) + ' 条，' +
             '已上传 ' + (r.push_count || 0) + ' 条' +

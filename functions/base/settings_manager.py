@@ -9,6 +9,7 @@ description/page 的对象。设置页、Web API、启动流程和插件统一�
 """
 
 import os
+from threading import RLock
 from functions.base.common.json_io import read_json, write_json
 from functions.base.launcher_mode import STEAM_BINDING_KEY
 
@@ -37,6 +38,7 @@ class SettingsManager:
             config_path: 设置文件路径，默认 ``config/settings.json``。
         """
         self.config_path = config_path
+        self._lock = RLock()
         self.settings = {}
         self.load_settings()
 
@@ -74,6 +76,19 @@ class SettingsManager:
         self.settings = {}
 
     def save_settings(self):
+        with self._lock:
+            return self._write_settings()
+
+    def commit_changes(self, changes):
+        """将这次修改一起保存；写入失败时恢复原来的内存设置。"""
+        with self._lock:
+            previous = {key: self.settings[key].copy() for key in changes if key in self.settings}
+            if all(self.set_setting(key, value) for key, value in changes.items()) and self.save_settings():
+                return True
+            self.settings.update(previous)
+            return False
+
+    def _write_settings(self):
         """把内存设置原子写回文件，成功返回 True。
 
         写入前先把当前有效文件复制成 ``.bak``，再用同目录临时文件 +
@@ -130,6 +145,10 @@ class SettingsManager:
         return None
     
     def set_setting(self, key, value):
+        with self._lock:
+            return self._set_value(key, value)
+
+    def _set_value(self, key, value):
         """按声明的 type 转换并写入一个设置值，只改内存不落盘。
 
         Args:
