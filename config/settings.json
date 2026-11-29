@@ -175,7 +175,7 @@
         "name": "启用Mod功能",
         "type": "boolean",
         "default": true,
-        "value": false,
+        "value": true,
         "description": "是否在启动的时候加载视觉效果 Mod。",
         "page": "Mod"
     },
@@ -209,9 +209,9 @@
     "mod_loader_no_clean": {
         "name": "退出时不恢复Mod资源",
         "type": "boolean",
-        "default": false,
-        "value": false,
-        "description": "开启后启动器拉起 Mod 加载器时附加 --no-clean 参数：游戏退出时不再探测并自动恢复资源文件。需要恢复时请关闭此选项并重启一次，或手动清理。",
+        "default": true,
+        "value": true,
+        "description": "游戏退出时不再探测并自动恢复资源文件，除非 mod 文件清单发生变化。",
         "page": "Mod"
     },
     "ai_app_key": {
