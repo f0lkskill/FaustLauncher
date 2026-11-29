@@ -89,6 +89,10 @@ def launch_game_process():
     launcher_mode = is_launcher_mode()
 
     if not _settings.get_setting("enable_mods"):
+        if _has_loader_mods():
+            print("启动器设置项禁用了 mod 加载功能, 但检测到已安装 Mod, "
+                  "先清理资源再进入游戏...\n (如有需要, 请在设置项启用 mod 加载功能)")
+            return _start_with_mod_loader(launcher_mode, only_clean=True)
         print("启动器设置项禁用了 mod 加载功能, 直接启动游戏...\n (如有需要, 请在设置项启用 mod 加载功能)")
         return _start_game(launcher_mode)
 
@@ -104,7 +108,7 @@ def launch_game_process():
     return True
 
 
-def _start_with_mod_loader(launcher_mode: bool = False):
+def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False):
     """内部启动withModloader。"""
     game_path = _settings.get_setting('game_path') or ''
     extra_mod_loader = _settings.get_setting('extra_mod_loader') or ''
@@ -118,6 +122,8 @@ def _start_with_mod_loader(launcher_mode: bool = False):
     # Mod 分区设置：是否让加载器在游戏退出时跳过资源探测/恢复。
     no_clean = bool(_settings.get_setting('mod_loader_no_clean'))
     clean_args = ['--no-clean'] if no_clean else []
+    if only_clean:
+        clean_args.append('--only-clean')
 
     root = project_root()
     loader_py = os.path.join(root, "resources", "mod_loader", "_internal", "venv", "Bins", "python.exe")
@@ -127,12 +133,19 @@ def _start_with_mod_loader(launcher_mode: bool = False):
     # PyInstaller 打包的，main.py 被编进了 PYZ，改 _internal/main.py 对它无效：它不认识
     # --file-mode，仍会回头调 steam://rungameid，而 Steam 启动项此刻正指向启动器，
     # 结果是启动器套启动器，游戏永远起不来。
-    # --no-clean 是新版 _internal/main.py 才认识的参数；打包版 exe 里的 PYZ 无法
-    # 热更新，所以开启这个设置时优先走 venv 直跑源码，保证参数立即生效。
-    if ((launcher_mode or no_clean) and
-            os.path.isfile(loader_py) and os.path.isfile(loader_script)):
+    # --no-clean / --only-clean 是新版 _internal/main.py 才认识的参数；打包版 exe
+    # 里的 PYZ 无法热更新，所以开启这些参数时优先走 venv 直跑源码，保证立即生效。
+    use_source = launcher_mode or no_clean or only_clean
+    if use_source and not (os.path.isfile(loader_py) and os.path.isfile(loader_script)):
+        if only_clean:
+            print("内置 mod loader 源码不可用, 无法执行仅清理, 直接启动游戏")
+            return _start_game(launcher_mode)
+        use_source = False
+
+    if use_source:
         print(f"使用内置 mod loader (venv 直跑) 启动, 线程数: {thread_count}"
-              + ("，退出时不恢复资源" if no_clean else ""))
+              + ("，退出时不恢复资源" if no_clean else "")
+              + ("，仅清理不加载 Mod" if only_clean else ""))
         proc = subprocess.Popen(
             [loader_py, loader_script, game_exe, f"--threads={thread_count}",
              *mode_args, *clean_args],
