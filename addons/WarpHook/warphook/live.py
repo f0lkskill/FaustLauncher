@@ -75,6 +75,8 @@ _SLOT_STAGE_SOURCE = 26
 _SPAWN_EVENT_UNIT = 31
 _SPAWN_EVENT_STAGE = 32
 _SPAWN_EVENT_PART = 33
+#: 受伤观察事件号（避开生成钩子的 31/32/33 与回合钩子的 30）。
+_TAKE_HP_DAMAGE_EVENT = 34
 
 
 def _pack_generation_data(enemy_id, level=-1, sync_level=-1, wave_index=0,
@@ -229,6 +231,35 @@ def _enemy_spawn_hooks(enemy_id=None):
         'reads': [{'arg': 1, 'kind': 'int', 'out': 0}],
     }
     return [unit, stage, part]
+
+
+def _take_hp_damage_hooks():
+    """只读观察 ``BattleUnitModel.OnTryTakeHpDamage``（6 参版本）。
+
+    dump.cs 里这个方法紧跟在 ``TakeAbsHpDamage`` 后面（RVA 0x1866F00），
+    是「即将扣 HP」的统一通知点。先用它做最小验证：如果绝对 HP 伤害也走这里，
+    就不用扩 13 参 thunk（现有 thunk 最多 9 参）。
+
+    事件字段：a=受伤单位 instance id / b=finalDamage / c=hpDamage /
+    d=dmgSrcType / e=actionOrNull 指针 / f=attackerOrNull 指针 / g=timing。
+    """
+    unit_id = fields.read_chain('BattleUnitModel', '_instanceID')
+    return [{
+        'klass': 'BattleUnitModel',
+        'method': 'OnTryTakeHpDamage',
+        'argc': 6,
+        'actions': 0,
+        'event': _TAKE_HP_DAMAGE_EVENT,
+        'reads': [
+            dict(unit_id, arg=0, out=0),
+            {'arg': 1, 'kind': 'int', 'out': 1},
+            {'arg': 2, 'kind': 'int', 'out': 2},
+            {'arg': 3, 'kind': 'int', 'out': 3},
+            {'arg': 4, 'kind': 'int', 'out': 4},
+            {'arg': 5, 'kind': 'int', 'out': 5},
+            {'arg': 6, 'kind': 'int', 'out': 6},
+        ],
+    }]
 
 
 _STAGE_LIST_GETTERS = ('get_storyBattleStageList',
@@ -1568,6 +1599,33 @@ class Live:
                            'CreateEnemyInStage': _SPAWN_EVENT_STAGE,
                            'AbnormalityPartGetData': _SPAWN_EVENT_PART}}
 
+    def watch_take_hp_damage(self, push=True):
+        """只读观察 ``BattleUnitModel::OnTryTakeHpDamage``（最小验证版）。
+
+        用于确认绝对 HP 伤害是否也经过这个通知点：命中后用 ``host.events()``
+        读事件 34，字段含义见 :func:`_take_hp_damage_hooks`。
+        """
+        hooks = _take_hp_damage_hooks()
+        self._extra_hooks = [h for h in self._extra_hooks
+                             if h.get('method') != 'OnTryTakeHpDamage']
+        self._extra_hooks.extend(hooks)
+        self._hooks_on = True
+        self.start()
+        if push:
+            self._push()
+        return {'ok': True, 'event': _TAKE_HP_DAMAGE_EVENT,
+                'method': 'BattleUnitModel::OnTryTakeHpDamage', 'argc': 6}
+
+    def clear_take_hp_damage(self, push=True):
+        """撤掉 :meth:`watch_take_hp_damage` 装的观察钩。"""
+        kept = [h for h in self._extra_hooks
+                if h.get('method') != 'OnTryTakeHpDamage']
+        removed = len(self._extra_hooks) - len(kept)
+        self._extra_hooks = kept
+        if push:
+            self._push()
+        return {'ok': True, 'removed': removed}
+
     def hook_enemy_spawn(self, enemy_id, push=True):
         """观察并改写 ``CreateEnemyUnit`` 的第 1 个参数（id）。
 
@@ -2328,6 +2386,16 @@ def create_enemy(enemy_id, level=-1, sync_level=-1, wave_index=0,
 def watch_enemy_spawn(push=True):
     """只读观察敌人生成入口；事件用 ``host.events()`` 读。"""
     return live().watch_enemy_spawn(push=push)
+
+
+def watch_take_hp_damage(push=True):
+    """只读观察受伤通知点；事件 34 用 ``host.events()`` 读。"""
+    return live().watch_take_hp_damage(push=push)
+
+
+def clear_take_hp_damage(push=True):
+    """撤掉受伤观察钩。"""
+    return live().clear_take_hp_damage(push=push)
 
 
 def hook_enemy_spawn(enemy_id, push=True):

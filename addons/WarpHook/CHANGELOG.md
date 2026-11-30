@@ -1,3 +1,10 @@
+## 0.9.89 - 新增受伤观察（最小验证版）
+
+- 新增 `game.watch_take_hp_damage()` / `game.clear_take_hp_damage()`：只读挂 `BattleUnitModel::OnTryTakeHpDamage`（6 参，RVA 0x1866F00），事件号 34。
+- 事件字段：a=受伤单位 instance id / b=finalDamage / c=hpDamage / d=dmgSrcType / e=actionOrNull / f=attackerOrNull / g=timing，均由 `reads` 从参数直接装载。
+- 配套开发插件 `DamageProbe` 打印事件，用于确认绝对 HP 伤害是否也走这个通知点；若打不到，下一步才扩 13 参 thunk 直接挂 `TakeAbsHpDamage` 本体。
+- 纯 Python 侧变更，协议仍为 v24，无需替换 `warp_host.dll`。
+
 ## 0.9.88 - 修复跨战斗 BattleObjectManager 缓存失效
 
 - `Live.battle()` 在单位数读取为 `0` 时，以 1 秒节流强制重新解析 `SingletonBehaviorCollector::get_BattleObjectManager`，避免 `SLOT_MANAGER` 持有上一场战斗已销毁的实例。

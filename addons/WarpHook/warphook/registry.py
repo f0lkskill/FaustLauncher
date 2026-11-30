@@ -142,6 +142,9 @@ _NAMESPACES = {
         'watch_enemy_spawn': live.watch_enemy_spawn,
         'hook_enemy_spawn': live.hook_enemy_spawn,
         'clear_enemy_spawn': live.clear_enemy_spawn,
+        # ---- 受伤观察（最小验证：OnTryTakeHpDamage）----
+        'watch_take_hp_damage': live.watch_take_hp_damage,
+        'clear_take_hp_damage': live.clear_take_hp_damage,
         'replace_abnormality_part': live.replace_abnormality_part,
         'set_abnormality_personality': live.set_abnormality_personality,
         'stage_clone': live.stage_clone,

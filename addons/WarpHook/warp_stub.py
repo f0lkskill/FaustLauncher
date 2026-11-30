@@ -779,6 +779,20 @@ class Game(Protocol):
         """撤掉敌人生成观察/改写钩子。"""
         ...
 
+    def watch_take_hp_damage(self, push: bool = True) -> dict:
+        """只读观察 ``BattleUnitModel::OnTryTakeHpDamage``（最小验证）。
+
+        事件号 34，用 ``host.events()`` 读：a=受伤单位 instance id /
+        b=finalDamage / c=hpDamage / d=dmgSrcType / e=actionOrNull /
+        f=attackerOrNull / g=timing。用来确认绝对 HP 伤害是否经过这个通知点；
+        若没命中，再考虑扩 13 参 thunk 挂 ``TakeAbsHpDamage`` 本体。
+        """
+        ...
+
+    def clear_take_hp_damage(self, push: bool = True) -> dict:
+        """撤掉 ``watch_take_hp_damage`` 装的观察钩。"""
+        ...
+
     def replace_abnormality_part(self, target_part_id: int, source_ids=None,
                                  timeout: float = 3.0) -> dict:
         """把目标 Abnormality 的 part 静态数据换成 ``target_part_id``。
