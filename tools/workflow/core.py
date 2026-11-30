@@ -934,23 +934,6 @@ def scan_load_files(name) -> list:
     return sorted(result)
 
 
-def _has_load_file_recursive(name) -> bool:
-    for _root, _dirs, files in os.walk(package_dir(name)):
-        for f in files:
-            if not f.startswith(".") and os.path.splitext(f)[1].lower() in LOAD_EXTS:
-                return True
-    return False
-
-
-def _has_source_archive(name) -> bool:
-    """包内是否还保留源压缩包；打包失败时也能据此直接发布。"""
-    for _root, _dirs, files in os.walk(package_dir(name)):
-        for f in files:
-            if not f.startswith(".") and os.path.splitext(f)[1].lower() in (".zip", ".7z", ".rar"):
-                return True
-    return False
-
-
 def last_published_version(name) -> str:
     return str(_read_json(package_dir(name) / PUBLISH_STATE_NAME).get("last_version") or "")
 
@@ -982,7 +965,10 @@ def _has_installer_content(name) -> bool:
 
 
 def publish_missing(name) -> list:
-    """发布前必填检查：名称/版本/描述/至少一作者/图标/（Mod 包）至少一个载入文件。"""
+    """发布前必填检查：名称/版本/描述/至少一作者/图标。
+
+    不再要求 Mod 必须有可载入文件或打包成功；包内有什么就发布什么。
+    """
     kind, info = package_info(name)
     missing = []
     if not str(info.get("name") or "").strip():
@@ -1002,9 +988,7 @@ def publish_missing(name) -> list:
         missing.append("至少一位作者")
     if not (package_dir(name) / ICON_NAME).is_file():
         missing.append("图标")
-    if (kind == "mod" and not _has_load_file_recursive(name)
-            and not _has_installer_content(name) and not _has_source_archive(name)):
-        missing.append("至少一个载入文件(.bank/.carra2/.rebank)或源压缩包")
+    # 不再限制“必须有可载入文件”：bundle、源压缩包或任何包内文件都允许直接发布。
     return missing
 
 
