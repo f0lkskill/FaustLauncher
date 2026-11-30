@@ -488,7 +488,7 @@ def main_remove_color() -> bool:
             print("去除气泡颜色: 未配置游戏路径")
             return False
 
-        return process_all_json_files_remove_color(game_path)
+        return process_all_json_files_remove_color(game_path) # type: ignore
 
     except Exception as e:
         print(f"去除气泡颜色失败: {e}")
