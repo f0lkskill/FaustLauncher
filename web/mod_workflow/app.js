@@ -454,11 +454,11 @@
     });
     actions.appendChild(del);
 
-    // 发布（删除右侧）：打包完成（插件包免打包）才可点；点击前先校验必填
+    // 发布（删除右侧）：不要求打包成功，只要打包任务没在跑就允许按当前包内文件发布
     var pub = el("button", "wf-btn primary", "发布");
     pub.disabled = running || !!publishBusy[pkg.name] || !pkg.publish_ready;
     if (!running && !pkg.publish_ready) {
-      pub.title = pkg.kind === "addon" ? "正在处理，稍候" : "请先完成打包";
+      pub.title = "正在处理，稍候";
     }
     pub.addEventListener("click", function () {
       var missing = pkg.publish_missing || [];

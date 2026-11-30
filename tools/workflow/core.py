@@ -942,6 +942,15 @@ def _has_load_file_recursive(name) -> bool:
     return False
 
 
+def _has_source_archive(name) -> bool:
+    """包内是否还保留源压缩包；打包失败时也能据此直接发布。"""
+    for _root, _dirs, files in os.walk(package_dir(name)):
+        for f in files:
+            if not f.startswith(".") and os.path.splitext(f)[1].lower() in (".zip", ".7z", ".rar"):
+                return True
+    return False
+
+
 def last_published_version(name) -> str:
     return str(_read_json(package_dir(name) / PUBLISH_STATE_NAME).get("last_version") or "")
 
@@ -993,8 +1002,9 @@ def publish_missing(name) -> list:
         missing.append("至少一位作者")
     if not (package_dir(name) / ICON_NAME).is_file():
         missing.append("图标")
-    if kind == "mod" and not _has_load_file_recursive(name) and not _has_installer_content(name):
-        missing.append("至少一个载入文件(.bank/.carra2/.rebank)")
+    if (kind == "mod" and not _has_load_file_recursive(name)
+            and not _has_installer_content(name) and not _has_source_archive(name)):
+        missing.append("至少一个载入文件(.bank/.carra2/.rebank)或源压缩包")
     return missing
 
 
@@ -1005,11 +1015,10 @@ def package_summary(name) -> dict:
     kind, info = package_info(name)
     missing = publish_missing(name)
     can_start = job["status"] != "running" and counts["total"] > 0
-    # Mod 包需打包完成（无失败）才能发布；插件包免打包，随时可发布。
-    # 完整安装包（installer.bat/Assets）无需 carra2 打包，可直接发布。
+    # 发布不再要求打包成功：失败的包也可以按当前包内文件直接发布。
+    # 唯一限制是打包任务仍在运行时不要发布，避免读到写一半的文件。
     installer = kind == "mod" and _has_installer_content(name)
-    publish_ready = job["status"] != "running" and (
-        kind == "addon" or job["status"] == "done" or installer)
+    publish_ready = job["status"] != "running"
     return {
         "name": name,
         "path": str(package_dir(name)),
