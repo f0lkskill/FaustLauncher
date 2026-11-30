@@ -1,0 +1,18 @@
+{
+    "name": "DamageProbe",
+    "desc": "开发用：观察 WarpHook 的 BattleUnitModel::OnTryTakeHpDamage（事件 34），把受伤参数打印到控制台。用于验证绝对 HP 伤害是否经过这个通知点。",
+    "authors": {
+        "FolkSkill": "https://space.bilibili.com/599331034"
+    },
+    "version": "0.1.0",
+    "permanent": false,
+    "provides": [
+        "damage_probe"
+    ],
+    "requires": [
+        "WarpHook"
+    ],
+    "settings": {
+        "enable": false
+    }
+}

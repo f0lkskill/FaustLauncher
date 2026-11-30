@@ -270,6 +270,11 @@ addons/*
 addons/**
 !/addons/WarpHook/
 !/addons/WarpHook/**
+# DamageProbe：WarpHook 受伤观察的最小开发插件（只打日志，不改写游戏）。
+!/addons/DamageProbe/
+!/addons/DamageProbe/**
+addons/DamageProbe/**/__pycache__/
+addons/DamageProbe/__pycache__/
 # 任意层级的 __pycache__ 都不入库（tools/__pycache__ 里的 gen_thunks.pyc 曾被跟踪过）。
 addons/WarpHook/**/__pycache__/
 addons/WarpHook/__pycache__/
