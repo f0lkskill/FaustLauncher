@@ -242,14 +242,48 @@ def _diff_leaf_paths(diff, original, path=()):
     elif path:
         yield path
 
+def _diff_as_id_items(diff, original):
+    """把位置格式的 patch 转成 id 格式，供混合格式合并使用。
+
+    原数据带 id 时，两套补丁必须先统一成同一种表示：位置数组按原数据的下标
+    找回 id，原本就是 id 条目的保持不变。无法定位的条目会被忽略（它们本来
+    就无法应用），绝不能像旧实现那样把另一半补丁整个丢掉。
+    """
+    rows = original if isinstance(original, list) else []
+    if not any(isinstance(row, dict) and "id" in row for row in rows):
+        return None
+    out = []
+    for index, item in enumerate(diff or []):
+        if _id_entry(item):
+            out.append(item)
+            continue
+        row = rows[index] if index < len(rows) else None
+        if isinstance(row, dict) and "id" in row:
+            out.append({"id": row["id"], "changes": item})
+    return out
+
+
 def _diff_union(a, b, original):
-    """内部diffunion相关处理。"""
+    """合并两层补丁，并强制兼容旧的“位置数组”格式。"""
     if b is None:
         return a
     if a is None:
         return b
     if isinstance(original, list) and isinstance(b, dict):
         a = _positional_patch(a, original)
+    if isinstance(original, list) and isinstance(a, dict) and isinstance(b, list):
+        b_items = _diff_as_id_items(b, original)
+        b = b_items if b_items is not None else _positional_patch(b, original)
+    if isinstance(a, list) and isinstance(b, list):
+        # 原数据带 id 时两边都归一到 id 格式；否则都归一到稀疏位置字典。
+        # 旧实现在 a 带 id、b 是位置数组时会 return b，把用户已有译文丢掉。
+        id_items = _diff_as_id_items(a, original)
+        if id_items is not None:
+            a = id_items
+            b = _diff_as_id_items(b, original)
+        else:
+            a = _positional_patch(a, original)
+            b = _positional_patch(b, original)
     if isinstance(a, dict) and isinstance(b, dict):
         out = {}
         for k in dict.fromkeys(list(a.keys()) + list(b.keys())):

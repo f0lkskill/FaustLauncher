@@ -34,7 +34,8 @@ def launcher_api():
             'validate_addon_dir', 'is_valid_addon_dir_name',
             '_INVALID_DIR_CHARS', '_RESERVED_DIR_NAMES',
         }),
-        ('functions/pages/app/app_web.py', {'_normalize_requires', '_find_local_dep'}),
+        ('functions/pages/app/app_web.py',
+         {'_normalize_requires', '_find_local_dep', '_safe_resource_dir_name'}),
     ):
         source = ROOT / file
         nodes = ast.parse(source.read_bytes()).body
@@ -91,8 +92,10 @@ class ResourceInstallTest(unittest.TestCase):
         module_patch.start()
         self.addCleanup(module_patch.stop)
 
-    def unload_mod(self, name, *, source_dir):
-        self.mod_unloads.append((name, read_json(Path(source_dir) / 'mod_info.json')))
+    def unload_mod(self, name, *, source_dir=None, run_bat=True):
+        # 新版在替换前从原目录卸载；source_dir 仅保留给旧调用方。
+        base = Path(source_dir) if source_dir is not None else Path('mods') / name
+        self.mod_unloads.append((name, read_json(base / 'mod_info.json')))
 
     def download_archive(self, gui, directory, jobs):
         item, = jobs

@@ -7,7 +7,7 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from functions.fancy.dialog_colorful import apply_color_gradient_custom
-from functions.pages.tools.custom_translation_window import TranslationEngine
+from functions.pages.tools.custom_translation_window import TranslationEngine, _diff_union
 
 
 def load_functions(relative, scope, names, class_name=None):
@@ -48,6 +48,14 @@ class TranslationPatchTest(unittest.TestCase):
 
     def patch(self, filename="changes.json"):
         return json.loads((self.lang / filename).read_text(encoding="utf-8"))[self.source.name]
+
+    def test_mixed_id_and_positional_layers_keep_all_translations(self):
+        original = [{"id": 1, "text": "A"}, {"id": 2, "text": "B"}]
+        id_style = [{"id": 1, "changes": {"text": "X"}}]
+        legacy_style = [{}, {"text": "Y"}]  # 旧位置格式：下标 1 对应原数据第 2 行
+        merged = _diff_union(id_style, legacy_style, original)
+        by_id = {str(item["id"]): item["changes"] for item in merged}
+        self.assertEqual(by_id, {"1": {"text": "X"}, "2": {"text": "Y"}})
 
     def test_plain_list_round_trip_in_every_reader(self):
         original = {"dataList": [{"texts": ["A", "B", "C"], "other": "old"}],

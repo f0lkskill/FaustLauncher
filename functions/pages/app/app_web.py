@@ -998,6 +998,19 @@ def _normalize_requires(raw):
     return [str(x).strip() for x in (raw or []) if str(x).strip()]
 
 
+def _safe_resource_dir_name(name, kind):
+    """校验资源目录名：只挡路径穿越/绝对路径，Mod 不套插件的命名规则。"""
+    name = str(name or '')
+    if not name or name in ('.', '..') or os.path.isabs(name):
+        return False
+    if '/' in name or '\\' in name or ':' in name:
+        return False
+    if kind == 'addon':
+        from functions.extension.addon.addon_utils import is_valid_addon_dir_name
+        return is_valid_addon_dir_name(name)
+    return True
+
+
 def _find_local_dep(name, kind=None):
     """按清单里的 name（或目录名）找本地已安装的插件/Mod。
 
@@ -2483,10 +2496,8 @@ class AppApi:
 
     def prepare_reinstall(self, kind, local_dir):
         """查询重装所需的云端信息并返回原目录名。"""
-        from functions.extension.addon.addon_utils import is_valid_addon_dir_name
-
         local_dir = str(local_dir or '')
-        if kind not in ('addon', 'mod') or not is_valid_addon_dir_name(local_dir):
+        if kind not in ('addon', 'mod') or not _safe_resource_dir_name(local_dir, kind):
             return {'ok': False, 'error': '资源类型或目录名称无效'}
         root = 'addons' if kind == 'addon' else 'mods'
         info_path = os.path.join(root, local_dir, f'{kind}_info.json')
@@ -2600,9 +2611,13 @@ class AppApi:
                     continue
                 if isinstance(info, dict) and str(info.get('name') or '').strip() == preferred_name:
                     matching.append(directory)
-        if len(matching) == 1:
+        if matching:
+            if len(matching) > 1 or len(found) > 1:
+                print(f'压缩包中有多个 {manifest}，选用 {matching[0]}')
             return matching[0]
-        raise ValueError(f'压缩包中有多个 {manifest}，无法确定要安装的资源')
+        # 没有唯一匹配时也别拒绝整个包：取最浅的第一个，并明确告知用户。
+        print(f'压缩包中有多个 {manifest}，无法按名字匹配，选用 {found[0]}')
+        return found[0]
 
     @staticmethod
     def _resource_package(directory, kind):
@@ -2630,21 +2645,24 @@ class AppApi:
             raise ValueError(f'mod_info.json 解析失败: {exc}') from exc
         if not isinstance(info, dict):
             raise ValueError('mod_info.json 必须是 JSON 对象')
-        if 'settings' in info and not isinstance(info['settings'], dict):
-            raise ValueError('mod_info.json 的 settings 必须是 JSON 对象')
-        from functions.extension.addon.addon_utils import is_valid_addon_dir_name
 
-        files = info.get('file_names', [])
-        if not isinstance(files, list) or any(
-            not isinstance(name, str)
-            or not all(is_valid_addon_dir_name(part)
-                       for part in name.replace('\\', '/').split('/'))
-            for name in files
-        ):
-            raise ValueError('mod_info.json 的 file_names 必须是包内路径列表')
+        # 只挡路径穿越/绝对路径，历史清单里的点号、空格、中文目录名都放行。
+        files = info.get('file_names') or []
+        if not isinstance(files, list):
+            raise ValueError('mod_info.json 的 file_names 必须是数组')
+        for name in files:
+            if not isinstance(name, str):
+                continue
+            parts = name.replace('\\', '/').split('/')
+            if any(part in ('', '.', '..') or ':' in part for part in parts):
+                raise ValueError(f'mod_info.json 的 file_names 含非法路径: {name}')
         if (not os.path.isfile(os.path.join(directory, 'Installer.bat'))
-                and any(not os.path.isfile(os.path.join(directory, name)) for name in files)):
-            raise ValueError('压缩包缺少 mod_info.json 声明的文件')
+                and any(isinstance(name, str)
+                        and not os.path.isfile(os.path.join(directory, name))
+                        for name in files)):
+            # 历史极简清单可能只登记了文件但没打包进来：警告即可，不再拒绝安装。
+            print(f'Mod 清单声明的文件在压缩包里不存在，已跳过: '
+                  f'{os.path.basename(directory)}')
         return os.path.basename(directory)
 
     @staticmethod
@@ -2676,11 +2694,10 @@ class AppApi:
 
     def _install_staged_resource(self, kind, target, local_dir, *, replace=True, cancelled=None):
         """切换已验证的目录。如果提交失败，把原目录移回原处。"""
-        from functions.extension.addon.addon_utils import is_valid_addon_dir_name
         import shutil
         import stat
 
-        if not is_valid_addon_dir_name(local_dir):
+        if not _safe_resource_dir_name(local_dir, kind):
             raise ValueError(f'资源目录名称无效: {local_dir}')
         root = os.path.abspath('addons' if kind == 'addon' else 'mods')
         dest = os.path.join(root, local_dir)
@@ -2710,6 +2727,12 @@ class AppApi:
                     if manager is not None and hasattr(manager, 'unload_addon'):
                         manager.unload_addon(local_dir)
                     self._release_addon_dir(local_dir)
+                if kind == 'mod':
+                    # 卸载脚本必须在原目录里跑：它可能用 %~dp0/.. 或相对路径
+                    # 定位游戏资源，挪到随机备份目录后这些路径会失效。
+                    # 失败就中止替换，旧资源保持原样，不带着错误继续安装。
+                    from functions.extension.mod.mod_utils import ModManager
+                    ModManager().unload_mod(local_dir, run_bat=True)
                 self._merge_resource_settings(kind, dest, target)
                 if cancelled and cancelled():
                     if addon_stopped:
@@ -2722,7 +2745,10 @@ class AppApi:
                     try:
                         os.replace(backup, dest)
                     except OSError as restore_error:
-                        raise OSError(f'恢复旧资源失败，原文件保存在 {backup}: {restore_error}') from restore_error
+                        # 回滚也失败时保留备份目录，不要删掉用户唯一的原资源副本。
+                        raise OSError(
+                            f'替换新资源失败且回滚失败，原文件仍保存在 {backup}: '
+                            f'{restore_error}') from restore_error
                     raise
             except Exception:
                 if addon_stopped:
@@ -2732,12 +2758,6 @@ class AppApi:
                 if not os.path.lexists(backup):
                     os.rmdir(backup_root)
 
-            if kind == 'mod':
-                try:
-                    from functions.extension.mod.mod_utils import ModManager
-                    ModManager().unload_mod(local_dir, source_dir=backup)
-                except Exception as exc:
-                    print(f'清理旧 Mod 的游戏资源失败: {exc}')
             shutil.rmtree(backup_root, ignore_errors=True)
             return True
 
