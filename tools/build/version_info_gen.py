@@ -24,7 +24,7 @@ OUT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "version_inf
 FILE_DESCRIPTION = "FaustLauncher - 边狱公司浮士德启动器"
 COMPANY_NAME = "folkskill"
 PRODUCT_NAME = "FaustLauncher"
-LEGAL_COPYRIGHT = "Copyright (c) 2025 folkskill. MIT License."
+LEGAL_COPYRIGHT = "Copyright (c) 2025-2026 folkskill. CC BY-NC-SA 4.0."
 
 
 def read_project_version() -> str:
