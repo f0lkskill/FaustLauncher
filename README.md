@@ -8,7 +8,7 @@
 
 [![版本](https://img.shields.io/github/v/release/f0lkskill/FaustLauncher?style=flat-square&label=%E7%89%88%E6%9C%AC&color=6366f1&labelColor=2b2f3a&logo=github&include_prereleases)](https://github.com/f0lkskill/FaustLauncher/releases)
 [![平台](https://img.shields.io/static/v1?style=flat-square&label=%E5%B9%B3%E5%8F%B0&message=Windows%2010%20%7C%2011&color=9ca3af&labelColor=2b2f3a&logo=windows&logoColor=white)](#stack)
-[![许可证](https://img.shields.io/static/v1?style=flat-square&label=%E8%AE%B8%E5%8F%AF%E8%AF%81&message=MIT&color=6366f1&labelColor=2b2f3a&logo=opensourceinitiative&logoColor=white)](LICENSE)
+[![许可证](https://img.shields.io/static/v1?style=flat-square&label=%E8%AE%B8%E5%8F%AF%E8%AF%81&message=CC%20BY-NC-SA%204.0&color=6366f1&labelColor=2b2f3a&logo=creativecommons&logoColor=white)](LICENSE)
 [![Stars](https://img.shields.io/github/stars/f0lkskill/FaustLauncher?style=social)](https://github.com/f0lkskill/FaustLauncher/stargazers)
 [![下载量](https://img.shields.io/github/downloads/f0lkskill/FaustLauncher/total?style=flat-square&label=%E4%B8%8B%E8%BD%BD%E9%87%8F&color=6366f1&labelColor=2b2f3a&logo=github)](https://github.com/f0lkskill/FaustLauncher/releases)
 
@@ -274,9 +274,9 @@ FaustLauncher/
 
 ## 📄 许可证
 
-本项目基于 **[MIT 许可证](LICENSE)** 分发。
+本项目采用 **[CC BY-NC-SA 4.0](LICENSE)**（署名-非商业性使用-相同方式共享 4.0 国际）协议分发：允许为非商业目的查看、学习、修改与再分发，**禁止任何商业使用**；衍生作品须以相同协议共享并保留署名。
 
-部分代码引用自 [LCTA (Limbus Company Transfer Auto)](https://github.com/HZBHZB1234/LCTA-Limbus-company-transfer-auto)，同样遵循 [MIT 许可证](https://github.com/HZBHZB1234/LCTA-Limbus-company-transfer-auto/blob/main/LICENSE)。
+部分代码引用自 [LCTA (Limbus Company Transfer Auto)](https://github.com/HZBHZB1234/LCTA-Limbus-company-transfer-auto)，该部分仍遵循其 [MIT 许可证](https://github.com/HZBHZB1234/LCTA-Limbus-company-transfer-auto/blob/main/LICENSE)，原版权声明予以保留。
 
 ---
 
