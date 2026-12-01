@@ -18,6 +18,7 @@ if _PROJECT_ROOT not in sys.path:
 
 from functions.base.common.path_utils import get_web_root
 from functions.base.common.translation_patches import apply_patch as _recursive_apply, compute_diff as _compute_diff
+from functions.base.common.json_io import read_json as _read_json, read_text as _read_text
 from functions.base.skin_theme import window_background
 from functions.base.window_chrome import (
     WindowChromeBridge,
@@ -419,6 +420,7 @@ class TranslationEngine:
         os.makedirs(self.lang_dir, exist_ok=True)
         self._layers = None
         self._layer_files = {}
+        self._broken_layers = set()
         self._state = {}
         self._active = ""
         self.current_relative = None
@@ -441,8 +443,7 @@ class TranslationEngine:
         try:
             path = os.path.join(self.lang_dir, LAYER_STATE_FILE)
             if os.path.exists(path):
-                with open(path, "r", encoding="utf-8") as f:
-                    data = json.load(f)
+                data = _read_json(path)
                 if isinstance(data, dict):
                     for m, v in data.items():
                         if isinstance(v, dict):
@@ -507,15 +508,16 @@ class TranslationEngine:
                 path = os.path.join(self.lang_dir, fname)
                 self._layer_files[marker] = path
                 try:
-                    with open(path, "r", encoding="utf-8") as f:
-                        data = json.load(f)
+                    data = _read_json(path)
                     if isinstance(data, dict):
                         self._layers[marker] = data
                     else:
                         print(f"[CustomLocale] 跳过非对象图层文件: {fname}")
                         self._layers[marker] = {}
                 except Exception as e:
+                    # 解析失败时记住这个层：后续保存不能把原文件覆盖成空对象。
                     print(f"[CustomLocale] 解析图层文件失败 {fname}: {e}")
+                    self._broken_layers.add(marker)
                     self._layers[marker] = {}
             for m in list(self._state.keys()):
                 if m not in self._layer_files:
@@ -532,6 +534,10 @@ class TranslationEngine:
 
     def _persist_layer(self, marker: str):
         """内部persistlayer相关处理。"""
+        if marker in self._broken_layers:
+            # 源文件读不懂时绝不覆盖，避免把用户的补丁写成空对象。
+            print(f"[CustomLocale] 图层 {marker or '默认'} 解析失败，已跳过写回")
+            return False
         path = self._layer_path(marker)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         data = self._layers.get(marker, {})
@@ -695,8 +701,7 @@ class TranslationEngine:
         if os.path.commonpath([full, lang_abs]) != lang_abs or not os.path.isfile(full):
             return {"ok": False, "msg": f"文件不存在: {relative}"}
         try:
-            with open(full, "r", encoding="utf-8") as f:
-                loaded = json.load(f)
+            loaded = _read_json(full)
         except Exception as e:
             return {"ok": False, "msg": f"解析失败: {e}"}
         if not isinstance(loaded, (dict, list)):
@@ -1111,8 +1116,8 @@ class TranslationEngine:
                         continue
                     rel = _normalize_path(os.path.relpath(os.path.join(root, fn), self.lang_dir))
                     try:
-                        with open(os.path.join(root, fn), "r", encoding="utf-8") as f:
-                            cache[rel] = f.read().lower()
+                        text, _meta = _read_text(os.path.join(root, fn))
+                        cache[rel] = text.lower()
                     except Exception:
                         continue
             self._search_cache = cache
@@ -1129,8 +1134,7 @@ class TranslationEngine:
         """内部replaceinrelative相关处理。"""
         full = os.path.join(self.lang_dir, *relative.split("/"))
         try:
-            with open(full, "r", encoding="utf-8") as f:
-                original = json.load(f)
+            original = _read_json(full)
         except Exception:
             return 0
         if not isinstance(original, (dict, list)):

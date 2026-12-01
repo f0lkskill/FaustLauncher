@@ -13,7 +13,7 @@ import tkinter.messagebox as messagebox
 from functions.base.settings_manager import get_settings_manager
 import functions.web_update.translation_source as translation_source_lib
 from functions.extension.addon.addon_utils import AddonManager
-from functions.base.common.translation_patches import positional_entries
+from functions.base.common.translation_patches import apply_patch as _apply_patch, positional_entries
 from functions.base.common.json_io import read_json, write_json
 
 def safe_merge_dirs(src, dst, overwrite=True):
@@ -41,7 +41,14 @@ def safe_merge_dirs(src, dst, overwrite=True):
                 raise
 
 def apply_changes_to_data(original_data, changes):
-    """应用changesto数据。"""
+    """按补丁修改数据，返回新对象（不改动原数据）。
+
+    规则统一交给 :func:`translation_patches.apply_patch`，避免网页编辑器与
+    游戏端各自维护一份规则而逐渐漂移。这里只保留历史遗留的 ``dataList``
+    写法：老补丁直接把数组放在 ``{"dataList": [...]}`` 里。
+    """
+    import copy
+
     if isinstance(original_data, list) and isinstance(changes, dict) and 'dataList' in changes:
         changes = changes['dataList']
 
@@ -50,61 +57,9 @@ def apply_changes_to_data(original_data, changes):
         result['dataList'] = apply_changes_to_data(original_data['dataList'], changes)
         return result
 
-    if isinstance(original_data, dict) and isinstance(changes, dict):
-        result = {}
-        for key, value in original_data.items():
-            if key in changes:
-                if isinstance(value, (dict, list)) and isinstance(changes[key], (dict, list)):
-                    result[key] = apply_changes_to_data(value, changes[key])
-                else:
-                    result[key] = changes[key]
-            else:
-                result[key] = value
-        return result
-
-    elif isinstance(original_data, list) and isinstance(changes, dict):
-        result = original_data.copy()
-        for index, change in positional_entries(changes, len(original_data)):
-            item = original_data[index]
-            if isinstance(item, (dict, list)) and isinstance(change, (dict, list)):
-                result[index] = apply_changes_to_data(item, change)
-            else:
-                result[index] = change
-        return result
-
-    elif isinstance(original_data, list) and isinstance(changes, list):
-        result = []
-        id_changes = {}
-        for change_item in changes:
-            if isinstance(change_item, dict) and 'id' in change_item and 'changes' in change_item:
-                change_id = change_item['id']
-                id_changes[change_id] = change_item['changes']
-                id_changes[str(change_id)] = change_item['changes']
-
-        if id_changes:
-            for item in original_data:
-                if isinstance(item, dict) and 'id' in item:
-                    item_id = item['id']
-                    change_data = id_changes.get(item_id, id_changes.get(str(item_id)))
-                    if change_data is not None:
-                        result.append(apply_changes_to_data(item, change_data))
-                    else:
-                        result.append(item)
-                else:
-                    result.append(item)
-            return result
-
-        for i, item in enumerate(original_data):
-            if i < len(changes):
-                if isinstance(item, (dict, list)) and isinstance(changes[i], (dict, list)):
-                    result.append(apply_changes_to_data(item, changes[i]))
-                else:
-                    result.append(changes[i])
-            else:
-                result.append(item)
-        return result
-    else:
-        return original_data
+    result = copy.deepcopy(original_data)
+    _apply_patch(result, changes)
+    return result
 
 STALE_HOOK_MIN_AGE = 30.0
 
@@ -256,7 +211,15 @@ class GameLauncher:
             return []
         raw = os.path.join(lang_root, *parts)
         if len(parts) == 1:
-            return [raw] if os.path.isfile(raw) else []
+            if os.path.isfile(raw):
+                return [raw]
+            # 手写 changes.json 常用裸文件名；到 Lang 下各文件夹里找一遍。
+            found = []
+            for folder in self._lang_folder_candidates(lang_root):
+                candidate = os.path.join(lang_root, folder, *parts)
+                if os.path.isfile(candidate):
+                    found.append(candidate)
+            return found
         rest = parts[1:]
         targets = []
         seen = set()

@@ -166,6 +166,37 @@ class TranslationPatchTest(unittest.TestCase):
         self.assertEqual(self.open().modified_data,
                          {"action": "new", "changes": {"text": "after"}})
 
+    def test_bom_changes_file_loads_and_broken_file_is_not_overwritten(self):
+        source = self.lang / "Demo.json"
+        source.write_text(json.dumps({"dataList": [{"text": "A"}, {"text": "B"}]}),
+                          encoding="utf-8")
+        patch = {"Demo.json": {"dataList": {"[1]": {"text": "B2"}}}}
+        # 记事本另存为常带 UTF-8 BOM，read_json 必须能读，工具不能当成空补丁。
+        (self.lang / "changes.json").write_text(json.dumps(patch), encoding="utf-8-sig")
+        engine = TranslationEngine(str(self.lang))
+        self.assertEqual(engine._layers.get(""), patch)
+        self.assertTrue(engine.open_file("Demo.json")["ok"])
+        self.assertEqual(engine.modified_data["dataList"][1]["text"], "B2")
+
+        # 真正损坏的文件不能被保存覆盖成空对象。
+        (self.lang / "changes.json").write_text("{oops", encoding="utf-8")
+        broken = TranslationEngine(str(self.lang))
+        before = (self.lang / "changes.json").read_text(encoding="utf-8")
+        broken.open_file("Demo.json")
+        broken.compute_and_save()
+        self.assertEqual((self.lang / "changes.json").read_text(encoding="utf-8"), before)
+
+    def test_game_patch_handles_mixed_id_and_null_placeholders(self):
+        original = [{"id": 1, "text": "A"}, {"id": 2, "text": "B"}]
+        mixed = [{"id": 2, "changes": {"text": "B2"}}, None]
+        result = apply_changes_to_data(original, mixed)
+        self.assertEqual(result[0]["text"], "A")
+        self.assertEqual(result[1]["text"], "B2")
+        sparse = apply_changes_to_data(
+            [{"text": "A"}, {"text": "B"}], {"[0]": None, "[1]": {"text": "B3"}})
+        self.assertEqual(sparse[0]["text"], "A")
+        self.assertEqual(sparse[1]["text"], "B3")
+
     def test_gradient_reaches_both_endpoints(self):
         self.assertEqual(apply_color_gradient_custom("<b>A</b>\nB", "#000000", "#ffffff", 1),
                          "<b><color=#000000>A</color></b>\n<color=#ffffff>B</color>")

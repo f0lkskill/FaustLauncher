@@ -138,7 +138,8 @@ class FaustLauncherCore:
         """打开custom翻译tool。"""
         try:
             from functions.pages.tools.custom_translation_window import open_custom_translation_window
-            open_custom_translation_window(self)
+            if not open_custom_translation_window(self):
+                raise RuntimeError("窗口进程启动失败，详见终端日志")
             print("自定义汉化工具已打开")
         except Exception as e:
             print(f"打开自定义汉化工具失败: {e}")
