@@ -1068,15 +1068,13 @@ class TranslationEngine:
                     "msg": f"保存失败: {self._last_persist_error or '写盘失败'}"}
         self._remerge_current()
         self.saved_view = _deep_copy(self.modified_data)
-        # 提示里带上绝对路径：同时存在源码目录和安装目录的 lang 时，
-        # 用户能立刻确认自己看的 changes.json 是不是这一个。
-        path = os.path.abspath(self._layer_path(marker))
+        name = self._layer_name(marker)
         if n <= 0:
             return {"ok": True,
-                    "msg": f"没有需要写入的修改（{path} 已是最新）",
+                    "msg": f"没有需要写入的修改（{name} 已是最新）",
                     "count": 0}
         return {"ok": True,
-                "msg": f"已写入 {path} ({n} 处修改)", "count": n}
+                "msg": f"已写入编辑目标 {name} ({n} 处修改)", "count": n}
 
     def compute_and_save(self):
         """保存当前文件到活动修改记录层。"""
