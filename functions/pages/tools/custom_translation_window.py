@@ -421,6 +421,9 @@ class TranslationEngine:
         self._layers = None
         self._layer_files = {}
         self._broken_layers = set()
+        #: 最近一次写盘失败原因；保存接口据此返回失败，避免提示“已写入”
+        #: 但文件其实没变。
+        self._last_persist_error = None
         self._state = {}
         self._active = ""
         self.current_relative = None
@@ -547,15 +550,19 @@ class TranslationEngine:
         """
         if marker in self._broken_layers:
             # 源文件读不懂时绝不覆盖，避免把用户的补丁写成空对象。
-            print(f"[CustomLocale] 图层 {marker or '默认'} 解析失败，已跳过写回")
+            self._last_persist_error = f"图层 {marker or '默认'} 源文件解析失败，已跳过写回"
+            print(f"[CustomLocale] {self._last_persist_error}")
             return False
         path = self._layer_path(marker)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         data = self._layers.get(marker, {})
         tmp_path = path + ".tmp"
         try:
+            # 先完整序列化再碰磁盘：即使数据里有不能 JSON 化的对象，
+            # 原文件也不会被截断成空文件。
+            text = json.dumps(data, ensure_ascii=False, indent=4)
             with open(tmp_path, "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=4)
+                f.write(text)
                 f.flush()
                 os.fsync(f.fileno())
             os.replace(tmp_path, path)
@@ -565,13 +572,17 @@ class TranslationEngine:
                 os.remove(tmp_path)
             except OSError:
                 pass
-            print(f"[CustomLocale] 写回图层 {marker or '默认'} 失败: {e}")
+            self._last_persist_error = f"写回 {os.path.basename(path)} 失败: {e}"
+            print(f"[CustomLocale] {self._last_persist_error}")
             return False
 
-    def _persist_all_layers(self):
-        """内部persist全部layers相关处理。"""
+    def _persist_all_layers(self) -> bool:
+        """写回全部图层，返回是否全部成功。"""
+        ok = True
         for marker in self._layers:
-            self._persist_layer(marker)
+            if not self._persist_layer(marker):
+                ok = False
+        return ok
 
     def layer_order(self):
         """layerorder相关处理。"""
@@ -1020,7 +1031,7 @@ class TranslationEngine:
                     pending.setdefault(other, []).append(parts)
 
         for layer, paths in pending.items():
-            patches = self._layers[layer]
+            patches = self._layers.setdefault(layer, {})
             old = patches.get(relative)
             updated = old
             for parts in paths:
@@ -1028,55 +1039,68 @@ class TranslationEngine:
             if layer == marker:
                 diff, _ = _compute_diff(original, target)
                 updated = _diff_union(updated, diff, original)
-            if updated == old:
-                continue
-            if updated:
-                patches[relative] = updated
-            else:
-                patches.pop(relative, None)
+            if updated != old:
+                if updated:
+                    patches[relative] = updated
+                else:
+                    patches.pop(relative, None)
+            # 即使内存里的补丁没变也要落盘：磁盘文件可能被外部清空或损坏，
+            # 保存按钮必须保证编辑目标与内存一致。
             self._persist_layer(layer)
         return count[0]
 
     def _compute_and_save(self, relative: str, marker: str):
         return self._save_edited_values(relative, marker, self.saved_view, self.modified_data)
 
-    def compute_and_save(self):
-        """computeandsave相关处理。"""
-        if self.current_relative is None or self.modified_data is None:
-            return {"ok": False, "msg": "请先打开一个文件"}
-        n = self._compute_and_save(self.current_relative, self._active)
+    def _save_active(self, relative, marker):
+        """计算修改并确保编辑目标真正落盘。
+
+        Returns:
+            dict: ``{'ok', 'msg', 'count'}``；写盘失败时 ``ok`` 为 False，
+            不会更新 ``saved_view``，用户可以原地重试。
+        """
+        self._last_persist_error = None
+        n = self._save_edited_values(relative, marker, self.saved_view, self.modified_data)
+        # 即使没有新的 diff，也强制重写一次编辑目标：磁盘文件可能被外部
+        # 清空成 0 字节，只有内存里还留着补丁。
+        if self._last_persist_error or not self._persist_layer(marker):
+            return {"ok": False, "count": n,
+                    "msg": f"保存失败: {self._last_persist_error or '写盘失败'}"}
         self._remerge_current()
         self.saved_view = _deep_copy(self.modified_data)
-        name = self._layer_name(self._active)
+        # 提示里带上绝对路径：同时存在源码目录和安装目录的 lang 时，
+        # 用户能立刻确认自己看的 changes.json 是不是这一个。
+        path = os.path.abspath(self._layer_path(marker))
         if n <= 0:
             return {"ok": True,
-                    "msg": "没有需要写入的修改（当前文件与修改记录一致）",
+                    "msg": f"没有需要写入的修改（{path} 已是最新）",
                     "count": 0}
         return {"ok": True,
-                "msg": f"已写入编辑目标 {name} ({n} 处修改)", "count": n}
+                "msg": f"已写入 {path} ({n} 处修改)", "count": n}
+
+    def compute_and_save(self):
+        """保存当前文件到活动修改记录层。"""
+        if self.current_relative is None or self.modified_data is None:
+            return {"ok": False, "msg": "请先打开一个文件"}
+        return self._save_active(self.current_relative, self._active)
 
     def save_all(self):
         """保存全部。"""
         if self.current_relative is None or self.modified_data is None:
             return {"ok": False, "msg": "请先打开一个文件"}
-        n = self._compute_and_save(self.current_relative, self._active)
-        self._remerge_current()
-        self.saved_view = _deep_copy(self.modified_data)
-        name = self._layer_name(self._active)
-        if n <= 0:
-            return {"ok": True,
-                    "msg": "没有需要写入的修改（当前文件与修改记录一致）",
-                    "count": 0}
-        return {"ok": True,
-                "msg": f"已写入编辑目标 {name} ({n} 处修改)"}
+        result = self._save_active(self.current_relative, self._active)
+        result.pop("count", None)
+        return result
 
     def reset_current(self):
         """重置current。"""
         if self.current_relative is None:
             return {"ok": False, "msg": "请先打开一个文件"}
+        self._last_persist_error = None
         for marker in self._layers:
             self._layers[marker].pop(self.current_relative, None)
-        self._persist_all_layers()
+        if not self._persist_all_layers():
+            return {"ok": False, "msg": f"保存失败: {self._last_persist_error or '写盘失败'}"}
         if self.original_data is not None:
             self.modified_data = _deep_copy(self.original_data)
             self.saved_view = _deep_copy(self.modified_data)
@@ -1085,9 +1109,11 @@ class TranslationEngine:
 
     def reset_all(self):
         """重置全部。"""
+        self._last_persist_error = None
         for marker in self._layers:
             self._layers[marker] = {}
-        self._persist_all_layers()
+        if not self._persist_all_layers():
+            return {"ok": False, "msg": f"保存失败: {self._last_persist_error or '写盘失败'}"}
         if self.original_data is not None:
             self.modified_data = _deep_copy(self.original_data)
             self.saved_view = _deep_copy(self.modified_data)
@@ -1202,12 +1228,17 @@ class TranslationEngine:
             return {"ok": True, "msg": "没有匹配的文件", "count": 0, "files": 0}
         total = 0
         files = 0
+        self._last_persist_error = None
         for relative in paths:
             n = self._replace_in_relative(relative, kw, replacement)
             if n > 0:
                 total += n
                 files += 1
         self._clear_current_state()
+        if self._last_persist_error:
+            return {"ok": False,
+                    "msg": f"替换完成但保存失败: {self._last_persist_error}",
+                    "count": total, "files": files}
         return {"ok": True, "msg": f"已替换 {total} 处 (涉及 {files} 个文件)",
                 "count": total, "files": files}
 

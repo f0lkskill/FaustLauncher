@@ -5,6 +5,7 @@ import sys
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from functions.fancy.dialog_colorful import apply_color_gradient_custom
@@ -220,6 +221,29 @@ class TranslationPatchTest(unittest.TestCase):
         result = editor.compute_and_save()
         self.assertEqual(result["count"], 0)
         self.assertIn("没有需要写入", result["msg"])
+
+    def test_save_rewrites_target_when_disk_file_was_emptied(self):
+        editor = self.open({"title": "a"})
+        self.assertTrue(editor.set_value("root/title", "b")["ok"])
+        self.assertTrue(editor.compute_and_save()["ok"])
+        changes = self.lang / "changes.json"
+        changes.write_text("", encoding="utf-8")  # 模拟被外部清空
+        result = editor.compute_and_save()
+        self.assertTrue(result["ok"])
+        self.assertEqual(self.patch(), {"title": "b"})
+
+    def test_failed_write_reports_error_and_keeps_old_file(self):
+        editor = self.open({"title": "a"})
+        self.assertTrue(editor.set_value("root/title", "b")["ok"])
+        changes = self.lang / "changes.json"
+        changes.write_text('{"old": 1}', encoding="utf-8")
+        with patch("functions.pages.tools.custom_translation_window.os.replace",
+                   side_effect=OSError("locked")):
+            result = editor.compute_and_save()
+        self.assertFalse(result["ok"])
+        self.assertIn("保存失败", result["msg"])
+        self.assertEqual(json.loads(changes.read_text(encoding="utf-8")), {"old": 1})
+        self.assertFalse((self.lang / "changes.json.tmp").exists())
 
 
 if __name__ == "__main__":
