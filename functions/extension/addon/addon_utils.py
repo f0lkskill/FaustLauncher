@@ -548,7 +548,10 @@ class AddonManager:
         permanent = self.is_addon_permanent(addon_name)
         try:
             if not permanent and not bool(info.get("settings", {}).get("enable", True)):
-                print(f"插件 {addon_name} 被禁用，跳过载入")
+                # 用户主动禁用的插件不载入是正常状态，普通日志不刷屏；
+                # 排查“插件为什么没起来”时再用 --debug 看。
+                if '--debug' in sys.argv:
+                    print(f"插件 {addon_name} 被禁用，跳过载入")
                 return False
         except Exception:
             pass
@@ -1018,7 +1021,9 @@ class AddonManager:
             from functions.web_update.translation_source import set_extend_translate_source
             set_extend_translate_source(self.extend_translate_source)
             names = [str(getattr(x, "name", "") or "?") for x in self.extend_translate_source]
-            print(f"已同步插件自定义汉化源: {names or '无'}")
+            # 没有插件提供汉化源是常态，不需要输出“无”这种噪声。
+            if names:
+                print(f"已同步插件自定义汉化源: {names}")
         except Exception as e:
             print(f"同步插件自定义汉化源失败: {e}")
 
