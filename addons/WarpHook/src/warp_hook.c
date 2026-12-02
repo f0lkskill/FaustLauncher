@@ -104,21 +104,19 @@ int warp_slot_row_next(int slot, int row)
                 const WARP_READ *rr_ = &tbl_[h_->read_base];            \
                 int bits_, scaled_;                                     \
                 float f_;                                               \
-                /* 诊断：把读到的原始位模式写进 vars[0]，便于 python 侧确认 */ \
-                if (g_hdr) { g_hdr->vars[0] = (int)0xDEADBEEF; }          \
                 if (warp_read_chain(rr_, self, N, WARP_EVT6 EVT,         \
                                     -1, &bits_, NULL)) {                \
                     int scale_ = h_->ret_slot > 0 ? h_->ret_slot : 100;  \
-                    __builtin_memcpy(&f_, &bits_, 4);                   \
-                    if (g_hdr) { g_hdr->vars[0] = bits_; }               \
-                    f_ = f_ * (float)scale_ / 100.0f;                   \
-                    __builtin_memcpy(&scaled_, &f_, 4);                 \
-                    if (g_hdr) { g_hdr->vars[1] = scaled_; }             \
-                    if (g_hdr) { g_hdr->vars[2] =                        \
-                        warp_write_chain(rr_, self, N, WARP_EVT6 EVT,    \
-                                         scaled_); }                     \
-                } else {                                                \
-                    if (g_hdr) { g_hdr->vars[2] = -1; }                  \
+                    /* 不把 NaN/Inf 传播到游戏对象；vars 是跨插件共享槽，       \
+                     * 不能拿来做逐命中诊断或临时变量。 */                    \
+                    if ((bits_ & 0x7f800000) != 0x7f800000) {            \
+                        __builtin_memcpy(&f_, &bits_, 4);               \
+                        f_ = f_ * (float)scale_ / 100.0f;               \
+                        __builtin_memcpy(&scaled_, &f_, 4);             \
+                        if ((scaled_ & 0x7f800000) != 0x7f800000)        \
+                            warp_write_chain(rr_, self, N, WARP_EVT6 EVT, \
+                                             scaled_);                   \
+                    }                                                   \
                 }                                                       \
             }                                                           \
             act_ = warp_on_event(r_, self, N, WARP_EVT6 EVT);           \

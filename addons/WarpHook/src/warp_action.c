@@ -199,6 +199,38 @@ static int warp_can_read(const void *p, int size)
     return 1;
 }
 
+/* 写链必须额外确认页面可写；VirtualQuery 成功且可读，不代表能安全写回。 */
+static int warp_can_write(void *p, int size)
+{
+    MEMORY_BASIC_INFORMATION mbi;
+    char *cur;
+    char *end;
+
+    if (!p || size <= 0)
+        return 0;
+    cur = (char *)p;
+    end = cur + size;
+    while (cur < end) {
+        SIZE_T span;
+        DWORD protect;
+
+        if (!VirtualQuery(cur, &mbi, sizeof(mbi)))
+            return 0;
+        if (mbi.State != MEM_COMMIT || (mbi.Protect & (PAGE_GUARD | PAGE_NOACCESS)))
+            return 0;
+        protect = mbi.Protect & 0xff;
+        if (protect != PAGE_READWRITE && protect != PAGE_WRITECOPY &&
+            protect != PAGE_EXECUTE_READWRITE &&
+            protect != PAGE_EXECUTE_WRITECOPY)
+            return 0;
+        span = (SIZE_T)((char *)mbi.BaseAddress + mbi.RegionSize - cur);
+        if (!span)
+            return 0;
+        cur += span;
+    }
+    return 1;
+}
+
 /* 值类型容器的一步：取第 off[i] 个 4 字节元素，值直接当位模式留在 p。
  *
  * 老链路遍历 List<int> 求铁路通关回合总和；引用类型步（2/3）读的是 8 字节
@@ -695,7 +727,7 @@ int warp_write_chain(const WARP_READ *r, void *self, int argc,
                 return 0;
         }
     }
-    if (!warp_can_read(p, 4))
+    if (!warp_can_write(p, 4))
         return 0;
     *(int *)p = value;
     return 1;
@@ -1067,4 +1099,3 @@ void warp_on_event_post(int hook_index, WARP_HOOK *h, void *self, int argc,
         return;
     warp_emit_event(hook_index, h, self, argc, a1, a2, a3, a4, a5, a6, ret);
 }
-

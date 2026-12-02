@@ -6,6 +6,8 @@ import re
 root = pathlib.Path(__file__).resolve().parents[1]
 py_source = (root / 'warphook' / 'host.py').read_text(encoding='utf-8')
 c_source = (root / 'src' / 'warp_layout.h').read_text(encoding='utf-8')
+hook_source = (root / 'src' / 'warp_hook.c').read_text(encoding='utf-8')
+action_source = (root / 'src' / 'warp_action.c').read_text(encoding='utf-8')
 values = {}
 for node in ast.parse(py_source).body:
     if isinstance(node, ast.Assign) and len(node.targets) == 1:
@@ -44,4 +46,15 @@ assert c_values['WARP_CMD_STATIC_SET_INT'] == values['CMD_STATIC_SET_INT']
 assert c_values['WARP_CMD_STATIC_SET_REF'] == values['CMD_STATIC_SET_REF']
 assert values['HOST_EXPORT_ORDER'][7] == 'il2cpp_thread_attach'
 assert 'il2cpp_thread_detach' not in values['HOST_EXPORT_ORDER']
-print('PASS C/Python protocol v24: static bool/int write and field-chain load')
+assert re.search(r'^#define WARP_HF_PATH_SCALE\s+0x800\b', c_source, re.M)
+write_start = action_source.index('int warp_write_chain(')
+write_end = action_source.index('/* 这条链是「遍历链」吗', write_start)
+write_chain = action_source[write_start:write_end]
+assert 'warp_can_write(p, 4)' in write_chain
+scale_start = hook_source.index('v24d：按读链读出 float')
+scale_end = hook_source.index('act_ = warp_on_event', scale_start)
+assert 'g_hdr->vars[' not in hook_source[scale_start:scale_end]
+hits_start = py_source.index('    def hits(')
+hits_end = py_source.index('    def hook_status(', hits_start)
+assert 'self.block()' not in py_source[hits_start:hits_end]
+print('PASS C/Python protocol v24: layout, safe field write, isolated diagnostics')

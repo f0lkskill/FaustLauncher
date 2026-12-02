@@ -1510,10 +1510,12 @@ class Host:
 
         ``hits()`` 是所有钩子；``hits(method='OnGachaSelected', blocked=True)``
         是「这个钩子真的拦下来几次」——插件拿它当事件计数，看到数字变大就知道
-        刚刚发生了一件事，然后用自己的代码决定接下来干什么。
+        刚刚发生了一件事，然后用自己的代码决定接下来干什么。这里只读已打开的
+        共享映射；状态查询不能隐式重写整张配置表或触发 hook 重装。
         """
-        block = self.block()
-        if block is None:
+        block = getattr(self, "_block", None)
+        if (block is None or not getattr(block, "_view", None)
+                or not getattr(block, "_handle", None)):
             return 0
         return self._own_hits(block.cfg, owner, method, blocked)
 
