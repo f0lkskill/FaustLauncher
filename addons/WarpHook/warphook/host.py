@@ -50,7 +50,7 @@ from .base import (
 )
 
 HOST_MAGIC = 0x54534857           # "WHST"
-HOST_VERSION = 25                  # v25：逐钩子 path_scale 读写统计。
+HOST_VERSION = 26                  # v26：新增游戏内外绘声明区（多面板）。
                                    # v23：文案池 256→384 槽，主/辅段各 192 槽。
                                    # v22：钩子支持 self 字段条件改写和 arg2/3/4
                                    # 整数参数改写。
@@ -266,7 +266,25 @@ HOST_CMD_BUF_COUNT = 4
 HOST_CMD_BUF_SIZE = 64
 HOST_CMD_BUF_OFFSET = HOST_REWRITE_OFFSET + HOST_REWRITE_COUNT * HOST_REWRITE_SIZE
 HOST_THREAD_EXPORT_OFFSET = HOST_CMD_BUF_OFFSET + HOST_CMD_BUF_COUNT * HOST_CMD_BUF_SIZE
-HOST_MAP_BYTES = HOST_THREAD_EXPORT_OFFSET + HOST_NAME_MAX
+
+# v26：游戏内外绘声明区（单覆盖窗口内多个 ImGui 子面板）。
+HOST_OVERLAY_VERSION = 1
+HOST_OVERLAY_MAX_PANELS = 8
+HOST_OVERLAY_MAX_ROWS = 128
+HOST_OVERLAY_TITLE_LEN = 64
+HOST_OVERLAY_TEXT_LEN = 160
+HOST_OVERLAY_ROW_TEXT = 0
+HOST_OVERLAY_ROW_SEP = 1
+HOST_OVERLAY_ROW_CHECK = 2
+HOST_OVERLAY_ROW_BUTTON = 3
+HOST_OVERLAY_ROW_LABEL = 4
+HOST_OVERLAY_ROW_SIZE = 12 + HOST_OVERLAY_TEXT_LEN
+HOST_OVERLAY_PANEL_SIZE = 32 + HOST_OVERLAY_TITLE_LEN
+HOST_OVERLAY_OFFSET = HOST_THREAD_EXPORT_OFFSET + HOST_NAME_MAX
+HOST_OVERLAY_SIZE = (10 * 4
+                     + HOST_OVERLAY_MAX_PANELS * HOST_OVERLAY_PANEL_SIZE
+                     + HOST_OVERLAY_MAX_ROWS * HOST_OVERLAY_ROW_SIZE)
+HOST_MAP_BYTES = HOST_OVERLAY_OFFSET + HOST_OVERLAY_SIZE
 
 # ---- 多作者分段（v0.9.2）------------------------------------------------
 # 成就观测跑在独立子进程，它有自己的一份 Host；NoGacha 等插件在启动器主进程
@@ -475,6 +493,57 @@ class HostHook(ctypes.Structure):
         ("path_write_ok", ctypes.c_int32),  # path_scale 写链成功数
         ("path_write_fail", ctypes.c_int32),# 非有限值或写链失败数
     ]
+
+
+class HostOverlayRow(ctypes.Structure):
+    """外绘面板的一行：文本 / 分隔 / 复选 / 按钮 / 标签。"""
+
+    _fields_ = [
+        ("kind", ctypes.c_int32),
+        ("id", ctypes.c_int32),
+        ("ival", ctypes.c_int32),
+        ("text", ctypes.c_char * HOST_OVERLAY_TEXT_LEN),
+    ]
+
+
+class HostOverlayPanel(ctypes.Structure):
+    """一个外绘面板（ImGui 子窗口）。"""
+
+    _fields_ = [
+        ("id", ctypes.c_int32),
+        ("visible", ctypes.c_int32),
+        ("x", ctypes.c_int32),
+        ("y", ctypes.c_int32),
+        ("w", ctypes.c_int32),
+        ("h", ctypes.c_int32),
+        ("row_first", ctypes.c_int32),
+        ("row_count", ctypes.c_int32),
+        ("title", ctypes.c_char * HOST_OVERLAY_TITLE_LEN),
+    ]
+
+
+class HostOverlay(ctypes.Structure):
+    """外绘声明区整体结构。"""
+
+    _fields_ = [
+        ("version", ctypes.c_int32),
+        ("request_seq", ctypes.c_int32),
+        ("applied_seq", ctypes.c_int32),
+        ("panel_count", ctypes.c_int32),
+        ("event_seq", ctypes.c_int32),
+        ("event_ack", ctypes.c_int32),
+        ("event_panel", ctypes.c_int32),
+        ("event_row", ctypes.c_int32),
+        ("event_kind", ctypes.c_int32),
+        ("event_value", ctypes.c_int32),
+        ("panels", HostOverlayPanel * HOST_OVERLAY_MAX_PANELS),
+        ("rows", HostOverlayRow * HOST_OVERLAY_MAX_ROWS),
+    ]
+
+
+if ctypes.sizeof(HostOverlay) != HOST_OVERLAY_SIZE:
+    raise RuntimeError(
+        f"HostOverlay 尺寸 {ctypes.sizeof(HostOverlay)} 与协议不符（应为 {HOST_OVERLAY_SIZE}）")
 
 
 class HostRead(ctypes.Structure):
@@ -1523,6 +1592,78 @@ class Host:
                 or not getattr(block, "_handle", None)):
             return 0
         return self._own_hits(block.cfg, owner, method, blocked)
+
+    def overlay_apply(self, panels):
+        """把完整面板描述写入外绘声明区并通知宿主重建。
+
+        panels: list[dict]，每项 ``{id,title,x,y,w,h,visible,rows:[...]}``；
+        row: ``{kind,id,text,ival}``，kind 可用 int 或 text/sep/check/button/label。
+        """
+        block = getattr(self, "_block", None)
+        if (block is None or not getattr(block, "_view", None)
+                or not getattr(block, "_handle", None)):
+            block = self.block()
+        if block is None:
+            return False
+        ov = HostOverlay.from_address(block.address + HOST_OVERLAY_OFFSET)
+        ov.version = HOST_OVERLAY_VERSION
+        kind_map = {"text": HOST_OVERLAY_ROW_TEXT, "sep": HOST_OVERLAY_ROW_SEP,
+                    "check": HOST_OVERLAY_ROW_CHECK,
+                    "button": HOST_OVERLAY_ROW_BUTTON,
+                    "label": HOST_OVERLAY_ROW_LABEL}
+        total = 0
+        count = 0
+        for p in list(panels or [])[:HOST_OVERLAY_MAX_PANELS]:
+            op = ov.panels[count]
+            op.id = int(p.get("id") or (count + 1))
+            op.visible = 1 if p.get("visible", True) else 0
+            op.x = int(p.get("x", 40))
+            op.y = int(p.get("y", 40))
+            op.w = int(p.get("w", 360))
+            op.h = int(p.get("h", 480))
+            op.title = str(p.get("title") or "面板").encode("utf-8")[
+                :HOST_OVERLAY_TITLE_LEN - 1]
+            op.row_first = total
+            written = 0
+            for r in list(p.get("rows") or []):
+                if total >= HOST_OVERLAY_MAX_ROWS:
+                    break
+                orow = ov.rows[total]
+                kind = r.get("kind", HOST_OVERLAY_ROW_TEXT)
+                if isinstance(kind, str):
+                    kind = kind_map.get(kind, HOST_OVERLAY_ROW_TEXT)
+                orow.kind = int(kind)
+                orow.id = int(r.get("id", 0))
+                orow.ival = int(r.get("ival", 0))
+                orow.text = str(r.get("text") or "").encode("utf-8")[
+                    :HOST_OVERLAY_TEXT_LEN - 1]
+                total += 1
+                written += 1
+            op.row_count = written
+            count += 1
+        ov.panel_count = count
+        ov.request_seq = int(ov.request_seq) + 1
+        return True
+
+    def overlay_clear(self):
+        """清空所有外绘面板。"""
+        return self.overlay_apply([])
+
+    def overlay_poll_event(self):
+        """读取宿主回传的最近一次控件交互；没有新事件返回 None。"""
+        block = getattr(self, "_block", None)
+        if (block is None or not getattr(block, "_view", None)
+                or not getattr(block, "_handle", None)):
+            return None
+        ov = HostOverlay.from_address(block.address + HOST_OVERLAY_OFFSET)
+        seq = int(ov.event_seq)
+        if seq == int(ov.event_ack):
+            return None
+        event = {"panel": int(ov.event_panel), "row": int(ov.event_row),
+                 "kind": int(ov.event_kind), "value": int(ov.event_value),
+                 "seq": seq}
+        ov.event_ack = seq
+        return event
 
     def hook_status(self, owner=None):
         """只读已打开的映射，返回本 owner 每条入口的真实安装与拦截计数。

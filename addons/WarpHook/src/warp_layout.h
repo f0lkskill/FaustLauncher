@@ -59,7 +59,8 @@
 /* 数值转字符串（构建戳用）：warp_log("proto v" WARP_STR(WARP_VERSION)) */
 #define WARP_STR_(x)      #x
 #define WARP_STR(x)       WARP_STR_(x)
-#define WARP_VERSION      25                /* v25：逐钩子 path_scale 读写统计。
+#define WARP_VERSION      26                /* v26：新增游戏内外绘声明区（多面板）。
+                                             * v25：逐钩子 path_scale 读写统计。
                                              * v24：新增静态 bool 写入与字段引用链命令。
                                              * v23：文案池 256→384 槽，主/辅段各 192 槽。
                                              * v22：钩子支持 self 字段条件改写和 arg2/3/4
@@ -293,7 +294,69 @@
 #define WARP_CMD_BUF_OFFSET (WARP_REWRITE_OFFSET + WARP_REWRITE_COUNT * WARP_REWRITE_SIZE)
 /* v14: append only; all v13 offsets remain valid for the production DLL. */
 #define WARP_THREAD_EXPORT_OFFSET (WARP_CMD_BUF_OFFSET + WARP_CMD_BUF_COUNT * WARP_CMD_BUF_SIZE)
-#define WARP_MAP_BYTES    (WARP_THREAD_EXPORT_OFFSET + WARP_NAME_MAX)
+
+/* v26：游戏内外绘声明区（追加在 MAP 尾部，前面偏移不变）。
+ * WarpHook 只负责渲染，不主动创建面板；Python 写入 panels/rows 并把
+ * request_seq 自增，DLL 读到新序号后重建单覆盖窗口内的多个 ImGui 子面板。
+ * 控件交互由 DLL 递增 event_seq 回传，Python 读取后写 event_ack。 */
+#define WARP_OVERLAY_VERSION     1
+#define WARP_OVERLAY_MAX_PANELS  8
+#define WARP_OVERLAY_MAX_ROWS    128
+#define WARP_OVERLAY_TITLE_LEN   64
+#define WARP_OVERLAY_TEXT_LEN    160
+
+#define WARP_OVERLAY_ROW_TEXT 0
+#define WARP_OVERLAY_ROW_SEP  1
+#define WARP_OVERLAY_ROW_CHECK 2
+#define WARP_OVERLAY_ROW_BUTTON 3
+#define WARP_OVERLAY_ROW_LABEL 4
+
+typedef struct _WARP_OVERLAY_ROW {
+    int  kind;                              /* 0  WARP_OVERLAY_ROW_* */
+    int  id;                                /* 4  控件 id，交互回传用 */
+    int  ival;                              /* 8  复选状态 / 回传值 */
+    char text[WARP_OVERLAY_TEXT_LEN];       /* 12 显示文本 */
+} WARP_OVERLAY_ROW;                         /* 172 */
+
+typedef struct _WARP_OVERLAY_PANEL {
+    int  id;                                /* 0  0 = 空闲 */
+    int  visible;                           /* 4  */
+    int  x, y, w, h;                        /* 8  相对游戏客户区 */
+    int  row_first, row_count;              /* 24 */
+    char title[WARP_OVERLAY_TITLE_LEN];     /* 32 */
+} WARP_OVERLAY_PANEL;                       /* 96 */
+
+typedef struct _WARP_OVERLAY {
+    int  version;                           /* 0  */
+    int  request_seq;                       /* 4  Python 每次改动自增 */
+    int  applied_seq;                       /* 8  DLL 回写 */
+    int  panel_count;                       /* 12 */
+    int  event_seq;                         /* 16 DLL 交互自增 */
+    int  event_ack;                         /* 20 Python 回写 */
+    int  event_panel;                       /* 24 */
+    int  event_row;                         /* 28 */
+    int  event_kind;                        /* 32 0=复选 1=按钮 */
+    int  event_value;                       /* 36 */
+    WARP_OVERLAY_PANEL panels[WARP_OVERLAY_MAX_PANELS];
+    WARP_OVERLAY_ROW   rows[WARP_OVERLAY_MAX_ROWS];
+} WARP_OVERLAY;
+
+#define WARP_OVERLAY_OFFSET (WARP_THREAD_EXPORT_OFFSET + WARP_NAME_MAX)
+#define WARP_MAP_BYTES    (WARP_OVERLAY_OFFSET + sizeof(WARP_OVERLAY))
+
+/* 结构尺寸与 Python ctypes 常量必须一致（host.py 的 HOST_OVERLAY_*）。
+ * 任何一侧改字段都要同步，这里让编译器先报错。 */
+#if defined(__cplusplus)
+static_assert(sizeof(WARP_OVERLAY_ROW) == 172, "WARP_OVERLAY_ROW 尺寸与 Python 协议不一致");
+static_assert(sizeof(WARP_OVERLAY_PANEL) == 96, "WARP_OVERLAY_PANEL 尺寸与 Python 协议不一致");
+static_assert(sizeof(WARP_OVERLAY) == 22824, "WARP_OVERLAY 尺寸与 Python 协议不一致");
+static_assert(WARP_MAP_BYTES == 400504, "WARP_MAP_BYTES 与 Python 协议不一致");
+#elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
+_Static_assert(sizeof(WARP_OVERLAY_ROW) == 172, "WARP_OVERLAY_ROW 尺寸与 Python 协议不一致");
+_Static_assert(sizeof(WARP_OVERLAY_PANEL) == 96, "WARP_OVERLAY_PANEL 尺寸与 Python 协议不一致");
+_Static_assert(sizeof(WARP_OVERLAY) == 22824, "WARP_OVERLAY 尺寸与 Python 协议不一致");
+_Static_assert(WARP_MAP_BYTES == 400504, "WARP_MAP_BYTES 与 Python 协议不一致");
+#endif
 
 /* 一条钩子的改写规则：rewrites[钩子下标] */
 typedef struct _WARP_REWRITE {

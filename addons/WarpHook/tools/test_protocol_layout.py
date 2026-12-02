@@ -26,15 +26,20 @@ for name, expr in re.findall(r'^#define\s+(WARP_\w+)\s+([^\n]+)', c_source, re.M
             c_values[name] = eval(expr, {'__builtins__': {}}, c_values)
         except (NameError, SyntaxError):
             pass
-for suffix in ('VERSION', 'EXPORT_COUNT', 'EXPORTS_OFFSET', 'EV_CTRL_OFFSET', 'EVENTS_OFFSET', 'READ_OFFSET', 'OBJECTS_OFFSET', 'CMD_BUF_OFFSET', 'THREAD_EXPORT_OFFSET', 'MAP_BYTES'):
+for suffix in ('VERSION', 'EXPORT_COUNT', 'EXPORTS_OFFSET', 'EV_CTRL_OFFSET', 'EVENTS_OFFSET', 'READ_OFFSET', 'OBJECTS_OFFSET', 'CMD_BUF_OFFSET', 'THREAD_EXPORT_OFFSET'):
     assert values['HOST_' + suffix] == c_values['WARP_' + suffix], suffix
-assert values['HOST_VERSION'] == 25
+assert values['HOST_VERSION'] == 26
 assert values['HOST_HOOK_SIZE'] == 344
 assert values['HOST_MAX_TEXTS'] == 384
 assert values['HOST_TEXTS_PRIMARY'] == 192
 assert values['HOST_EXPORT_COUNT'] == 24
 assert values['HOST_THREAD_EXPORT_OFFSET'] == 377616
-assert values['HOST_MAP_BYTES'] == 377680
+assert values['HOST_OVERLAY_OFFSET'] == c_values['WARP_OVERLAY_OFFSET']
+assert values['HOST_OVERLAY_OFFSET'] == 377680
+assert values['HOST_OVERLAY_SIZE'] == 22824
+assert values['HOST_MAP_BYTES'] == 400504
+assert values['HOST_OVERLAY_MAX_PANELS'] == 8
+assert values['HOST_OVERLAY_MAX_ROWS'] == 128
 assert re.search(r'^CMD_LIST_APPEND = 17\b', py_source, re.M)
 assert re.search(r'^CMD_STATIC_SET = 18\b', py_source, re.M)
 assert re.search(r'^CMD_LOAD_FIELD = 19\b', py_source, re.M)
@@ -62,6 +67,6 @@ scale_start = hook_source.index('v24d：按读链读出 float')
 scale_end = hook_source.index('act_ = warp_on_event', scale_start)
 assert 'g_hdr->vars[' not in hook_source[scale_start:scale_end]
 hits_start = py_source.index('    def hits(')
-hits_end = py_source.index('    def hook_status(', hits_start)
+hits_end = py_source.index('    def overlay_apply(', hits_start)
 assert 'self.block()' not in py_source[hits_start:hits_end]
-print('PASS C/Python protocol v25: layout, safe field write, per-hook path stats')
+print('PASS C/Python protocol v26: layout, safe field write, per-hook path stats, overlay area')
