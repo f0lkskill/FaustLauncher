@@ -74,6 +74,7 @@ POINT g_drag_origin = {0, 0};
 /* 面板默认不显示：游戏启动后先播放图标提示，之后由 F7 打开。 */
 bool g_panel_visible = false;
 bool g_show_welcome = true;
+bool g_welcome_done = false;
 ULONGLONG g_welcome_start = 0;
 OverlayMode g_mode = MODE_HIDDEN;
 
@@ -442,7 +443,13 @@ void render_settings_tab() {
     ImGui::Text("渲染后端：D3D11 独立窗口");
     ImGui::Separator();
     if (ImGui::Checkbox("游戏启动时显示图标提示", &g_show_welcome)) {
-        if (!g_show_welcome) g_welcome_start = 0;
+        if (!g_show_welcome) {
+            g_welcome_done = true;
+            g_welcome_start = 0;
+        } else {
+            g_welcome_done = false;
+            g_welcome_start = 0;
+        }
     }
     ImGui::TextDisabled("关闭后启动游戏只显示图标，不弹出提示卡片。");
     ImGui::Separator();
@@ -583,8 +590,14 @@ void present_layered() {
     SIZE sz = {w, h};
     POINT src = {0, 0};
     BLENDFUNCTION bf = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
-    UpdateLayeredWindow(g_overlay, g_screen_dc, &dst, &sz, g_mem_dc, &src,
-                        0, &bf, ULW_ALPHA);
+    if (!UpdateLayeredWindow(g_overlay, g_screen_dc, &dst, &sz, g_mem_dc,
+                             &src, 0, &bf, ULW_ALPHA)) {
+        static bool logged = false;
+        if (!logged) {
+            logged = true;
+            warp_log("外绘：UpdateLayeredWindow 失败", (int)GetLastError());
+        }
+    }
 }
 
 void render(float alpha, bool welcome) {
@@ -608,10 +621,11 @@ void render(float alpha, bool welcome) {
 }
 
 float welcome_alpha(ULONGLONG now) {
+    if (!g_welcome_start) return 0.0f;
     double t = (double)(now - g_welcome_start) / 1000.0;
     const double fade_in = 0.8;
-    const double hold = 6.0;
-    const double fade_out = 1.2;
+    const double hold = 8.0;
+    const double fade_out = 1.5;
     if (t <= 0.0) return 0.0f;
     if (t < fade_in) return (float)(t / fade_in);
     if (t < hold) return 1.0f;
@@ -621,7 +635,8 @@ float welcome_alpha(ULONGLONG now) {
 }
 
 bool welcome_finished(ULONGLONG now) {
-    return (double)(now - g_welcome_start) / 1000.0 >= 8.0;
+    if (!g_welcome_start) return false;
+    return (double)(now - g_welcome_start) / 1000.0 >= 10.5;
 }
 
 void sync_window(bool welcome) {
@@ -712,7 +727,6 @@ bool init_overlay() {
     load_logo_texture();
 
     g_imgui_ready = true;
-    g_welcome_start = GetTickCount64();
     g_state = ST_READY;
     log_overlay("外绘：声明式多分页已就绪");
     return true;
@@ -744,7 +758,10 @@ DWORD WINAPI overlay_thread(LPVOID) {
         bool f7 = (GetAsyncKeyState(VK_F7) & 0x8000) != 0;
         if (f7 && !g_f7_prev) {
             g_panel_visible = !g_panel_visible;
-            if (g_panel_visible) g_welcome_start = 0;
+            if (g_panel_visible) {
+                g_welcome_done = true;
+                g_welcome_start = 0;
+            }
         }
         g_f7_prev = f7;
 
@@ -755,7 +772,14 @@ DWORD WINAPI overlay_thread(LPVOID) {
         }
 
         ULONGLONG now = GetTickCount64();
-        bool welcome = g_show_welcome && !g_panel_visible &&
+        /* 欢迎提示从游戏首次进入前台开始计时，避免加载阶段把 10 秒耗光。 */
+        if (!g_welcome_done && g_show_welcome && !g_panel_visible &&
+            !g_welcome_start && game_foreground()) {
+            g_welcome_start = now;
+        }
+        if (!g_welcome_done && g_welcome_start && welcome_finished(now))
+            g_welcome_done = true;
+        bool welcome = g_show_welcome && !g_welcome_done && g_welcome_start &&
                        !welcome_finished(now) && game_foreground();
         bool panel = g_panel_visible && has_panels() && game_foreground();
         OverlayMode want_mode = panel ? MODE_PANEL
@@ -766,6 +790,9 @@ DWORD WINAPI overlay_thread(LPVOID) {
             if (want_mode != g_mode) {
                 set_click_through(want_mode == MODE_WELCOME);
                 g_mode = want_mode;
+                log_overlay(want_mode == MODE_WELCOME
+                                ? "外绘：显示启动提示"
+                                : "外绘：显示工具箱面板");
             }
             sync_window(want_mode == MODE_WELCOME);
             render(welcome_alpha(now), want_mode == MODE_WELCOME);
@@ -774,6 +801,7 @@ DWORD WINAPI overlay_thread(LPVOID) {
             ShowWindow(g_overlay, SW_HIDE);
             shown = false;
             g_mode = MODE_HIDDEN;
+            log_overlay("外绘：隐藏外绘窗口");
         }
         Sleep(16);
     }
