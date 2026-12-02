@@ -779,11 +779,14 @@ body.modal-open .res-card {
 }
 .res-dep-list .res-card .res-icon { width: 44px; height: 44px; border-radius: 9px; }
 .res-dep-list .res-dep-desc { -webkit-line-clamp: 3; }
-/* 依赖卡片悬浮时整张卡片填充 #263557，不是只给描边/外发光。 */
+/* 依赖卡片悬浮：整卡填充跟随当前皮肤的标题栏窗口色（标志色），不写死某一种蓝；
+   同时保留资源卡片原本的强调色描边与外发光。 */
 .res-dep-list .res-card:hover {
-  background: #263557;
-  border-color: #3a4d78;
-  box-shadow: 0 6px 18px rgba(38, 53, 87, .35);
+  background: linear-gradient(135deg,
+    var(--titlebar-from, #263557), var(--titlebar-to, #182646));
+  border-color: rgba(var(--accent-rgb), .55);
+  box-shadow: 0 10px 24px rgba(var(--accent-rgb), .18),
+              0 0 12px rgba(var(--accent-rgb), .12);
 }
 .res-dep-list .res-card:hover .res-dep-desc { color: var(--text-2); }
 .res-settings-scroll {
