@@ -17,6 +17,7 @@
 #include <d3d11.h>
 #include <dxgi.h>
 #include <new>
+#include <string>
 
 #include "imgui.h"
 #include "backends/imgui_impl_win32.h"
@@ -48,10 +49,51 @@ bool g_f7_prev = false;
 
 const int kPanelW = 480;
 const int kPanelH = 620;
-const int kOffsetX = 24;
-const int kOffsetY = 24;
+POINT g_panel_offset = {24, 24};   /* 面板相对游戏窗口左上角的偏移，可拖拽 */
 
 void log_overlay(const char *text) { warp_log(text, 0); }
+
+std::wstring module_dir() {
+    HMODULE h = GetModuleHandleW(L"warp_host.dll");
+    if (!h) h = GetModuleHandleW(nullptr);
+    wchar_t buf[MAX_PATH];
+    DWORD n = GetModuleFileNameW(h, buf, MAX_PATH);
+    std::wstring s(buf, n ? n : 0);
+    size_t p = s.find_last_of(L"\\/");
+    return p == std::wstring::npos ? s : s.substr(0, p);
+}
+
+std::string narrow_ansi(const std::wstring &w) {
+    if (w.empty()) return std::string();
+    int n = WideCharToMultiByte(CP_ACP, 0, w.c_str(), (int)w.size(),
+                                nullptr, 0, nullptr, nullptr);
+    std::string s((size_t)n, '\0');
+    WideCharToMultiByte(CP_ACP, 0, w.c_str(), (int)w.size(), &s[0], n,
+                        nullptr, nullptr);
+    return s;
+}
+
+void load_default_font() {
+    ImGuiIO &io = ImGui::GetIO();
+    /* warp_host.dll 在 <root>/addons/WarpHook；字体在 <root>/assets/... */
+    std::wstring w = module_dir() +
+        L"\\..\\..\\assets\\Font\\context\\ChineseFont.ttf";
+    std::string path = narrow_ansi(w);
+    ImFontConfig cfg;
+    cfg.OversampleH = 2;
+    cfg.OversampleV = 2;
+    cfg.PixelSnapH = true;
+    ImFont *f = io.Fonts->AddFontFromFileTTF(
+        path.c_str(), 18.0f, &cfg,
+        io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+    if (f) {
+        io.FontDefault = f;
+        log_overlay("外绘：已加载项目默认中文字体");
+    } else {
+        io.Fonts->AddFontDefault();
+        log_overlay("外绘：中文字体加载失败，回退默认字体");
+    }
+}
 
 struct FindCtx {
     DWORD pid;
@@ -114,7 +156,7 @@ bool create_overlay_window() {
     g_overlay = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED,
         L"WarpOverlayWindow", L"084 Overlay", WS_POPUP,
-        kOffsetX, kOffsetY, w, h,
+        g_panel_offset.x, g_panel_offset.y, w, h,
         nullptr, nullptr, wc.hInstance, nullptr);
     if (!g_overlay) return false;
 
@@ -151,16 +193,32 @@ bool create_device() {
 }
 
 void draw_ui() {
-    ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
+    ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Once);
     ImGui::SetNextWindowSize(ImVec2((float)kPanelW, (float)kPanelH), ImGuiCond_Always);
-    ImGui::Begin("084 Overlay (v0.0.2)", nullptr,
+    ImGui::Begin("084 工具箱 (v0.0.3)", nullptr,
                  ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |
-                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
-    ImGui::Text("WarpHook ImGui overlay");
-    ImGui::Text("Backend: D3D11 (independent window)");
-    ImGui::Text("F7 toggles this panel");
+                 ImGuiWindowFlags_NoSavedSettings);
+    /* 拖动标题栏：把 ImGui 窗口内的位移同步成覆盖窗口的位置偏移。 */
+    ImVec2 wp = ImGui::GetWindowPos();
+    if (wp.x != 0.0f || wp.y != 0.0f) {
+        g_panel_offset.x += (LONG)wp.x;
+        g_panel_offset.y += (LONG)wp.y;
+        ImGui::SetWindowPos(ImVec2(0, 0));
+        if (g_game && IsWindow(g_game)) {
+            RECT r;
+            if (GetWindowRect(g_game, &r)) {
+                SetWindowPos(g_overlay, HWND_TOPMOST,
+                             r.left + g_panel_offset.x,
+                             r.top + g_panel_offset.y,
+                             0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+            }
+        }
+    }
+    ImGui::Text("WarpHook 游戏内外绘");
+    ImGui::Text("渲染后端：D3D11 独立窗口");
+    ImGui::Text("F7 显示/隐藏面板");
     ImGui::Separator();
-    ImGui::TextWrapped("Panel will be driven by 084Panel shared state in the next stage.");
+    ImGui::TextWrapped("拖拽标题栏可以移动面板。下一步接入 084Panel 共享状态。");
     ImGui::End();
 }
 
@@ -188,7 +246,7 @@ void follow_game_window() {
         return;
     }
     SetWindowPos(g_overlay, HWND_TOPMOST,
-                 r.left + kOffsetX, r.top + kOffsetY,
+                 r.left + g_panel_offset.x, r.top + g_panel_offset.y,
                  0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
 }
 
@@ -205,18 +263,19 @@ bool init_overlay() {
 
     if (!ImGui_ImplWin32_Init(g_overlay)) return false;
     if (!ImGui_ImplDX11_Init(g_dev, g_ctx)) return false;
+    load_default_font();
 
     g_imgui_ready = true;
     ShowWindow(g_overlay, SW_SHOW);
     g_state = ST_READY;
-    log_overlay("overlay: independent D3D11 window ready");
+    log_overlay("外绘：独立 D3D11 覆盖窗口已就绪");
     return true;
 }
 
 void disable_overlay() {
     g_state = ST_DISABLED;
     g_imgui_ready = false;
-    log_overlay("overlay: disabled");
+    log_overlay("外绘：初始化失败，已禁用外绘");
 }
 
 DWORD WINAPI overlay_thread(LPVOID) {
