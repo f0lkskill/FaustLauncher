@@ -155,9 +155,6 @@ def _restore_cookies(session, base: str) -> None:
                 restored += 1
             except Exception:
                 pass
-    if restored:
-        print(f"[UserAPI] 已载入本地登录态。")
-
 def _save_cookies(session) -> None:
     """内部保存cookies。"""
     cookies = {}
@@ -173,7 +170,6 @@ def _save_cookies(session) -> None:
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
         write_json(path, {"cookies": cookies, "saved_at": time.time()}, indent=4, fsync=True)
-        print("[UserAPI] 已保存登录态 (login_user / login_sig, 内容不打印)")
     except Exception as exc:
         print(f"[UserAPI] 保存登录态失败: {exc}")
 
@@ -190,8 +186,6 @@ def clear_session() -> None:
             print(f"[UserAPI] 清除登录态失败: {exc}")
         _session = None
         _session_base = ""
-        if removed:
-            print("[UserAPI] 已清除本地登录态")
 
 def has_session() -> bool:
     """hassession相关处理。"""
@@ -227,9 +221,9 @@ def _request(method: str, path: str, payload: dict | None = None,
                                timeout=(CONNECT_TIMEOUT, READ_TIMEOUT))
     except Exception as exc:
         cost = time.time() - started
-        print(f"[UserAPI] {label} 连接失败: {type(exc).__name__} ({cost:.2f}s)")
+        print(f"[UserAPI] {label} 连接失败: {exc} ({cost:.2f}s)")
         return {"ok": False, "data": {}, "status": 0, "offline": True,
-                "error": f"无法连接服务端（{type(exc).__name__}），请检查网络后重试"}
+                "error": "无法连接服务端，请检查网络后重试"}
     cost = time.time() - started
 
     status = int(getattr(resp, "status_code", 0) or 0)
@@ -250,7 +244,6 @@ def _request(method: str, path: str, payload: dict | None = None,
         except Exception:
             pass
         if saved_uid:
-            print("[UserAPI] 设备令牌未绑定，自动重新登录以重新绑定")
             if login(saved_uid).get("ok"):
                 return _request(method, path, payload, keep_cookies, note, True)
 
@@ -419,7 +412,7 @@ def save_avatar_local(url: str, data: bytes, content_type: str,
             write_json(avatar_manifest_file(), manifest, indent=2, fsync=True)
         return True
     except OSError as exc:
-        print(f"[UserAPI] 头像缓存写入失败: {type(exc).__name__}: {exc}")
+        print(f"[UserAPI] 头像缓存写入失败: {exc}")
         return False
 
 
@@ -437,7 +430,7 @@ def _avatar_response(url: str, etag: str = "", last_modified: str = ""):
         resp = _get_session().get(
             target, headers=headers, timeout=(CONNECT_TIMEOUT, READ_TIMEOUT))
     except Exception as exc:
-        print(f"[UserAPI] 头像下载失败: {type(exc).__name__}")
+        print(f"[UserAPI] 头像下载失败: {exc}")
         return None
     status = int(getattr(resp, "status_code", 0) or 0)
     if status == 304:
@@ -490,8 +483,7 @@ def check_avatar_update(url: str):
     got = _avatar_response(target, etag, modified)
     if got and not got.get("not_modified"):
         if save_avatar_local(target, got["data"], got["mime"],
-                             got.get("etag", ""), got.get("last_modified", "")):
-            print("[UserAPI] 头像已更新并写入本地缓存")
+                             got.get("etag", ""), got.get("last_modified", "")): # type: ignore
             return got["data"], got["mime"]
     return load_avatar_local(target)
 
@@ -502,13 +494,11 @@ def register(uid: str, user_name: str | None = None, skins=None) -> dict:
         payload["user_name"] = str(user_name).strip()
     if skins is not None:
         payload["skins"] = [str(s) for s in (skins or [])]
-    return _request("POST", api_path("register"), payload, keep_cookies=True,
-                    note=f"id={mask_uid(uid)}")
+    return _request("POST", api_path("register"), payload, keep_cookies=True)
 
 def login(uid: str) -> dict:
     """login相关处理。"""
-    return _request("POST", api_path("login"), {"id": str(uid or "").strip()}, keep_cookies=True,
-                    note=f"id={mask_uid(uid)}")
+    return _request("POST", api_path("login"), {"id": str(uid or "").strip()}, keep_cookies=True)
 
 def logout() -> dict:
     """logout相关处理。"""
@@ -528,12 +518,11 @@ def push_skins(skins) -> dict:
 def push_name(name: str) -> dict:
     """推送名称。"""
     clean = str(name or "").strip()
-    return _request("POST", api_path("me_name"), {"user_name": clean}, note=f"昵称={clean}")
+    return _request("POST", api_path("me_name"), {"user_name": clean}, note="昵称")
 
 def public_user(uid: str) -> dict:
     """public用户相关处理。"""
-    return _request("GET", api_path("user_prefix") + quote(str(uid or "").strip(), safe=""),
-                    note=f"id={mask_uid(uid)}")
+    return _request("GET", api_path("user_prefix") + quote(str(uid or "").strip(), safe=""))
 
 def push_achievements(achievements) -> dict:
     """推送achievements。"""
@@ -548,7 +537,7 @@ def overwrite_achievements(achievements, uid: str = "") -> dict:
     if str(uid or "").strip():
         payload["id"] = str(uid).strip()
     return _request("POST", api_path("achievements_overwrite"), payload,
-                    note=f"{len(items)} 条" + (f" -> {mask_uid(uid)}" if uid else ""))
+                    note=f"{len(items)} 条")
 
 def add_achievement(achievement_id: str, uid: str = "") -> dict:
     """添加成就。"""
@@ -558,13 +547,13 @@ def add_achievement(achievement_id: str, uid: str = "") -> dict:
     payload = {"achievement": aid}
     if uid:
         payload["id"] = str(uid)
-    return _request("POST", api_path("achievements_add"), payload, note=f"单条 {aid}")
+    return _request("POST", api_path("achievements_add"), payload, note="单条成就")
 
 def report_download(name: str, kind: str) -> dict:
     """上报下载。"""
     return _request("POST", api_path("download"),
                     {"name": str(name or "").strip(), "type": str(kind or "").strip()},
-                    note=f"{kind}:{name}")
+                    note="资源下载")
 
 def report_playtime(seconds: int, overwrite: bool = True) -> dict:
     """上报playtime。"""
