@@ -1078,26 +1078,15 @@ body.modal-open .res-card {
 .res-detail-state { font-size: 12px; margin-top: 6px; }
 .res-detail-state.on { color: var(--success); }
 .res-detail-state.off { color: var(--text-3); }
-/* 描述: 深色面板无边框，长描述在自己的区域里滚动，让下面的设置保持可见 */
+/* 描述: 深色面板无边框，长描述在自己的区域里滚动，让下面的设置保持可见。
+   滚动条默认隐藏，滚轮仍然可以滚。 */
 .res-detail-desc {
   font-size: 13px; color: var(--text-2); line-height: 1.7; white-space: pre-wrap;
   background: rgba(0, 0, 0, 0.25);
   border-radius: 8px; padding: 12px 14px; margin: 0 20px 10px;
-  max-height: 220px; overflow-y: auto;
-  scrollbar-width: thin; scrollbar-color: rgba(140, 155, 178, .42) transparent;
+  max-height: 220px; overflow-y: auto; scrollbar-width: none;
 }
-.res-detail-desc::-webkit-scrollbar { width: 8px; }
-.res-detail-desc::-webkit-scrollbar-track { background: transparent; }
-.res-detail-desc::-webkit-scrollbar-button { display: none; }
-.res-detail-desc::-webkit-scrollbar-thumb {
-  background: rgba(140, 155, 178, .38);
-  border: 2px solid transparent; background-clip: content-box;
-  border-radius: 99px;
-}
-.res-detail-desc::-webkit-scrollbar-thumb:hover {
-  background: rgba(160, 176, 200, .62);
-  border: 2px solid transparent; background-clip: content-box;
-}
+.res-detail-desc::-webkit-scrollbar { display: none; }
 .res-detail-files {
   font-size: 12px; color: var(--text-3); font-family: var(--mono); line-height: 1.7;
   background: #0d0f12; border: 1px solid var(--border);
@@ -1128,7 +1117,11 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 }
 /* 资源详情弹窗：操作按钮固定在底部。描述太长时只在描述框里滚动，
    下面的设置/依赖始终能露出来；整区滚动仅作为窗口过矮时的兜底。 */
-.res-modal-card .res-modal-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.res-modal-card .res-modal-scroll {
+  flex: 1; min-height: 0; overflow-y: auto;
+  scrollbar-width: none;
+}
+.res-modal-card .res-modal-scroll::-webkit-scrollbar { display: none; }
 .res-modal-card .res-detail-desc { max-height: 220px; overflow-y: auto; }
 .res-modal-card .res-detail-files,
 .res-modal-card .res-settings-scroll,
