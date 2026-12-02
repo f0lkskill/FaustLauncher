@@ -66,9 +66,25 @@ def apply_color_gradient_custom(text: str, start_color: str, end_color: str, gra
     
     return ''.join(result_parts)
 
+def gradient_end_color(start_color: str) -> str:
+    """从起始色派生浅色作为渐变终点。
+
+    不能直接用白色：游戏里的默认文字就是白色，末字符用白色看起来就像
+    “渐变失败又变回原色”。这里把起始色向白色混合 72%，保留色相，
+    因此末字符明显更亮但仍能看出属于同一色系。
+    """
+    rgb = hex_to_rgb(start_color)
+    if rgb == (255, 255, 255):
+        # 起始就是白色时给一个浅灰，保证末字符和默认白色有区分。
+        return "#d1d5db"
+    return rgb_to_hex(tuple(int(channel + (255 - channel) * 0.72)
+                            for channel in rgb))
+
+
 def apply_color_gradient(text: str, start_color: str, gradient_rate: float = 2.0) -> str:
-    """应用颜色gradient。"""
-    return apply_color_gradient_custom(text, start_color, "#ffffff", gradient_rate)
+    """应用颜色gradient（终点由起始色派生，不会落回默认白色）。"""
+    return apply_color_gradient_custom(
+        text, start_color, gradient_end_color(start_color), gradient_rate)
 
 def process_dlg_text(dlg_text: str, gradient_rate: float = 2.0) -> str:
     """进程dlg文本相关处理。"""

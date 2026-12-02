@@ -1,6 +1,6 @@
 """fancy 子模块：<skill_colorful>（具体职责见函数文档）。"""
 
-from functions.fancy.dialog_colorful import apply_color_gradient_custom
+from functions.fancy.dialog_colorful import apply_color_gradient_custom, gradient_end_color
 from functions.base.settings_manager import get_settings_manager
 from functions.base.common.json_io import read_json, write_json
 
@@ -62,6 +62,10 @@ def skill_color_process(gameLang: str):
                         for signal_skill in skill_content['levelList']:
                             info_type = skill_info.get('type','未知')
                             info_color = sin_color.get(info_type,'ffffff')
+                            # 未知类型原本映射成白色，整段看起来就是默认原色；
+                            # 改用中性灰蓝保证渐变仍然可见。
+                            if str(info_color).lower().lstrip('#') in ('ffffff', 'fff'):
+                                info_color = '#94a3b8'
 
                             def count_length(text: str) -> float:
                                 """统计length。"""
@@ -83,8 +87,11 @@ def skill_color_process(gameLang: str):
                                 out_flag = True
                                 name = truncate_by_display_len(name, 11, '')
                             # 着色放最后
+                            # 起点用同色系的浅色而不是纯白：纯白就是游戏默认
+                            # 文字色，用户会以为整段没有渐变；终点保留罪孽色。
                             signal_skill['name'] = apply_color_gradient_custom(
-                                name, 'ffffff', info_color, skill_text_gradient_rate
+                                name, gradient_end_color(info_color), info_color,
+                                skill_text_gradient_rate
                             ) + ('...' if out_flag else '') # 决定要不要单独补省略号
 
                             success = True

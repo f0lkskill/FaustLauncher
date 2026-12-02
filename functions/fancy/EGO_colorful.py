@@ -2,7 +2,7 @@
 
 import glob
 from typing import Dict, Any
-from functions.fancy.dialog_colorful import apply_color_gradient_custom
+from functions.fancy.dialog_colorful import apply_color_gradient
 from functions.base.settings_manager import get_settings_manager
 from functions.base.common.json_io import read_json, write_json
 
@@ -86,7 +86,8 @@ def process_text_field(text: str, is_specified: bool) -> str:
     
     """进程文本字段相关处理。"""
     if is_specified:
-        processed_text = apply_color_gradient_custom(f"! {text} !", "#ff0000", "#ffffff", 0.5)
+        # 终点不能是白色（游戏默认文字色），否则末尾看起来像没渐变。
+        processed_text = apply_color_gradient(f"! {text} !", "#ff0000", 0.5)
         processed_text = f"<b><i>{processed_text}</i></b>"
     else:
         processed_text = text
