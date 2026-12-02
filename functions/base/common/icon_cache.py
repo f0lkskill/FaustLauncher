@@ -174,13 +174,7 @@ def find_cached_icon(icon_url, item_name=None, cache_dir=DEFAULT_ICON_CACHE_DIR)
     # 旧版文件名只在 URL 摘要精确匹配时迁移，避免升级后全部重新下载。
     legacy = _legacy_path(url, item_name, cache_dir)
     if not os.path.isfile(legacy):
-        # 云端图标链接会带签名/分享 token，换个进程就变一次。同一资源名
-        # 已经有缩略图时直接复用，避免每次启动都为这几个链接重新下载。
-        cached = [
-            p for p in _files_for_resource(item_name, cache_dir)
-            if _NEW_RE.match(os.path.basename(p))
-        ]
-        return max(cached, key=_mtime) if cached else ""
+        return ""
 
     try:
         os.replace(legacy, path)
@@ -449,10 +443,6 @@ def prune_icon_cache(cloud_lists, cache_dir=DEFAULT_ICON_CACHE_DIR, log=None):
         keep.add(os.path.basename(icon_cache_path(url, name, cache_dir)))
         # 保留旧版精确文件，等 find_cached_icon 访问时迁移。
         keep.add(os.path.basename(_legacy_path(url, name, cache_dir)))
-        # URL 只是分享链接的签名变化时，旧的缩略图仍然可用；保留该资源
-        # 已有的缓存，避免下次打开又下载一遍。
-        for cached in _files_for_resource(name, cache_dir):
-            keep.add(os.path.basename(cached))
 
     if not keep:
         return (0, 0)
