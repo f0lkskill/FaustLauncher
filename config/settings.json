@@ -10,7 +10,7 @@
         "name": "游戏路径",
         "type": "string",
         "default": "",
-        "value": "D:\\steam\\steamapps\\common\\Limbus Company",
+        "value": "",
         "description": "游戏安装路径, 请确保路径正确\n否则可能导致启动失败和其他错误问题",
         "page": "通用"
     },
@@ -73,7 +73,7 @@
         "name": "用户名",
         "type": "string",
         "default": "Player",
-        "value": "folkskill",
+        "value": "Player",
         "description": "你的用户名，将显示在边狱公司的个人车票上。",
         "page": "美化"
     },
@@ -420,8 +420,8 @@
     "version_info": {
         "name": "版本信息",
         "type": "UNABLE_TO_EDIT",
-        "default": "V0.9.8-release",
-        "value": "V0.9.8-release",
+        "default": "V0.9.9-release",
+        "value": "V0.9.9-release",
         "description": "当前应用程序的版本信息"
     },
     "mems": {
@@ -432,8 +432,8 @@
             "version_notify_flag": false
         },
         "value": {
-            "tray_hint": true,
-            "version_notify_flag": true
+            "tray_hint": false,
+            "version_notify_flag": false
         },
         "description": "程序运行时的缓存数据\n不建议修改"
     }
