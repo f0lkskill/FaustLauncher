@@ -1,3 +1,14 @@
+## 1.0.0 - 游戏内外绘生态（2026-12-02）
+
+- 新增游戏内 Dear ImGui 外绘：独立 D3D11 设备 + 单个通用窗口，顶部分页卡承载各插件注册的分页；WarpHook 默认不创建面板，由插件写入声明后才渲染。
+- 共享内存协议升级到 v26，新增 `WARP_OVERLAY` 声明区（8 个分页 / 128 行 / 控件事件回传）；`Host.overlay_apply()`、`overlay_clear()`、`overlay_poll_event()` 提供正式的注册与交互接口。
+- 外绘改用分层窗口合成：D3D11 离屏渲染后经 `UpdateLayeredWindow` 呈现，不调用 DXGI `Present`，避免 ReShade 等 Present hook 捕获，并支持真正的像素透明与圆角。
+- 外绘支持标题栏拖拽、仅游戏前台显示、完整 CJK 字体、面板外鼠标穿透，以及 F7 显示/隐藏。
+- 新增启动欢迎提示（项目图标 + F7 提示，渐入渐出）与“WarpHook 设置”分页（版本、启动提示开关、重置窗口位置）。
+- 外绘日志、面板文案与诊断信息统一中文化；`UpdateLayeredWindow` 失败会记录错误码，便于定位无窗口问题。
+- 增加外绘结构编译期尺寸断言与离线自测 `tools/test_overlay_decl.py`；构建脚本在头文件变化时重编全部单元，避免装入旧目标文件。
+- 版本号进入 1.0.0 系列（此前 0.9.89），协议保持 v26。
+
 ## 0.9.89 - 新增受伤观察（最小验证版）
 
 - 新增 `game.watch_take_hp_damage()` / `game.clear_take_hp_damage()`：只读挂 `BattleUnitModel::OnTryTakeHpDamage`（6 参，RVA 0x1866F00），事件号 34。
