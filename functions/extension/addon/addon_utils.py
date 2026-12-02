@@ -801,7 +801,9 @@ class AddonManager:
 
             order, _skipped = self.resolve_load_order()
             rank = {item: index for index, item in enumerate(order)}
-            targets.sort(key=lambda item: rank.get(item, len(order) + 1))
+            # 目标插件先载入，完成后再按依赖顺序重载依赖它的子插件。
+            targets.sort(key=lambda item: (
+                0 if item == name else 1, rank.get(item, len(order) + 1)))
 
             for item in reversed(targets):
                 self.unload_addon(item)

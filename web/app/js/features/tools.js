@@ -16,6 +16,10 @@
 function closePanel(panel) {
   if (!panel || panel._closing) return;
   panel._closing = true;
+  try {
+    // 资源详情等面板把“关闭前统一保存”挂在这里，避免每个字段改完就写盘/重载。
+    if (typeof panel._beforeClose === 'function') panel._beforeClose();
+  } catch (e) { /* 保存失败不阻止关闭 */ }
   document.body.classList.remove('modal-open');
   panel.classList.add('closing');
   setTimeout(() => panel.remove(), 190);

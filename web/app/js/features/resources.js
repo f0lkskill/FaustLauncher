@@ -765,12 +765,15 @@ function openResModal(kind, item) {
   }
   if (!isAddon) {
     $('#res-force-uninstall').onclick = () => {
+      panel._beforeClose = null;
       closePanel(panel);
       confirmForceUninstallMod(dir, name);
     };
   }
   $('#res-delete').onclick = async () => {
     try {
+      // 删除前不要写回设置，避免保存请求和删目录互相覆盖。
+      panel._beforeClose = null;
       if (isAddon) {
         const r = await api.delete_addon(dir);
         if (r && r.error) { toast('删除失败: ' + r.error, 'error'); return; }
@@ -785,30 +788,39 @@ function openResModal(kind, item) {
       }
     } catch (err) { toast('卸载失败: ' + err, 'error'); }
   };
-  // 自动保存: 任一设置变化 → 防抖写回, 并即时更新模态内状态标识
-  let saveTimer = null;
-  const saveNow = () => {
+  // 设置改完先留在面板里，关闭详情窗口时统一写回并重载一次。
+  // 每改一个字段就写盘/重载会打断插件运行，体验很差。
+  let dirty = false;
+  const saveIfDirty = () => {
+    if (!dirty) return;
+    dirty = false;
     const settings = collectSettingsFields(panel);
     const fn = isAddon ? api.set_addon_settings : api.set_mod_settings;
     fn(dir, settings).then(r => {
       if (r && r.error) { toast('保存失败: ' + r.error, 'error'); return; }
-      // 更新模态内启用/禁用状态
       const st = panel.querySelector('.res-detail-state');
       if (st) {
         const en = settings.enable !== undefined ? !!settings.enable : enabled;
         st.className = 'res-detail-state ' + (en ? 'on' : 'off');
         st.innerHTML = resStateHtml(en);
       }
-      refreshMods(true);   // 保持当前页, 刷新列表状态标识
-
-
+      refreshMods(true);
     }).catch(err => { toast('保存失败: ' + err, 'error'); });
   };
   panel.querySelectorAll('[data-set]').forEach(el => {
     const ev = el.type === 'text' || el.type === 'number' ? 'input' : 'change';
     el.addEventListener(ev, () => {
-      clearTimeout(saveTimer);
-      saveTimer = setTimeout(saveNow, 500);
+      dirty = true;
+      // 启用状态在标题区即时反映；真正的写盘仍在关闭时进行。
+      if (el.dataset.set === 'enable') {
+        const en = !!el.checked;
+        const st = panel.querySelector('.res-detail-state');
+        if (st) {
+          st.className = 'res-detail-state ' + (en ? 'on' : 'off');
+          st.innerHTML = resStateHtml(en);
+        }
+      }
     });
   });
+  panel._beforeClose = saveIfDirty;
 }
