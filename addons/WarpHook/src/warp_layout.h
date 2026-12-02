@@ -59,7 +59,8 @@
 /* 数值转字符串（构建戳用）：warp_log("proto v" WARP_STR(WARP_VERSION)) */
 #define WARP_STR_(x)      #x
 #define WARP_STR(x)       WARP_STR_(x)
-#define WARP_VERSION      24                /* v24：新增静态 bool 写入与字段引用链命令。
+#define WARP_VERSION      25                /* v25：逐钩子 path_scale 读写统计。
+                                             * v24：新增静态 bool 写入与字段引用链命令。
                                              * v23：文案池 256→384 槽，主/辅段各 192 槽。
                                              * v22：钩子支持 self 字段条件改写和 arg2/3/4
                                              * 整数参数改写。
@@ -186,7 +187,7 @@
 
 #define WARP_HEADER_SIZE  432   /* 160 状态头 + 命令槽 4*4 + 256 字节文本 */
 #define WARP_HOOK_OFFSET  WARP_HEADER_SIZE
-#define WARP_HOOK_SIZE    328
+#define WARP_HOOK_SIZE    344
 #define WARP_TEXTS_OFFSET (WARP_HOOK_OFFSET + WARP_MAX_HOOKS * WARP_HOOK_SIZE)
 #define WARP_TEXT_SIZE    WARP_TEXT_LEN
 #define WARP_EXPORTS_OFFSET (WARP_TEXTS_OFFSET + WARP_MAX_TEXTS * WARP_TEXT_SIZE)
@@ -459,7 +460,13 @@ typedef struct _WARP_HOOK {
     int  arg3_new;                 /* 316 */
     int  arg4_old;                 /* 320 */
     int  arg4_new;                 /* 324 */
-} WARP_HOOK;                       /* 328 */
+    int  path_read_ok;             /* 328 path_scale 读链成功数（运行时） */
+    int  path_read_fail;           /* 332 path_scale 读链失败数（运行时） */
+    int  path_write_ok;            /* 336 path_scale 写链成功数（运行时） */
+    int  path_write_fail;          /* 340 非有限值或写链失败数（运行时） */
+} WARP_HOOK;                       /* 344 */
+
+typedef char _warp_hook_size_check[(sizeof(WARP_HOOK) == WARP_HOOK_SIZE) ? 1 : -1];
 
 /* 一条读取链：从某个参数出发，按偏移跳 nsteps 次，把落点当成一个值读出来。
  *

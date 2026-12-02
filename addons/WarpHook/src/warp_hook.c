@@ -106,6 +106,7 @@ int warp_slot_row_next(int slot, int row)
                 float f_;                                               \
                 if (warp_read_chain(rr_, self, N, WARP_EVT6 EVT,         \
                                     -1, &bits_, NULL)) {                \
+                    InterlockedIncrement((LONG *)&h_->path_read_ok);   \
                     int scale_ = h_->ret_slot > 0 ? h_->ret_slot : 100;  \
                     /* 不把 NaN/Inf 传播到游戏对象；vars 是跨插件共享槽，       \
                      * 不能拿来做逐命中诊断或临时变量。 */                    \
@@ -113,10 +114,21 @@ int warp_slot_row_next(int slot, int row)
                         __builtin_memcpy(&f_, &bits_, 4);               \
                         f_ = f_ * (float)scale_ / 100.0f;               \
                         __builtin_memcpy(&scaled_, &f_, 4);             \
-                        if ((scaled_ & 0x7f800000) != 0x7f800000)        \
+                        if ((scaled_ & 0x7f800000) != 0x7f800000 &&      \
                             warp_write_chain(rr_, self, N, WARP_EVT6 EVT, \
-                                             scaled_);                   \
+                                             scaled_))                   \
+                            InterlockedIncrement(                       \
+                                (LONG *)&h_->path_write_ok);             \
+                        else                                            \
+                            InterlockedIncrement(                       \
+                                (LONG *)&h_->path_write_fail);           \
+                    } else {                                            \
+                        InterlockedIncrement(                           \
+                            (LONG *)&h_->path_write_fail);               \
                     }                                                   \
+                } else {                                                \
+                    InterlockedIncrement(                               \
+                        (LONG *)&h_->path_read_fail);                   \
                 }                                                       \
             }                                                           \
             act_ = warp_on_event(r_, self, N, WARP_EVT6 EVT);           \

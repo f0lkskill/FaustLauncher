@@ -28,12 +28,13 @@ for name, expr in re.findall(r'^#define\s+(WARP_\w+)\s+([^\n]+)', c_source, re.M
             pass
 for suffix in ('VERSION', 'EXPORT_COUNT', 'EXPORTS_OFFSET', 'EV_CTRL_OFFSET', 'EVENTS_OFFSET', 'READ_OFFSET', 'OBJECTS_OFFSET', 'CMD_BUF_OFFSET', 'THREAD_EXPORT_OFFSET', 'MAP_BYTES'):
     assert values['HOST_' + suffix] == c_values['WARP_' + suffix], suffix
-assert values['HOST_VERSION'] == 24
+assert values['HOST_VERSION'] == 25
+assert values['HOST_HOOK_SIZE'] == 344
 assert values['HOST_MAX_TEXTS'] == 384
 assert values['HOST_TEXTS_PRIMARY'] == 192
 assert values['HOST_EXPORT_COUNT'] == 24
-assert values['HOST_THREAD_EXPORT_OFFSET'] == 375568
-assert values['HOST_MAP_BYTES'] == 375632
+assert values['HOST_THREAD_EXPORT_OFFSET'] == 377616
+assert values['HOST_MAP_BYTES'] == 377680
 assert re.search(r'^CMD_LIST_APPEND = 17\b', py_source, re.M)
 assert re.search(r'^CMD_STATIC_SET = 18\b', py_source, re.M)
 assert re.search(r'^CMD_LOAD_FIELD = 19\b', py_source, re.M)
@@ -47,6 +48,12 @@ assert c_values['WARP_CMD_STATIC_SET_REF'] == values['CMD_STATIC_SET_REF']
 assert values['HOST_EXPORT_ORDER'][7] == 'il2cpp_thread_attach'
 assert 'il2cpp_thread_detach' not in values['HOST_EXPORT_ORDER']
 assert re.search(r'^#define WARP_HF_PATH_SCALE\s+0x800\b', c_source, re.M)
+assert re.search(r'^#define WARP_HOOK_SIZE\s+344\b', c_source, re.M)
+for counter in ('path_read_ok', 'path_read_fail',
+                'path_write_ok', 'path_write_fail'):
+    assert counter in c_source
+    assert counter in hook_source
+    assert counter in py_source
 write_start = action_source.index('int warp_write_chain(')
 write_end = action_source.index('/* 这条链是「遍历链」吗', write_start)
 write_chain = action_source[write_start:write_end]
@@ -57,4 +64,4 @@ assert 'g_hdr->vars[' not in hook_source[scale_start:scale_end]
 hits_start = py_source.index('    def hits(')
 hits_end = py_source.index('    def hook_status(', hits_start)
 assert 'self.block()' not in py_source[hits_start:hits_end]
-print('PASS C/Python protocol v24: layout, safe field write, isolated diagnostics')
+print('PASS C/Python protocol v25: layout, safe field write, per-hook path stats')

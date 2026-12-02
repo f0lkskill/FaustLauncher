@@ -50,7 +50,7 @@ from .base import (
 )
 
 HOST_MAGIC = 0x54534857           # "WHST"
-HOST_VERSION = 24                  # v24：新增静态 bool 写入与字段引用链命令。
+HOST_VERSION = 25                  # v25：逐钩子 path_scale 读写统计。
                                    # v23：文案池 256→384 槽，主/辅段各 192 槽。
                                    # v22：钩子支持 self 字段条件改写和 arg2/3/4
                                    # 整数参数改写。
@@ -229,7 +229,7 @@ HOST_READ_MAX = 128
 HOST_READ_SIZE = 80
 
 
-HOST_HOOK_SIZE = 328
+HOST_HOOK_SIZE = 344
 HOST_TEXTS_OFFSET = HOST_HOOK_OFFSET + HOST_MAX_HOOKS * HOST_HOOK_SIZE
 HOST_TEXT_SIZE = HOST_TEXT_LEN
 HOST_EXPORTS_OFFSET = HOST_TEXTS_OFFSET + HOST_MAX_TEXTS * HOST_TEXT_SIZE
@@ -427,7 +427,7 @@ class HostHeader(ctypes.Structure):
 
 
 class HostHook(ctypes.Structure):
-    """钩子表的一项，288 字节。"""
+    """钩子表的一项，344 字节。"""
 
     _fields_ = [
         ("klass", ctypes.c_char * HOST_KLASS_LEN),
@@ -470,6 +470,10 @@ class HostHook(ctypes.Structure):
         ("arg3_new", ctypes.c_int32),
         ("arg4_old", ctypes.c_int32),
         ("arg4_new", ctypes.c_int32),
+        ("path_read_ok", ctypes.c_int32),   # path_scale 读链成功数
+        ("path_read_fail", ctypes.c_int32), # path_scale 读链失败数
+        ("path_write_ok", ctypes.c_int32),  # path_scale 写链成功数
+        ("path_write_fail", ctypes.c_int32),# 非有限值或写链失败数
     ]
 
 
@@ -1038,11 +1042,12 @@ class Host:
                           and old_method == hook.get('method', '')
                           and old_argc == int(hook.get('argc', -1)))
             if same_entry:
-                # 配置重推不能把原生线程递增的回合计数清零；不要读回再写回，
-                # 否则会覆盖读写间的新命中。直接避开运行时计数的内存区间。
+                # 配置重推不能把原生线程递增的运行时计数清零；不要读回再写回，
+                # 否则会覆盖读写间的新命中。保留 hits/blocked/path_scale 统计。
                 ctypes.memset(slot, 0, HostHook.hits.offset)
                 after = HostHook.blocked.offset + ctypes.sizeof(ctypes.c_int32)
-                ctypes.memset(slot + after, 0, HOST_HOOK_SIZE - after)
+                ctypes.memset(slot + after, 0,
+                              HostHook.path_read_ok.offset - after)
             else:
                 ctypes.memset(slot, 0, HOST_HOOK_SIZE)
             # v8：改写规则一并归零（同一段语义：这格钩子被清掉了，改写也得清）
@@ -1541,6 +1546,10 @@ class Host:
                          'installed': None,
                          'flags': int(row.flags), 'hits': int(row.hits),
                          'blocked': int(row.blocked), 'guard_var': guard,
+                         'path_read_ok': int(row.path_read_ok),
+                         'path_read_fail': int(row.path_read_fail),
+                         'path_write_ok': int(row.path_write_ok),
+                         'path_write_fail': int(row.path_write_fail),
                          'guard_value': int(row.guard_value),
                          'guard_current': int(block.cfg.vars[guard])
                          if 0 <= guard < HOST_VAR_COUNT else None})
