@@ -1011,13 +1011,23 @@ class AddonManager:
         
         result = ensure_all(installer=self.required_installer, root=self.addons_dir)
 
-        if any((state or {}).get('status') == 'installed' for state in result.values()):
+        installed = [
+            str((state or {}).get('addon') or '').strip()
+            for state in result.values()
+            if (state or {}).get('status') == 'installed'
+        ]
+        if installed:
             self.scan_addons()
-
-            try:
-                self.reload_all_addons()
-            except Exception as exc:
-                print(f"重载插件失败: {exc}")
+            # 启动初期还没载入任何插件时，交给 run_all_addon 统一载入；
+            # 启动后补装（例如 Web UI 拿到下载器后）才单独重载新插件及其依赖者。
+            if self.loaded_modules:
+                for name in installed:
+                    if not name:
+                        continue
+                    try:
+                        self.reload_addon(name)
+                    except Exception as exc:
+                        print(f"重载必需插件 {name} 失败: {exc}")
 
         return result
 

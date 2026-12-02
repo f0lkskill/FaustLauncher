@@ -1062,7 +1062,15 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
                         print(f"更新 {label} {name} 失败: {e}")
                 try:
                     if obj is not None and obj.core is not None:
-                        obj.core.addon_manager.reload_all_addons()
+                        manager = obj.core.addon_manager
+                        # 只重载本次更新过的插件；reload_addon 会连带重载依赖它的插件。
+                        for kind, directory in updated:
+                            if kind != 'addon':
+                                continue
+                            try:
+                                manager.reload_addon(directory)
+                            except Exception as exc:
+                                print(f"重载更新后的插件 {directory} 失败: {exc}")
                 except Exception:
                     pass
             except Exception as e:
@@ -1232,8 +1240,8 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
             raise _PipelineAborted()
 
         if obj is not None:
-            print('正在进行启动游戏前进行重载插件事件中...')
-            obj.core._on_reload_addons()
+            # 插件在设置变化/安装更新时已经单独重载过，启动游戏前不再全量
+            # 卸载重跑所有插件（会打断无关插件的线程和面板）。
             launcher = GameLauncher(obj.core.addon_manager, progress=_launch_progress)
         else:
             launcher = GameLauncher()
