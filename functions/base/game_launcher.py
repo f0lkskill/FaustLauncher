@@ -175,13 +175,31 @@ class GameLauncher:
         shutil.copytree(self._lang_dir, target, dirs_exist_ok=True)
 
     @staticmethod
-    def _list_changes_files(dir_path):
-        """内部列表changes文件相关处理。"""
+    def _list_changes_files(dir_path, primary_last=False):
+        """列出目录里的修改记录文件并按应用顺序排序。
+
+        Args:
+            dir_path: 插件/Mod/汉化包目录。
+            primary_last: 为 True 时把主层 ``changes.json`` 排到最后。用户
+                自己的汉化包用它，保证用户修改最后写入、覆盖插件和 Mod
+                的文本；插件/Mod 目录保持主层最先的旧顺序。
+
+        Returns:
+            list[str]: 已排序的 ``changes*.json`` 文件名。
+        """
         from functions.pages.tools.custom_translation_window import _is_layer_changes_file
         if not os.path.isdir(dir_path):
             return []
         files = [f for f in os.listdir(dir_path) if _is_layer_changes_file(f)]
-        files.sort(key=lambda f: (0, f) if f.lower() == "changes.json" else (1, f.lower()))
+
+        def order(name):
+            """主层位置：默认最先，用户汉化包最后。"""
+            is_main = name.lower() == "changes.json"
+            if primary_last:
+                return (1 if is_main else 0, name.lower())
+            return (0 if is_main else 1, name.lower())
+
+        files.sort(key=order)
         return files
 
     @staticmethod
@@ -203,37 +221,63 @@ class GameLauncher:
         ordered.extend(sorted(d for d in dirs if d not in ordered))
         return ordered
 
-    def _resolve_change_targets(self, lang_root, relative_path):
-        """内部解析change目标。"""
+    def _current_lang_folder(self, lang_root):
+        """当前选中的汉化包子目录名；取不到时返回空串。"""
+        try:
+            current = translation_source_lib.get_translation_dir_name()
+        except Exception:
+            current = ""
+        if current and os.path.isdir(os.path.join(lang_root, current)):
+            return current
+        return ""
+
+    def _resolve_change_targets(self, lang_root, relative_path, force_current=False):
+        """把修改记录里的相对路径解析成游戏目录中的目标文件。
+
+        用户汉化包（``force_current=False``）尊重路径开头的子汉化包目录：
+        ``LLC_zh-CN/AbDlg.json`` 只改 ``LLC_zh-CN``，裸文件名只改当前汉化
+        包，不再扩散到所有子目录。
+
+        插件/Mod（``force_current=True``）忽略路径里的子汉化包前缀，只对
+        当前选中的汉化包强制生效，避免它们误改其它汉化包。
+
+        Args:
+            lang_root: 游戏 ``LimbusCompany_Data/Lang`` 目录。
+            relative_path: 修改记录里的键，例如 ``LLC_zh-CN/AbDlg.json``。
+            force_current: 是否强制只改当前汉化包（插件/Mod 用）。
+
+        Returns:
+            list[str]: 实际存在的目标文件绝对/相对路径。
+        """
         rel = str(relative_path or "").replace("\\", "/").strip("/")
         parts = [p for p in rel.split("/") if p]
         if not parts:
             return []
-        raw = os.path.join(lang_root, *parts)
-        if len(parts) == 1:
-            if os.path.isfile(raw):
-                return [raw]
-            # 手写 changes.json 常用裸文件名；到 Lang 下各文件夹里找一遍。
-            found = []
-            for folder in self._lang_folder_candidates(lang_root):
-                candidate = os.path.join(lang_root, folder, *parts)
-                if os.path.isfile(candidate):
-                    found.append(candidate)
-            return found
-        rest = parts[1:]
-        targets = []
-        seen = set()
-        for folder in self._lang_folder_candidates(lang_root, preferred=parts[0]):
+
+        current = self._current_lang_folder(lang_root)
+        first_is_folder = os.path.isdir(os.path.join(lang_root, parts[0]))
+
+        if force_current:
+            # 插件/Mod 不认路径里的子汉化包目录，只改当前包。
+            rest = parts[1:] if first_is_folder else parts
+            folder = current or (parts[0] if first_is_folder else "")
+            if not folder:
+                return []
             target = os.path.join(lang_root, folder, *rest)
-            key = os.path.normcase(os.path.abspath(target))
-            if key in seen:
-                continue
-            seen.add(key)
+            return [target] if os.path.isfile(target) else []
+
+        if first_is_folder:
+            # 用户显式写了子汉化包目录：只改这一个，不扩散。
+            target = os.path.join(lang_root, *parts)
+            return [target] if os.path.isfile(target) else []
+
+        # 裸文件名：当前汉化包优先；兼容旧的 Lang 根目录布局。
+        if current:
+            target = os.path.join(lang_root, current, *parts)
             if os.path.isfile(target):
-                targets.append(target)
-        if not targets and os.path.isfile(raw):
-            targets.append(raw)
-        return targets
+                return [target]
+        raw = os.path.join(lang_root, *parts)
+        return [raw] if os.path.isfile(raw) else []
 
     CHANGES_BACKUP_ROOT = os.path.join('cache', 'changes_backup')
 
@@ -476,7 +520,10 @@ class GameLauncher:
                 except Exception as e:
                     print(f"  警告: 解析 {layer_state_file} 失败: {e}")
 
-            changes_files = self._list_changes_files(dir_path)
+            # 用户汉化包最后处理：插件/Mod 的补丁先写入，用户的 changes.json
+            # 最后覆盖它们。用户目录内主层也排最后，保证优先级最高。
+            is_user_lang = dir_path == 'lang'
+            changes_files = self._list_changes_files(dir_path, primary_last=is_user_lang)
             if not changes_files:
                 continue
 
@@ -520,7 +567,8 @@ class GameLauncher:
                     print(f"  警告: {file_path} 顶层必须是 {{\"相对路径\": 修改内容}} 对象, 实际是 {type(changes_data).__name__}, 已跳过")
                     continue
                 for relative_path, file_changes in changes_data.items():
-                    targets = self._resolve_change_targets(lang_data_dir, relative_path)
+                    targets = self._resolve_change_targets(
+                        lang_data_dir, relative_path, force_current=not is_user_lang)
                     if not targets:
                         print(f"  警告: 游戏目录中未找到 {relative_path} (已尝试 Lang 下全部文件夹)")
                         continue
