@@ -300,6 +300,10 @@
  * request_seq 自增，DLL 读到新序号后重建单覆盖窗口内的多个 ImGui 子面板。
  * 控件交互由 DLL 递增 event_seq 回传，Python 读取后写 event_ack。 */
 #define WARP_OVERLAY_VERSION     1
+
+/* 外绘标题显示的宿主版本，必须与 addon_info.json 的 version 一致；
+ * test_protocol_layout.py 会做回归校验。 */
+#define WARP_HOOK_VERSION_TEXT   "0.9.89"
 #define WARP_OVERLAY_MAX_PANELS  8
 #define WARP_OVERLAY_MAX_ROWS    128
 #define WARP_OVERLAY_TITLE_LEN   64

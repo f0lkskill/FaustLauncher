@@ -1,9 +1,10 @@
-/* warp_overlay.cpp —— 游戏内 Dear ImGui 外绘（声明式多面板）。
+/* warp_overlay.cpp —— 游戏内 Dear ImGui 外绘（声明式多分页）。
  *
- * 方案 B：单个全屏覆盖窗口内渲染多个 ImGui 子面板。
+ * 方案：一个面板大小的通用窗口，顶部用分页卡承载各插件注册的分页。
  *   - WarpHook 默认不创建任何面板，只轮询共享内存里的 WARP_OVERLAY 声明区；
  *   - 外部插件通过共享内存写入 panels/rows 并递增 request_seq，DLL 据此渲染；
- *   - WM_NCHITTEST 让面板之外的区域鼠标穿透，游戏其余部分可正常操作；
+ *   - 窗口只覆盖面板本身，不做全屏透明，面板之外游戏照常接收鼠标；
+ *   - 按住标题栏可拖动整个窗口，位置按相对游戏客户区的偏移保存；
  *   - 独立 D3D11 设备渲染，不 hook 游戏 D3D12 管线；失败只禁用外绘。
  */
 #ifndef WIN32_LEAN_AND_MEAN
@@ -52,10 +53,14 @@ bool g_f7_prev = false;
 int g_win_w = 0;
 int g_win_h = 0;
 
-struct RectI { int x, y, w, h; };
-const int kMaxRects = WARP_OVERLAY_MAX_PANELS;
-RectI g_rects[kMaxRects];
-int g_rect_count = 0;
+/* 通用窗口只覆盖面板本身，不再全屏铺开：不需要颜色键透明，也不会挡住游戏。
+ * offset 是窗口相对游戏客户区左上角的位置。 */
+const int kTitleH = 30;
+POINT g_offset = {40, 40};
+bool g_offset_ready = false;
+bool g_dragging = false;
+POINT g_drag_start = {0, 0};
+POINT g_drag_origin = {0, 0};
 
 void log_overlay(const char *text) { warp_log(text, 0); }
 
@@ -135,16 +140,48 @@ bool find_game_window() {
 
 LRESULT CALLBACK overlay_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     switch (msg) {
-    case WM_NCHITTEST: {
-        POINT pt = {static_cast<short>(LOWORD(lp)), static_cast<short>(HIWORD(lp))};
-        ScreenToClient(h, &pt);
-        for (int i = 0; i < g_rect_count; ++i) {
-            RECT r = {g_rects[i].x, g_rects[i].y,
-                      g_rects[i].x + g_rects[i].w, g_rects[i].y + g_rects[i].h};
-            if (PtInRect(&r, pt)) return HTCLIENT;
+    case WM_LBUTTONDOWN:
+        /* 顶部标题栏区域用于拖动整个通用窗口，避免与面板内容抢点击。 */
+        if (!g_dragging && (int)(short)HIWORD(lp) < kTitleH) {
+            GetCursorPos(&g_drag_start);
+            RECT wr;
+            if (GetWindowRect(h, &wr)) {
+                g_drag_origin.x = wr.left;
+                g_drag_origin.y = wr.top;
+                g_dragging = true;
+                SetCapture(h);
+                return 0;
+            }
         }
-        return HTTRANSPARENT;   /* 面板外鼠标穿透到游戏 */
-    }
+        break;
+    case WM_MOUSEMOVE:
+        if (g_dragging) {
+            POINT p;
+            GetCursorPos(&p);
+            int nx = g_drag_origin.x + (p.x - g_drag_start.x);
+            int ny = g_drag_origin.y + (p.y - g_drag_start.y);
+            SetWindowPos(h, HWND_TOPMOST, nx, ny, 0, 0,
+                         SWP_NOSIZE | SWP_NOACTIVATE);
+            if (g_game && IsWindow(g_game)) {
+                POINT tl = {0, 0};
+                ClientToScreen(g_game, &tl);
+                g_offset.x = nx - tl.x;
+                g_offset.y = ny - tl.y;
+                g_offset_ready = true;
+            }
+            return 0;
+        }
+        break;
+    case WM_LBUTTONUP:
+        if (g_dragging) {
+            g_dragging = false;
+            ReleaseCapture();
+            return 0;
+        }
+        break;
+    case WM_CAPTURECHANGED:
+        g_dragging = false;
+        break;
     case WM_DESTROY:
         PostQuitMessage(0);
         return 0;
@@ -165,11 +202,10 @@ bool create_overlay_window() {
     RegisterClassExW(&wc);
 
     g_overlay = CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE,
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
         L"WarpOverlayWindow", L"084 Overlay", WS_POPUP,
-        0, 0, 800, 600, nullptr, nullptr, wc.hInstance, nullptr);
+        0, 0, 440, 600, nullptr, nullptr, wc.hInstance, nullptr);
     if (!g_overlay) return false;
-    SetLayeredWindowAttributes(g_overlay, RGB(0, 0, 0), 0, LWA_COLORKEY);
     return true;
 }
 
@@ -262,41 +298,35 @@ void render_rows(WARP_OVERLAY *ov, WARP_OVERLAY_PANEL *p) {
     }
 }
 
-/* 单个通用窗口 + 顶部分页卡：每个 panel 就是一个插件注册的分页。 */
+/* 单个通用窗口 + 顶部分页卡：每个 panel 就是一个插件注册的分页。
+ * 窗口大小等于面板大小，ImGui 主窗口直接铺满客户区。 */
 void draw_panels() {
-    g_rect_count = 0;
     WARP_OVERLAY *ov = overlay_area();
     if (!ov) return;
     int n = ov->panel_count;
     if (n < 0) n = 0;
     if (n > WARP_OVERLAY_MAX_PANELS) n = WARP_OVERLAY_MAX_PANELS;
-    /* 第一个可见分页的矩形作为通用窗口的初始位置与大小。 */
-    int px = 40, py = 40, pw = 440, ph = 600;
-    for (int i = 0; i < n; ++i) {
-        WARP_OVERLAY_PANEL *p = &ov->panels[i];
-        if (!p->id || !p->visible) continue;
-        px = p->x > 0 ? p->x : 40;
-        py = p->y > 0 ? p->y : 40;
-        pw = p->w > 0 ? p->w : 440;
-        ph = p->h > 0 ? p->h : 600;
-        break;
-    }
-    ImGui::SetNextWindowPos(ImVec2((float)px, (float)py), ImGuiCond_Once);
-    ImGui::SetNextWindowSize(ImVec2((float)pw, (float)ph), ImGuiCond_Once);
-    if (!ImGui::Begin("084 工具箱", nullptr,
+    ImGuiIO &io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(io.DisplaySize, ImGuiCond_Always);
+    if (!ImGui::Begin("WarpHook(" WARP_HOOK_VERSION_TEXT ")", nullptr,
                       ImGuiWindowFlags_NoCollapse |
+                      ImGuiWindowFlags_NoMove |
+                      ImGuiWindowFlags_NoResize |
                       ImGuiWindowFlags_NoSavedSettings)) {
         ImGui::End();
         return;
     }
-    ImVec2 wp = ImGui::GetWindowPos();
-    ImVec2 ws = ImGui::GetWindowSize();
-    if (g_rect_count < kMaxRects) {
-        g_rects[0].x = (int)wp.x;
-        g_rects[0].y = (int)wp.y;
-        g_rects[0].w = (int)ws.x;
-        g_rects[0].h = (int)ws.y;
-        g_rect_count = 1;
+    /* 标题栏右侧提示：F7 显示/隐藏。 */
+    {
+        const char *hint = "F7 开关";
+        ImVec2 wp = ImGui::GetWindowPos();
+        ImVec2 ts = ImGui::CalcTextSize(hint);
+        float title_h = ImGui::GetFrameHeight();
+        ImGui::GetWindowDrawList()->AddText(
+            ImVec2(wp.x + ImGui::GetWindowWidth() - ts.x - 12.0f,
+                   wp.y + (title_h - ts.y) * 0.5f),
+            ImGui::GetColorU32(ImGuiCol_TextDisabled), hint);
     }
     if (ImGui::BeginTabBar("##084tabs")) {
         for (int i = 0; i < n; ++i) {
@@ -323,7 +353,7 @@ void render() {
     draw_panels();
     ImGui::Render();
 
-    float clear[4] = {0.0f, 0.0f, 0.0f, 1.0f};
+    float clear[4] = {0.06f, 0.06f, 0.06f, 1.0f};
     g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
     g_ctx->ClearRenderTargetView(g_rtv, clear);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
@@ -332,16 +362,47 @@ void render() {
 
 void sync_window() {
     if (!g_game || !IsWindow(g_game)) return;
-    RECT cr;
-    if (!GetClientRect(g_game, &cr)) return;
+    WARP_OVERLAY *ov = overlay_area();
+    if (!ov) return;
+    int n = ov->panel_count;
+    if (n < 0) n = 0;
+    if (n > WARP_OVERLAY_MAX_PANELS) n = WARP_OVERLAY_MAX_PANELS;
+    int px = 40, py = 40, w = 440, h = 600;
+    bool found = false;
+    for (int i = 0; i < n; ++i) {
+        WARP_OVERLAY_PANEL *p = &ov->panels[i];
+        if (!p->id || !p->visible) continue;
+        px = p->x;
+        py = p->y;
+        w = p->w;
+        h = p->h;
+        found = true;
+        break;
+    }
+    if (!found) return;
+    if (w < 280) w = 280;
+    if (h < 200) h = 200;
+    if (!g_offset_ready) {
+        g_offset.x = px;
+        g_offset.y = py;
+        g_offset_ready = true;
+    }
     POINT tl = {0, 0};
     ClientToScreen(g_game, &tl);
-    int w = cr.right - cr.left;
-    int h = cr.bottom - cr.top;
-    if (w <= 0 || h <= 0) return;
-    if (w != g_win_w || h != g_win_h) resize(w, h);
-    SetWindowPos(g_overlay, HWND_TOPMOST, tl.x, tl.y, w, h,
-                 SWP_NOACTIVATE);
+    int x = tl.x + g_offset.x;
+    int y = tl.y + g_offset.y;
+    if (w != g_win_w || h != g_win_h) {
+        RECT wr;
+        GetWindowRect(g_overlay, &wr);
+        int nx = g_dragging ? wr.left : x;
+        int ny = g_dragging ? wr.top : y;
+        SetWindowPos(g_overlay, HWND_TOPMOST, nx, ny, w, h,
+                     SWP_NOACTIVATE);
+        resize(w, h);
+    } else if (!g_dragging) {
+        SetWindowPos(g_overlay, HWND_TOPMOST, x, y, 0, 0,
+                     SWP_NOSIZE | SWP_NOACTIVATE);
+    }
 }
 
 bool game_foreground() {

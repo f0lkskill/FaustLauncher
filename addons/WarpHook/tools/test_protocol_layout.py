@@ -40,6 +40,13 @@ assert values['HOST_OVERLAY_SIZE'] == 22824
 assert values['HOST_MAP_BYTES'] == 400504
 assert values['HOST_OVERLAY_MAX_PANELS'] == 8
 assert values['HOST_OVERLAY_MAX_ROWS'] == 128
+import json  # noqa: E402
+addon_version = json.loads(
+    (root / 'addon_info.json').read_text(encoding='utf-8'))['version']
+version_match = re.search(
+    r'^#define WARP_HOOK_VERSION_TEXT\s+"([^"]+)"', c_source, re.M)
+assert version_match, 'WARP_HOOK_VERSION_TEXT 未定义'
+assert version_match.group(1) == addon_version, '外绘标题版本与 addon_info.json 不一致'
 assert re.search(r'^CMD_LIST_APPEND = 17\b', py_source, re.M)
 assert re.search(r'^CMD_STATIC_SET = 18\b', py_source, re.M)
 assert re.search(r'^CMD_LOAD_FIELD = 19\b', py_source, re.M)

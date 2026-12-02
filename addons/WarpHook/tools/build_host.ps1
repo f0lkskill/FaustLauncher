@@ -22,6 +22,9 @@ $cc = 'D:\env\mingw64\bin\x86_64-w64-mingw32-gcc.exe'
 $cxx = 'D:\env\mingw64\bin\x86_64-w64-mingw32-g++.exe'
 $opt = if ($O2) { '-O2' } else { '-O1' }
 
+# 头文件变化必须让所有编译单元失效，否则会静默装入旧目标文件。
+$HeadersNewest = (Get-ChildItem $Src -Filter '*.h' | Sort-Object LastWriteTime -Descending | Select-Object -First 1).LastWriteTime
+
 $incs = @(
     "-I$Src",
     "-I$Third",
@@ -32,7 +35,8 @@ $incs = @(
 
 function Compile-C([string]$file) {
     $obj = Join-Path $Build ((Split-Path $file -Leaf) + '.o')
-    if ((Test-Path $obj) -and ((Get-Item $obj).LastWriteTime -gt (Get-Item $file).LastWriteTime)) {
+    if ((Test-Path $obj) -and ((Get-Item $obj).LastWriteTime -gt (Get-Item $file).LastWriteTime) -and
+        ((Get-Item $obj).LastWriteTime -gt $HeadersNewest)) {
         return $obj
     }
     & $cc -c $opt -Wall $incs $file -o $obj
@@ -42,7 +46,8 @@ function Compile-C([string]$file) {
 
 function Compile-Cpp([string]$file) {
     $obj = Join-Path $Build ((Split-Path $file -Leaf) + '.o')
-    if ((Test-Path $obj) -and ((Get-Item $obj).LastWriteTime -gt (Get-Item $file).LastWriteTime)) {
+    if ((Test-Path $obj) -and ((Get-Item $obj).LastWriteTime -gt (Get-Item $file).LastWriteTime) -and
+        ((Get-Item $obj).LastWriteTime -gt $HeadersNewest)) {
         return $obj
     }
     & $cxx -c $opt -Wall -std=c++17 $incs $file -o $obj
