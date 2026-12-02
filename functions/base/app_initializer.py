@@ -110,13 +110,64 @@ def run_addon_host(debug=False):
     run_host(debug=bool(debug))
 
 
+def run_yisang_workflow(debug: bool = False) -> int:
+    """以独立进程运行 YisangMirrorFlow，不依赖 tools/run/*.bat。
+
+    源码运行时 ``open_yisang_workflow`` 直接起 ``main.py``；打包版没有
+    Python 解释器和 bat，只能让启动器 exe 带 ``--yisang-workflow`` 再进这个
+    分支。worker 打包子进程同样复用 exe 的 ``--yisang-worker``。
+    """
+    try:
+        from functions.base.common.path_utils import get_app_root
+        root = get_app_root(create=False)
+        wf_dir = os.path.join(root, "tools", "workflow")
+        if os.path.isdir(wf_dir) and wf_dir not in sys.path:
+            sys.path.insert(0, wf_dir)
+
+        import core
+        core.ensure_dirs()
+
+        if "--yisang-worker" in sys.argv:
+            package_dir = ""
+            if "--package-dir" in sys.argv:
+                idx = sys.argv.index("--package-dir")
+                if idx + 1 < len(sys.argv):
+                    package_dir = sys.argv[idx + 1]
+            from worker import run_worker
+            return run_worker(package_dir, debug=debug)
+
+        from overview_api import run_overview
+        return run_overview(debug=debug)
+    except SystemExit:
+        raise
+    except BaseException:
+        detail = traceback.format_exc()
+        try:
+            wf_dir = os.path.join(os.path.dirname(os.path.abspath(sys.executable)),
+                                  "tools", "workflow")
+            os.makedirs(wf_dir, exist_ok=True)
+            with open(os.path.join(wf_dir, "last_error.log"), "a",
+                      encoding="utf-8") as fh:
+                fh.write(detail + "\n")
+        except OSError:
+            pass
+        try:
+            from tkinter import messagebox
+            messagebox.showerror("YisangMirrorFlow", detail[-3000:])
+        except Exception:
+            pass
+        return 1
+
+
 LAUNCH_MODE = {
     "--achievement-hook": run_achievement_hook,    
     "--nyos-window": run_prescript_window,
     "--mod-manager-window": run_mod_manager_window,
     "--custom-translation-window": run_custom_translation_window,
     "--addon-host": run_addon_host,
-    "--launcher-mode": run_launcher_mode
+    "--launcher-mode": run_launcher_mode,
+    "--yisang-workflow": run_yisang_workflow,
+    "--yisang-worker": run_yisang_workflow,
 }
 
 DEBUG_MODE = '--debug' in sys.argv

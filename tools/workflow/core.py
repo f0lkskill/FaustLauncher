@@ -26,11 +26,22 @@ from pathlib import Path
 WORKFLOW_NAME = "YisangMirrorFlow"
 VERSION = "0.0.24"
 
-WORKFLOW_DIR = Path(__file__).resolve().parent
-PROJECT_ROOT = WORKFLOW_DIR.parent.parent
+if getattr(sys, "frozen", False):
+    # 打包后模块在 _internal 里，用户数据不能写进去；包目录放在 exe 同级，
+    # 与启动器其它可写目录保持一致。
+    try:
+        from functions.base.common.path_utils import get_app_root
+        PROJECT_ROOT = Path(get_app_root(create=False))
+    except Exception:
+        PROJECT_ROOT = Path(sys.executable).resolve().parent
+    WORKFLOW_DIR = PROJECT_ROOT / "tools" / "workflow"
+    WORKER_SCRIPT = None
+else:
+    WORKFLOW_DIR = Path(__file__).resolve().parent
+    PROJECT_ROOT = WORKFLOW_DIR.parent.parent
+    WORKER_SCRIPT = WORKFLOW_DIR / "main.py"
 MODS_DIR = WORKFLOW_DIR / "mods"
 SETTINGS_FILE = WORKFLOW_DIR / "settings.json"
-WORKER_SCRIPT = WORKFLOW_DIR / "main.py"
 
 JOB_NAME = ".workflow_job.json"
 PROGRESS_NAME = "loader_progress.txt"
@@ -1082,13 +1093,17 @@ def start_package(name) -> dict:
         message="",
     )
 
-    cmd = [
-        sys.executable,
-        str(WORKER_SCRIPT),
-        "--worker",
-        "--package-dir",
-        str(pkg),
-    ]
+    if getattr(sys, "frozen", False):
+        # 打包版没有 main.py 文件，worker 也走同一个 exe 的原生参数入口。
+        cmd = [sys.executable, "--yisang-worker", "--package-dir", str(pkg)]
+    else:
+        cmd = [
+            sys.executable,
+            str(WORKER_SCRIPT),
+            "--worker",
+            "--package-dir",
+            str(pkg),
+        ]
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         proc = subprocess.Popen(

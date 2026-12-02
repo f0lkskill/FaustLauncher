@@ -114,9 +114,14 @@ except Exception:
     _web_embedded = False
 
 
+_workflow_dir = _os.path.join(_ROOT, 'tools', 'workflow')
+_pathex = [_workflow_dir]
+if _web_embedded:
+    _pathex.append(_web_data_dir)
+
 a = Analysis(
     [_os.path.join(_ROOT, 'main.py')],
-    pathex=[_web_data_dir] if _web_embedded else [],
+    pathex=_pathex,
     binaries=_cffi_binaries + _web_binaries,
     datas=_datas + _cffi_datas + _web_datas,
     hiddenimports=_cffi_hidden + _web_hidden + (['web_config_data'] if _web_embedded else []) + [
@@ -133,6 +138,13 @@ a = Analysis(
     # 用户系统：app_web 在函数内 import 它们（走服务端 API，不再读写用户笔记），显式列一下更稳
     'functions.base.user_system',
     'functions.base.user_api',
+    # 创意工坊：运行时用 --yisang-workflow / --yisang-worker 原生入口加载，
+    # 静态分析从 main.py 看不到这些扁平模块。
+    'core',
+    'overview_api',
+    'worker',
+    'package_publish',
+    'extension_api',
     # 云端皮肤仓库：skin_store 只在皮肤相关方法里延迟导入，PyInstaller 静态分析看不到
     'functions.base.skin_store',
     # 成就模块：都是**动态/函数内导入**的，PyInstaller 静态分析看不到 —— 漏了就是打包后
