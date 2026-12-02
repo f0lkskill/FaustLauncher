@@ -81,6 +81,11 @@ int warp_slot_row_next(int slot, int row)
         int blocked_ = 0;                                               \
         int want_float_ = (g_slots[n].ret_kind == WARP_RET_FLOAT);      \
         unsigned long long ret_ = 0;                                    \
+        /* v24a：XMM0 必须在任何 C 调用之前抓取。warp_on_event 会调用别的    \
+         * 函数，按 ABI 可以随便改 XMM 寄存器；后抓就拿不到 float 形参了。 */ \
+        unsigned int xmm0_bits_;                                        \
+        __asm__ volatile("movd %%xmm0, %0" : "=r"(xmm0_bits_)           \
+                         : : "xmm0");                                   \
         const int slot_n_ = (n);                                        \
         int r_;                                                         \
         /* 第一遍：问遍所有订阅者，收 block / 动作 / 返回 ABI。 */        \
@@ -90,12 +95,91 @@ int warp_slot_row_next(int slot, int row)
             int act_;                                                   \
             if (!h_)                                                    \
                 continue;                                               \
+            /* v24d：按读链读出 float、乘倍率、按同链写回（改序列化字段）。*/ \
+            if ((h_->flags & WARP_HF_PATH_SCALE) && g_hdr &&             \
+                h_->read_count > 0 && h_->read_base >= 0 &&             \
+                h_->read_base < WARP_READ_MAX) {                        \
+                const WARP_READ *tbl_ = (const WARP_READ *)              \
+                    ((char *)g_hdr + WARP_READ_OFFSET);                  \
+                const WARP_READ *rr_ = &tbl_[h_->read_base];            \
+                int bits_, scaled_;                                     \
+                float f_;                                               \
+                /* 诊断：把读到的原始位模式写进 vars[0]，便于 python 侧确认 */ \
+                if (g_hdr) { g_hdr->vars[0] = (int)0xDEADBEEF; }          \
+                if (warp_read_chain(rr_, self, N, WARP_EVT6 EVT,         \
+                                    -1, &bits_, NULL)) {                \
+                    int scale_ = h_->ret_slot > 0 ? h_->ret_slot : 100;  \
+                    __builtin_memcpy(&f_, &bits_, 4);                   \
+                    if (g_hdr) { g_hdr->vars[0] = bits_; }               \
+                    f_ = f_ * (float)scale_ / 100.0f;                   \
+                    __builtin_memcpy(&scaled_, &f_, 4);                 \
+                    if (g_hdr) { g_hdr->vars[1] = scaled_; }             \
+                    if (g_hdr) { g_hdr->vars[2] =                        \
+                        warp_write_chain(rr_, self, N, WARP_EVT6 EVT,    \
+                                         scaled_); }                     \
+                } else {                                                \
+                    if (g_hdr) { g_hdr->vars[2] = -1; }                  \
+                }                                                       \
+            }                                                           \
             act_ = warp_on_event(r_, self, N, WARP_EVT6 EVT);           \
+            /* v24a：把第一个 float 形参（XMM0）的位模式存进 vars 槽。    \
+             * 只读，不改参数；配合 BLOCK 使用才安全。 */                 \
+            if (h_->flags & WARP_HF_READ_FLOAT_ARG) {                   \
+                if (g_hdr && h_->probe_slot >= 0 &&                     \
+                    h_->probe_slot < WARP_VAR_COUNT)                    \
+                    g_hdr->vars[h_->probe_slot] = (int)xmm0_bits_;      \
+            }                                                           \
+            /* v24c：放行前改写 XMM0 的 float 形参（Camera setter 用）。 */ \
+            if (h_->flags & WARP_HF_FLOAT_ARG_TRANSFORM) {              \
+                float f_;                                               \
+                int scale_ = h_->ret_slot > 0 ? h_->ret_slot : 100;      \
+                __builtin_memcpy(&f_, &xmm0_bits_, 4);                  \
+                f_ = f_ * (float)scale_ / 100.0f +                       \
+                     (float)h_->ret_const;                              \
+                __builtin_memcpy(&xmm0_bits_, &f_, 4);                  \
+                want_float_ = 1;                                        \
+            }                                                           \
             if (act_ & 0x1) {                                           \
                 blocked_ = 1;                                           \
-                /* v15：拦截时写回配置的常量（默认 0 = 旧行为）。链上     \
-                 * 多个订阅者按顺序覆盖，最后说话的那个说了算。 */        \
-                ret_ = (unsigned long long)(long long)h_->ret_const;     \
+                /* v15：默认写回 ret_const 常量。v24a：若置了             \
+                 * RET_OBJ_SLOT，则把对象槽里的指针写回 RAX，用来替换     \
+                 * 字符串/对象返回值。 */                                \
+                if (h_->flags & WARP_HF_RET_FMT_PERCENT) {              \
+                    int bits_ = (g_hdr && h_->probe_slot >= 0 &&        \
+                                 h_->probe_slot < WARP_VAR_COUNT)       \
+                              ? g_hdr->vars[h_->probe_slot] : 0;        \
+                    float rate_, pct_;                                  \
+                    char buf_[8];                                       \
+                    int whole_, tenth_;                                 \
+                    __builtin_memcpy(&rate_, &bits_, 4);                \
+                    pct_ = (rate_ >= 0.0f && rate_ <= 1.0f)              \
+                         ? rate_ * 100.0f : rate_;                      \
+                    if (pct_ < 0.0f) pct_ = 0.0f;                        \
+                    if (pct_ > 99.9f) pct_ = 99.9f;                      \
+                    whole_ = (int)pct_;                                 \
+                    tenth_ = (int)((pct_ - (float)whole_) * 10.0f        \
+                                   + 0.5f);                             \
+                    if (tenth_ >= 10) { whole_++; tenth_ = 0; }          \
+                    buf_[0] = (char)('0' + (whole_ / 10) % 10);          \
+                    buf_[1] = (char)('0' + whole_ % 10);                \
+                    buf_[2] = '.';                                      \
+                    buf_[3] = (char)('0' + tenth_);                     \
+                    buf_[4] = '%';                                      \
+                    buf_[5] = 0;                                        \
+                    ret_ = (g_ic_ready && g_ic.string_new)               \
+                        ? (unsigned long long)(uintptr_t)               \
+                              g_ic.string_new(buf_)                     \
+                        : 0ULL;                                         \
+                } else if (h_->flags & WARP_HF_RET_OBJ_SLOT) {          \
+                    void **obs_ = warp_objects();                       \
+                    ret_ = (obs_ && h_->ret_const >= 0 &&               \
+                            h_->ret_const < WARP_OBJECT_COUNT)          \
+                        ? (unsigned long long)(uintptr_t)               \
+                              obs_[h_->ret_const]                       \
+                        : 0ULL;                                         \
+                } else {                                                \
+                    ret_ = (unsigned long long)(long long)h_->ret_const; \
+                }                                                       \
             }                                                           \
             if (act_ & 0x2)                                             \
                 fire_[nfire_++] = (unsigned char)r_;                    \
@@ -103,6 +187,8 @@ int warp_slot_row_next(int slot, int row)
                 want_float_ = 1;                                        \
         }                                                               \
         RW                                                              \
+        /* v24c：把改写后的 float 形参位模式写回 XMM0，再放行原方法。*/  \
+        __asm__ volatile("movd %0, %%xmm0" :: "r"(xmm0_bits_) : "xmm0"); \
         if (!blocked_ && g_slots[n].original) {                         \
             if (want_float_) {                                          \
                 float f_ = ((float (__fastcall *)DECL)g_slots[n].original) CALL; \
@@ -120,6 +206,14 @@ int warp_slot_row_next(int slot, int row)
                 WARP_HOOK *h_ = warp_hook_at(r_);                       \
                 if (h_)                                                 \
                     warp_on_event_post(r_, h_, self, N, WARP_EVT6 EVT, (int)ret_); \
+                /* v24b：POST 改写 int 返回值。scale 用 ret_slot（百分比），   \
+                 * delta 用 ret_const；链上按顺序叠加。 */                \
+                if (h_ && (h_->flags & WARP_HF_RET_TRANSFORM)) {          \
+                    int scale_ = h_->ret_slot > 0 ? h_->ret_slot : 100;   \
+                    long long v_ = (long long)ret_;                       \
+                    v_ = v_ * scale_ / 100 + (long long)h_->ret_const;   \
+                    ret_ = (unsigned long long)v_;                        \
+                }                                                       \
             }                                                           \
             for (r_ = warp_slot_row_first(n); r_ >= 0;                  \
                  r_ = warp_slot_row_next(n, r_)) {                      \

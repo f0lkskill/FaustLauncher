@@ -365,6 +365,29 @@ typedef struct _WARP_REWRITE {
  * 「等于才继续拦」。配合 self 探针（probe_index=-1）做「只对某一个实例生效」：
  * 读 InstanceID 当门，非目标全部放行，目标才被拦下改写返回值。 */
 #define WARP_HF_GUARD_NEG 0x10
+/* v24a：把 XMM0（第一个浮点参数）的位模式写进 vars[probe_slot]。
+ * 用于 `UITextMaker::GetSuccessRateToText(float rate)` 这类只有一个 float 形参的
+ * 静态方法 —— 这类方法必须配合 BLOCK 使用（thunk 的 DECL 把形参当整数寄存器传，
+ * 不放行原方法就不会误传参数）。 */
+#define WARP_HF_READ_FLOAT_ARG 0x20
+/* v24a：BLOCK 时不再写 ret_const 常量，而是把对象槽 ret_const 里的指针写回 RAX。
+ * 用 make_str 造好 il2cpp String 放进槽里，就能替换字符串返回值。 */
+#define WARP_HF_RET_OBJ_SLOT   0x40
+/* v24a：BLOCK 时把 vars[probe_slot] 里的 float 格式化成 "XX.X%" 并返回新建的
+ * il2cpp String。给 UITextMaker::GetSuccessRateToText 这类方法用，免得 Python
+ * 侧来不及为每一个不同的比率预先造字符串。 */
+#define WARP_HF_RET_FMT_PERCENT 0x80
+/* v24b：POST 阶段按 ret_slot(百分比)/ret_const(增量) 改写 int 返回值。
+ * ret = ret * scale / 100 + delta；多个订阅者按顺序叠加。 */
+#define WARP_HF_RET_TRANSFORM 0x200
+/* v24c：调用原方法之前改写 XMM0 里的第一个 float 形参位模式。
+ * ret_slot = 百分比倍率，ret_const = 增量；new = old * scale/100 + delta。
+ * 不改对象、不 block，直接放行到原方法（用于 Unity Camera setter 这类 float 参数）。 */
+#define WARP_HF_FLOAT_ARG_TRANSFORM 0x400
+/* v24d：命中时按读链取一个 float，乘倍率，再按同一条链写回最后一步。
+ * 用于运行时改序列化字段（如 OnBattleCamZoomClip.template.zoomInfo.size），
+ * 链写在 reads[0]，倍率在 ret_slot（百分比）。不 block、不碰资源文件。 */
+#define WARP_HF_PATH_SCALE 0x800
 #define WARP_HF_FIRED   0x0100 /* 运行时标记：已经触发过 */
 
 typedef struct _WARP_HEADER {

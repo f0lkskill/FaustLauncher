@@ -327,6 +327,18 @@ HF_SOFT_LOCK = 0x08
 # v15：参数门反向 —— 默认「命中值 == guard_value 就放行」，置位后变成
 # 「相等才继续拦」。配合 probe 读 self（probe_index=-1）就只对某个实例生效。
 HF_GUARD_NEG = 0x10
+# v24a：把 XMM0（第一个 float 形参）位模式写进 vars[probe_slot]；配合 BLOCK 使用。
+HF_READ_FLOAT_ARG = 0x20
+# v24a：BLOCK 时把对象槽 ret_const 里的指针写回 RAX（替换字符串/对象返回值）。
+HF_RET_OBJ_SLOT = 0x40
+# v24a：BLOCK 时把 vars[float_arg_slot] 的 float 格式化成 "XX.X%" 并返回新建字符串。
+HF_RET_FMT_PERCENT = 0x80
+# v24b：POST 阶段改写 int 返回值：ret = ret * scale / 100 + delta。
+HF_RET_TRANSFORM = 0x200
+# v24c：调用原方法前改写 XMM0 里的第一个 float 形参：v = v * scale/100 + delta。
+HF_FLOAT_ARG_TRANSFORM = 0x400
+# v24d：按 reads[0] 读 float，乘 ret_slot%，再按同链写回（改序列化字段）。
+HF_PATH_SCALE = 0x800
 
 # 兼容曾导入此名称的插件；Host.call 不再按方法名阻断调用。
 SAFE_CALLS = frozenset()
@@ -1161,7 +1173,9 @@ class Host:
                  cache=None, rewrite=None, when=None, ret_kind=None,
                  ret_slot=None, ret_const=None, guard_neg=False,
                  field_guard=None, field_write=None,
-                 arg_rewrites=None, **extra):
+                 arg_rewrites=None, float_arg_slot=None, ret_obj_slot=None,
+                 ret_percent=False, ret_transform=None,
+                 float_arg_transform=None, path_scale=None, **extra):
         """登记一条钩子 —— 用法就是一次普通调用，不是填表格。
 
         ``klass`` / ``method`` 是要挂的方法（``argc`` 按「不含 this」数），
@@ -1256,6 +1270,37 @@ class Host:
                     continue
                 item[f"arg{idx}_old"] = int(old)
                 item[f"arg{idx}_new"] = int(new)
+        if float_arg_slot is not None:
+            # 把 XMM0 的第一个 float 形参位模式写进 vars[slot]
+            slot = int(float_arg_slot)
+            if 0 <= slot < HOST_VAR_COUNT:
+                item["flags"] = int(item.get("flags", 0)) | int(HF_READ_FLOAT_ARG)
+                item["probe_slot"] = slot
+        if ret_obj_slot is not None:
+            # BLOCK 时把对象槽里的指针写回 RAX（字符串/对象返回值）
+            slot = int(ret_obj_slot)
+            if 0 <= slot < HOST_OBJECT_COUNT:
+                item["flags"] = int(item.get("flags", 0)) | int(HF_RET_OBJ_SLOT)
+                item["ret_const"] = slot
+        if ret_percent:
+            # BLOCK 时把 float_arg_slot 里的比率格式化成 "XX.X%" 字符串返回
+            item["flags"] = int(item.get("flags", 0)) | int(HF_RET_FMT_PERCENT)
+        if ret_transform is not None:
+            # POST 改写 int 返回值：(delta, scale)，ret = ret * scale/100 + delta。
+            delta, scale = list(ret_transform)[:2]
+            item["flags"] = int(item.get("flags", 0)) | int(HF_RET_TRANSFORM)
+            item["ret_const"] = int(delta)
+            item["ret_slot"] = int(scale)
+        if float_arg_transform is not None:
+            # 放行前改写 XMM0 的第一个 float 形参：(delta, scale)。
+            delta, scale = list(float_arg_transform)[:2]
+            item["flags"] = int(item.get("flags", 0)) | int(HF_FLOAT_ARG_TRANSFORM)
+            item["ret_const"] = int(delta)
+            item["ret_slot"] = int(scale)
+        if path_scale is not None:
+            # 按 reads[0] 读 float、乘百分比、按同链写回；倍率放 ret_slot。
+            item["flags"] = int(item.get("flags", 0)) | int(HF_PATH_SCALE)
+            item["ret_slot"] = int(path_scale)
         if guard_neg:
             item["flags"] = int(item.get("flags", 0)) | int(HF_GUARD_NEG)
         if reads:

@@ -142,6 +142,11 @@ int warp_read_chain(const WARP_READ *r, void *self, int argc,
                     void *a1, void *a2, void *a3,
                     void *a4, void *a5, void *a6, int nth, int *out,
                     int *iter_total);
+/* v24d：按读链走到最后一步，把 4 字节值写回（只支持普通/deref 步，
+ * 容器步直接失败）。返回 1 成功 / 0 越界。 */
+int warp_write_chain(const WARP_READ *r, void *self, int argc,
+                     void *a1, void *a2, void *a3,
+                     void *a4, void *a5, void *a6, int value);
 /* 从第 slot 个对象槽出发执行 cmd_read 段里的那条链，结果写 vars[6]（值）
  * 与 vars[7]（遍历链的活跃数）。返回 WARP_CMD_RES_*。 */
 int warp_cmd_read(int slot);

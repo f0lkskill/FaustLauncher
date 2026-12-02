@@ -659,6 +659,48 @@ int warp_read_chain(const WARP_READ *r, void *self, int argc,
     return 1;
 }
 
+/* v24d：写链。与 warp_read_chain 同样的起点/步进，走到最后一步写回 4 字节。
+ * 只支持普通步(0)/解引用步(1)，容器/字典步直接失败以免误写。 */
+int warp_write_chain(const WARP_READ *r, void *self, int argc,
+                     void *a1, void *a2, void *a3,
+                     void *a4, void *a5, void *a6, int value)
+{
+    void *p = NULL;
+    int i;
+
+    if (!r || r->nsteps <= 0 || r->nsteps > WARP_READ_STEPS)
+        return 0;
+    switch (r->arg) {
+    case 0:  p = self; break;
+    case 1:  p = a1;   break;
+    case 2:  p = a2;   break;
+    case 3:  p = a3;   break;
+    case 4:  p = a4;   break;
+    case 5:  p = a5;   break;
+    case 6:  p = a6;   break;
+    default: return 0;   /* 对象槽只用于读，不写 */
+    }
+    if (!p)
+        return 0;
+    for (i = 0; i < r->nsteps; i++) {
+        int step = r->deref[i];
+        if (step != WARP_STEP_PLAIN && step != WARP_STEP_DEREF)
+            return 0;
+        p = (char *)p + r->off[i];
+        if (step) {
+            if (!warp_can_read(p, (int)sizeof(void *)))
+                return 0;
+            p = *(void **)p;
+            if (!p)
+                return 0;
+        }
+    }
+    if (!warp_can_read(p, 4))
+        return 0;
+    *(int *)p = value;
+    return 1;
+}
+
 /* 这条链是「遍历链」吗：某个 Dictionary 步带 ITER 位（off[i] bit31）。 */
 static int warp_read_is_iter(const WARP_READ *r)
 {
