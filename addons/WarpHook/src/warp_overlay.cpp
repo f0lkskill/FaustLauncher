@@ -1,8 +1,9 @@
 /* warp_overlay.cpp —— 游戏内 Dear ImGui 外绘（声明式多分页）。
  *
- * 方案：一个面板大小的通用窗口，顶部用分页卡承载各插件注册的分页。
+ * 一个面板大小的通用窗口，顶部标题栏 + 分页卡承载各插件注册的分页：
  *   - WarpHook 默认不创建任何面板，只轮询共享内存里的 WARP_OVERLAY 声明区；
- *   - 外部插件通过共享内存写入 panels/rows 并递增 request_seq，DLL 据此渲染；
+ *   - 外部插件写入 panels/rows 后由 DLL 渲染，最后一个分页固定为 WarpHook 设置；
+ *   - 游戏启动后不直接弹面板，先显示项目图标与 F7 提示，随后隐藏等待 F7；
  *   - 窗口只覆盖面板本身，不做全屏透明，面板之外游戏照常接收鼠标；
  *   - 按住标题栏可拖动整个窗口，位置按相对游戏客户区的偏移保存；
  *   - 独立 D3D11 设备渲染，不 hook 游戏 D3D12 管线；失败只禁用外绘。
@@ -17,9 +18,10 @@
 #include <windows.h>
 #include <d3d11.h>
 #include <dxgi.h>
+#include <wincodec.h>
 #include <new>
 #include <string>
-#include <cstring>
+#include <vector>
 
 #include "imgui.h"
 #include "backends/imgui_impl_win32.h"
@@ -36,10 +38,10 @@ extern "C" void warp_log(const char *msg, int value);
 namespace {
 
 enum OverlayState { ST_OFF = 0, ST_WAIT = 1, ST_READY = 2, ST_DISABLED = 3 };
+enum OverlayMode { MODE_HIDDEN = 0, MODE_WELCOME = 1, MODE_PANEL = 2 };
 
 volatile LONG g_state = ST_OFF;
 volatile LONG g_started = 0;
-volatile LONG g_visible = 1;
 volatile LONG g_stop = 0;
 
 HWND g_game = nullptr;
@@ -53,14 +55,26 @@ bool g_f7_prev = false;
 int g_win_w = 0;
 int g_win_h = 0;
 
-/* 通用窗口只覆盖面板本身，不再全屏铺开：不需要颜色键透明，也不会挡住游戏。
- * offset 是窗口相对游戏客户区左上角的位置。 */
+/* 通用窗口只覆盖面板本身，不做全屏透明。offset 相对游戏客户区左上角。 */
 const int kTitleH = 30;
 POINT g_offset = {40, 40};
 bool g_offset_ready = false;
 bool g_dragging = false;
 POINT g_drag_start = {0, 0};
 POINT g_drag_origin = {0, 0};
+
+/* 面板默认不显示：游戏启动后先播放图标提示，之后由 F7 打开。 */
+bool g_panel_visible = false;
+bool g_show_welcome = true;
+ULONGLONG g_welcome_start = 0;
+OverlayMode g_mode = MODE_HIDDEN;
+
+ID3D11ShaderResourceView *g_logo = nullptr;
+int g_logo_w = 0;
+int g_logo_h = 0;
+
+const int kWelcomW = 380;
+const int kWelcomH = 108;
 
 void log_overlay(const char *text) { warp_log(text, 0); }
 
@@ -108,6 +122,77 @@ void load_default_font() {
         io.Fonts->AddFontDefault();
         log_overlay("外绘：中文字体加载失败，回退默认字体");
     }
+}
+
+/* 用 WIC 解码项目图标，转成 D3D11 纹理。失败只影响图标显示。 */
+bool load_logo_texture() {
+    std::wstring path = module_dir() + L"\\icon.png";
+    if (GetFileAttributesW(path.c_str()) == INVALID_FILE_ATTRIBUTES)
+        return false;
+
+    HRESULT hr = CoInitializeEx(nullptr, COINIT_APARTMENTTHREADED);
+    if (FAILED(hr) && hr != RPC_E_CHANGED_MODE) return false;
+
+    IWICImagingFactory *factory = nullptr;
+    hr = CoCreateInstance(CLSID_WICImagingFactory, nullptr,
+                          CLSCTX_INPROC_SERVER, IID_PPV_ARGS(&factory));
+    if (FAILED(hr) || !factory) return false;
+
+    IWICBitmapDecoder *decoder = nullptr;
+    IWICBitmapFrameDecode *frame = nullptr;
+    IWICFormatConverter *conv = nullptr;
+    bool ok = false;
+
+    if (SUCCEEDED(factory->CreateDecoderFromFilename(
+            path.c_str(), nullptr, GENERIC_READ,
+            WICDecodeMetadataCacheOnLoad, &decoder)) &&
+        SUCCEEDED(decoder->GetFrame(0, &frame)) &&
+        SUCCEEDED(factory->CreateFormatConverter(&conv)) &&
+        SUCCEEDED(conv->Initialize(frame, GUID_WICPixelFormat32bppRGBA,
+                                   WICBitmapDitherTypeNone, nullptr, 0.0,
+                                   WICBitmapPaletteTypeCustom))) {
+        UINT w = 0, h = 0;
+        if (SUCCEEDED(conv->GetSize(&w, &h)) && w > 0 && h > 0) {
+            UINT stride = w * 4;
+            UINT size = stride * h;
+            std::vector<BYTE> pixels(size);
+            if (SUCCEEDED(conv->CopyPixels(nullptr, stride, size,
+                                           pixels.data()))) {
+                D3D11_TEXTURE2D_DESC desc = {};
+                desc.Width = w;
+                desc.Height = h;
+                desc.MipLevels = 1;
+                desc.ArraySize = 1;
+                desc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
+                desc.SampleDesc.Count = 1;
+                desc.Usage = D3D11_USAGE_IMMUTABLE;
+                desc.BindFlags = D3D11_BIND_SHADER_RESOURCE;
+                D3D11_SUBRESOURCE_DATA data = {pixels.data(), stride, 0};
+                ID3D11Texture2D *tex = nullptr;
+                if (SUCCEEDED(g_dev->CreateTexture2D(&desc, &data, &tex)) &&
+                    tex) {
+                    D3D11_SHADER_RESOURCE_VIEW_DESC srvd = {};
+                    srvd.Format = desc.Format;
+                    srvd.ViewDimension = D3D11_SRV_DIMENSION_TEXTURE2D;
+                    srvd.Texture2D.MipLevels = 1;
+                    if (SUCCEEDED(g_dev->CreateShaderResourceView(
+                            tex, &srvd, &g_logo))) {
+                        g_logo_w = (int)w;
+                        g_logo_h = (int)h;
+                        ok = true;
+                    }
+                    tex->Release();
+                }
+            }
+        }
+    }
+
+    if (conv) conv->Release();
+    if (frame) frame->Release();
+    if (decoder) decoder->Release();
+    factory->Release();
+    if (ok) log_overlay("外绘：已加载项目图标");
+    return ok;
 }
 
 struct FindCtx { DWORD pid; HWND best; long area; };
@@ -193,6 +278,15 @@ LRESULT CALLBACK overlay_wndproc(HWND h, UINT msg, WPARAM wp, LPARAM lp) {
     return DefWindowProcW(h, msg, wp, lp);
 }
 
+/* 欢迎卡片不需要交互，让鼠标完全穿透到游戏。 */
+void set_click_through(bool on) {
+    if (!g_overlay) return;
+    LONG_PTR ex = GetWindowLongPtrW(g_overlay, GWL_EXSTYLE);
+    LONG_PTR next = on ? (ex | WS_EX_TRANSPARENT)
+                       : (ex & ~WS_EX_TRANSPARENT);
+    if (next != ex) SetWindowLongPtrW(g_overlay, GWL_EXSTYLE, next);
+}
+
 bool create_overlay_window() {
     WNDCLASSEXW wc = {sizeof(wc)};
     wc.lpfnWndProc = overlay_wndproc;
@@ -203,8 +297,8 @@ bool create_overlay_window() {
 
     g_overlay = CreateWindowExW(
         WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
-        L"WarpOverlayWindow", L"084 Overlay", WS_POPUP,
-        0, 0, 440, 600, nullptr, nullptr, wc.hInstance, nullptr);
+        L"WarpOverlayWindow", L"WarpHook", WS_POPUP,
+        0, 0, kWelcomW, kWelcomH, nullptr, nullptr, wc.hInstance, nullptr);
     if (!g_overlay) return false;
     return true;
 }
@@ -298,8 +392,45 @@ void render_rows(WARP_OVERLAY *ov, WARP_OVERLAY_PANEL *p) {
     }
 }
 
-/* 单个通用窗口 + 顶部分页卡：每个 panel 就是一个插件注册的分页。
- * 窗口大小等于面板大小，ImGui 主窗口直接铺满客户区。 */
+/* WarpHook 自己的设置分页，固定排在所有插件分页之后。 */
+void render_settings_tab() {
+    ImGui::Text("版本：%s", WARP_HOOK_VERSION_TEXT);
+    ImGui::Text("协议：v%d", WARP_VERSION);
+    ImGui::Text("渲染后端：D3D11 独立窗口");
+    ImGui::Separator();
+    if (ImGui::Checkbox("游戏启动时显示图标提示", &g_show_welcome)) {
+        if (!g_show_welcome) g_welcome_start = 0;
+    }
+    ImGui::TextDisabled("关闭后启动游戏只显示图标，不弹出提示卡片。");
+    ImGui::Separator();
+    if (ImGui::Button("重置窗口位置")) {
+        g_offset.x = 40;
+        g_offset.y = 40;
+        g_offset_ready = true;
+    }
+    ImGui::TextDisabled("F7：显示/隐藏工具箱；按住标题栏可拖动。");
+}
+
+void draw_title_bar() {
+    ImDrawList *dl = ImGui::GetWindowDrawList();
+    ImVec2 p = ImGui::GetWindowPos();
+    float w = ImGui::GetWindowWidth();
+    float fs = ImGui::GetFontSize();
+    float th = (float)kTitleH;
+    dl->AddRectFilled(p, ImVec2(p.x + w, p.y + th),
+                      ImGui::GetColorU32(ImGuiCol_TitleBgActive));
+    dl->AddLine(ImVec2(p.x, p.y + th), ImVec2(p.x + w, p.y + th),
+                ImGui::GetColorU32(ImGuiCol_Separator), 1.0f);
+    dl->AddText(ImVec2(p.x + 10.0f, p.y + (th - fs) * 0.5f),
+                ImGui::GetColorU32(ImGuiCol_Text),
+                "WarpHook(" WARP_HOOK_VERSION_TEXT ")");
+    const char *hint = "F7 开关";
+    ImVec2 ts = ImGui::CalcTextSize(hint);
+    dl->AddText(ImVec2(p.x + w - ts.x - 12.0f, p.y + (th - ts.y) * 0.5f),
+                IM_COL32(205, 208, 214, 235), hint);
+}
+
+/* 单个通用窗口 + 顶部分页卡：每个 panel 就是一个插件注册的分页。 */
 void draw_panels() {
     WARP_OVERLAY *ov = overlay_area();
     if (!ov) return;
@@ -309,7 +440,8 @@ void draw_panels() {
     ImGuiIO &io = ImGui::GetIO();
     ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
     ImGui::SetNextWindowSize(io.DisplaySize, ImGuiCond_Always);
-    if (!ImGui::Begin("WarpHook(" WARP_HOOK_VERSION_TEXT ")", nullptr,
+    if (!ImGui::Begin("WarpHook", nullptr,
+                      ImGuiWindowFlags_NoTitleBar |
                       ImGuiWindowFlags_NoCollapse |
                       ImGuiWindowFlags_NoMove |
                       ImGuiWindowFlags_NoResize |
@@ -317,17 +449,8 @@ void draw_panels() {
         ImGui::End();
         return;
     }
-    /* 标题栏右侧提示：F7 显示/隐藏。 */
-    {
-        const char *hint = "F7 开关";
-        ImVec2 wp = ImGui::GetWindowPos();
-        ImVec2 ts = ImGui::CalcTextSize(hint);
-        float title_h = ImGui::GetFrameHeight();
-        ImGui::GetWindowDrawList()->AddText(
-            ImVec2(wp.x + ImGui::GetWindowWidth() - ts.x - 12.0f,
-                   wp.y + (title_h - ts.y) * 0.5f),
-            ImGui::GetColorU32(ImGuiCol_TextDisabled), hint);
-    }
+    draw_title_bar();
+    ImGui::SetCursorPos(ImVec2(8.0f, (float)kTitleH + 6.0f));
     if (ImGui::BeginTabBar("##084tabs")) {
         for (int i = 0; i < n; ++i) {
             WARP_OVERLAY_PANEL *p = &ov->panels[i];
@@ -340,57 +463,127 @@ void draw_panels() {
                 ImGui::EndTabItem();
             }
         }
+        if (ImGui::BeginTabItem("WarpHook 设置")) {
+            render_settings_tab();
+            ImGui::EndTabItem();
+        }
         ImGui::EndTabBar();
     }
     ImGui::End();
 }
 
-void render() {
+/* 欢迎卡片：图标 + F7 提示，透明度与位置由启动时间驱动。 */
+void draw_welcome(float alpha) {
+    ImGuiIO &io = ImGui::GetIO();
+    ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
+    ImGui::SetNextWindowSize(io.DisplaySize, ImGuiCond_Always);
+    ImGui::PushStyleColor(ImGuiCol_WindowBg,
+                          ImVec4(0.055f, 0.062f, 0.078f, 1.0f));
+    ImGui::Begin("##warp_welcome", nullptr,
+                 ImGuiWindowFlags_NoTitleBar |
+                 ImGuiWindowFlags_NoResize |
+                 ImGuiWindowFlags_NoMove |
+                 ImGuiWindowFlags_NoSavedSettings |
+                 ImGuiWindowFlags_NoScrollbar |
+                 ImGuiWindowFlags_NoScrollWithMouse |
+                 ImGuiWindowFlags_NoNav);
+    const float a = alpha < 0.0f ? 0.0f : (alpha > 1.0f ? 1.0f : alpha);
+    if (g_logo) {
+        ImGui::SetCursorPos(ImVec2(20.0f, 18.0f));
+        ImGui::Image((ImTextureID)(intptr_t)g_logo, ImVec2(72.0f, 72.0f),
+                     ImVec2(0, 0), ImVec2(1, 1),
+                     ImVec4(1, 1, 1, a), ImVec4(0, 0, 0, 0));
+    }
+    ImGui::SetCursorPos(ImVec2(g_logo ? 110.0f : 24.0f, 26.0f));
+    ImGui::TextColored(ImVec4(0.96f, 0.96f, 0.98f, a), "WarpHook");
+    ImGui::SetCursorPos(ImVec2(g_logo ? 110.0f : 24.0f, 54.0f));
+    ImGui::TextColored(ImVec4(0.72f, 0.75f, 0.80f, a),
+                       "按 F7 开关工具箱");
+    ImGui::End();
+    ImGui::PopStyleColor();
+}
+
+void render(float alpha, bool welcome) {
     if (!g_imgui_ready || !g_rtv) return;
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::NewFrame();
-    draw_panels();
+    if (welcome) {
+        draw_welcome(alpha);
+    } else {
+        draw_panels();
+    }
     ImGui::Render();
 
-    float clear[4] = {0.06f, 0.06f, 0.06f, 1.0f};
+    float clear[4] = {0.055f, 0.062f, 0.078f, 1.0f};
     g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
     g_ctx->ClearRenderTargetView(g_rtv, clear);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
     g_swap->Present(1, 0);
 }
 
-void sync_window() {
+float welcome_alpha(ULONGLONG now) {
+    double t = (double)(now - g_welcome_start) / 1000.0;
+    const double fade_in = 0.8;
+    const double hold = 6.0;
+    const double fade_out = 1.2;
+    if (t <= 0.0) return 0.0f;
+    if (t < fade_in) return (float)(t / fade_in);
+    if (t < hold) return 1.0f;
+    if (t < hold + fade_out)
+        return (float)(1.0 - (t - hold) / fade_out);
+    return 0.0f;
+}
+
+bool welcome_finished(ULONGLONG now) {
+    return (double)(now - g_welcome_start) / 1000.0 >= 8.0;
+}
+
+void sync_window(bool welcome) {
     if (!g_game || !IsWindow(g_game)) return;
-    WARP_OVERLAY *ov = overlay_area();
-    if (!ov) return;
-    int n = ov->panel_count;
-    if (n < 0) n = 0;
-    if (n > WARP_OVERLAY_MAX_PANELS) n = WARP_OVERLAY_MAX_PANELS;
-    int px = 40, py = 40, w = 440, h = 600;
-    bool found = false;
-    for (int i = 0; i < n; ++i) {
-        WARP_OVERLAY_PANEL *p = &ov->panels[i];
-        if (!p->id || !p->visible) continue;
-        px = p->x;
-        py = p->y;
-        w = p->w;
-        h = p->h;
-        found = true;
-        break;
-    }
-    if (!found) return;
-    if (w < 280) w = 280;
-    if (h < 200) h = 200;
-    if (!g_offset_ready) {
-        g_offset.x = px;
-        g_offset.y = py;
-        g_offset_ready = true;
-    }
     POINT tl = {0, 0};
     ClientToScreen(g_game, &tl);
-    int x = tl.x + g_offset.x;
-    int y = tl.y + g_offset.y;
+    int x, y, w, h;
+    if (welcome) {
+        RECT cr;
+        GetClientRect(g_game, &cr);
+        w = kWelcomW;
+        h = kWelcomH;
+        double t = (double)(GetTickCount64() - g_welcome_start) / 1000.0;
+        double slide = t < 0.8 ? (1.0 - t / 0.8) * 60.0 : 0.0;
+        x = tl.x + (cr.right - cr.left) - w - 24 + (int)slide;
+        y = tl.y + 24;
+    } else {
+        WARP_OVERLAY *ov = overlay_area();
+        if (!ov) return;
+        int n = ov->panel_count;
+        if (n < 0) n = 0;
+        if (n > WARP_OVERLAY_MAX_PANELS) n = WARP_OVERLAY_MAX_PANELS;
+        int px = 40, py = 40;
+        w = 440;
+        h = 600;
+        bool found = false;
+        for (int i = 0; i < n; ++i) {
+            WARP_OVERLAY_PANEL *p = &ov->panels[i];
+            if (!p->id || !p->visible) continue;
+            px = p->x;
+            py = p->y;
+            w = p->w;
+            h = p->h;
+            found = true;
+            break;
+        }
+        if (!found) return;
+        if (w < 280) w = 280;
+        if (h < 200) h = 200;
+        if (!g_offset_ready) {
+            g_offset.x = px;
+            g_offset.y = py;
+            g_offset_ready = true;
+        }
+        x = tl.x + g_offset.x;
+        y = tl.y + g_offset.y;
+    }
     if (w != g_win_w || h != g_win_h) {
         RECT wr;
         GetWindowRect(g_overlay, &wr);
@@ -425,7 +618,7 @@ bool has_panels() {
 
 bool init_overlay() {
     if (!create_overlay_window()) return false;
-    if (!create_device(800, 600)) return false;
+    if (!create_device(kWelcomW, kWelcomH)) return false;
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
@@ -433,15 +626,19 @@ bool init_overlay() {
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.IniFilename = nullptr;
     ImGui::StyleColorsDark();
+    ImGuiStyle &style = ImGui::GetStyle();
+    style.WindowRounding = 8.0f;
+    style.FrameRounding = 4.0f;
 
     if (!ImGui_ImplWin32_Init(g_overlay)) return false;
     if (!ImGui_ImplDX11_Init(g_dev, g_ctx)) return false;
     load_default_font();
+    load_logo_texture();
 
     g_imgui_ready = true;
-    ShowWindow(g_overlay, SW_SHOWNA);
+    g_welcome_start = GetTickCount64();
     g_state = ST_READY;
-    log_overlay("外绘：声明式多面板已就绪");
+    log_overlay("外绘：声明式多分页已就绪");
     return true;
 }
 
@@ -469,7 +666,10 @@ DWORD WINAPI overlay_thread(LPVOID) {
     bool shown = false;
     while (!g_stop) {
         bool f7 = (GetAsyncKeyState(VK_F7) & 0x8000) != 0;
-        if (f7 && !g_f7_prev) g_visible = g_visible ? 0 : 1;
+        if (f7 && !g_f7_prev) {
+            g_panel_visible = !g_panel_visible;
+            if (g_panel_visible) g_welcome_start = 0;
+        }
         g_f7_prev = f7;
 
         MSG msg;
@@ -478,14 +678,26 @@ DWORD WINAPI overlay_thread(LPVOID) {
             DispatchMessageW(&msg);
         }
 
-        bool want = g_visible && has_panels() && game_foreground();
-        if (want) {
-            sync_window();
-            render();
+        ULONGLONG now = GetTickCount64();
+        bool welcome = g_show_welcome && !g_panel_visible &&
+                       !welcome_finished(now) && game_foreground();
+        bool panel = g_panel_visible && has_panels() && game_foreground();
+        OverlayMode want_mode = panel ? MODE_PANEL
+                             : welcome ? MODE_WELCOME
+                                       : MODE_HIDDEN;
+
+        if (want_mode != MODE_HIDDEN) {
+            if (want_mode != g_mode) {
+                set_click_through(want_mode == MODE_WELCOME);
+                g_mode = want_mode;
+            }
+            sync_window(want_mode == MODE_WELCOME);
+            render(welcome_alpha(now), want_mode == MODE_WELCOME);
             if (!shown) { ShowWindow(g_overlay, SW_SHOWNA); shown = true; }
         } else if (shown) {
             ShowWindow(g_overlay, SW_HIDE);
             shown = false;
+            g_mode = MODE_HIDDEN;
         }
         Sleep(16);
     }

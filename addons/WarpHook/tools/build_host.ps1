@@ -76,6 +76,7 @@ if (-not $Out) {
 }
 & $cxx -shared -o $Out @objs `
     -ld3d11 -ld3d12 -ldxgi -ld3dcompiler -ldwmapi -lgdi32 -luser32 -limm32 `
+    -lwindowscodecs -lole32 `
     -static-libgcc -static-libstdc++ -s
 if ($LASTEXITCODE -ne 0) { throw 'link failed' }
 Write-Output "OK -> $Out ($((Get-Item $Out).Length) bytes)"
