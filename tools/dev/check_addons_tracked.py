@@ -1,6 +1,6 @@
 #!/usr/bin/env python
 # -*- coding: utf-8 -*-
-"""守住 addons/ 的白名单：除 WarpHook 和 DamageProbe 外，任何插件都不许进版本库。
+"""守住 addons/ 的白名单：除 WarpHook 外，任何插件都不许进版本库。
 
 背景
 ----
@@ -20,7 +20,7 @@ from __future__ import annotations
 import subprocess
 import sys
 
-ALLOWED = ("addons/WarpHook/", "addons/DamageProbe/")
+ALLOWED = "addons/WarpHook/"
 
 
 def tracked_under(addons: str = "addons") -> list[str]:
@@ -48,7 +48,7 @@ def main() -> int:
 
     offenders = [p for p in files if not p.startswith(ALLOWED)]
     if not offenders:
-        print(f"[addons-guard] OK：addons/ 下 {len(files)} 个文件全部属于白名单插件")
+        print(f"[addons-guard] OK：addons/ 下 {len(files)} 个文件全部属于 WarpHook")
         return 0
 
     # 按一级目录归组，方便直接照抄修复命令
