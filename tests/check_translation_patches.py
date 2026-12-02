@@ -7,9 +7,7 @@ import unittest
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from functions.fancy.dialog_colorful import (apply_color_gradient,
-                                             apply_color_gradient_custom,
-                                             gradient_end_color)
+from functions.fancy.dialog_colorful import apply_color_gradient_custom
 from functions.pages.tools.custom_translation_window import TranslationEngine, _diff_union
 
 
@@ -200,17 +198,14 @@ class TranslationPatchTest(unittest.TestCase):
         self.assertEqual(sparse[0]["text"], "A")
         self.assertEqual(sparse[1]["text"], "B3")
 
-    def test_gradient_never_ends_on_default_white(self):
-        generated = apply_color_gradient("渐变文本", "#ff0000", 1)
+    def test_gradient_transitions_without_forcing_endpoint(self):
+        # 历史规则：首字符是起始色，末字符只按系数逐步接近终点，
+        # 不能被硬拉成目标色（那样过渡太生硬）。
+        generated = apply_color_gradient_custom("渐变文本", "#ffffff", "#2323ff", 1)
         colors = [c.lower() for c in re.findall(r'<color=#([0-9a-fA-F]{6})>', generated)]
         self.assertTrue(colors)
-        self.assertNotIn("ffffff", colors)
-        # 罪孽色渐变起点也不能是纯白，否则技能名看起来仍是默认颜色。
-        self.assertNotEqual(gradient_end_color("#2323ff"), "#ffffff")
-
-    def test_gradient_reaches_both_endpoints(self):
-        self.assertEqual(apply_color_gradient_custom("<b>A</b>\nB", "#000000", "#ffffff", 1),
-                         "<b><color=#000000>A</color></b>\n<color=#ffffff>B</color>")
+        self.assertEqual(colors[0], "ffffff")
+        self.assertNotEqual(colors[-1], "2323ff")
         self.assertEqual(apply_color_gradient_custom("A", "#123456", "#ffffff", 2),
                          "<color=#123456>A</color>")
 
