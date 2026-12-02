@@ -12,6 +12,10 @@
 
 运行入口采用显式注册：插件调用 ``register_run_func`` 后，资源页卡片才会出现
 ▶ 按钮；管理器重载时会清空注册，插件每次载入都要重新注册。
+
+改设置/开关时调用 :meth:`AddonManager.reload_addon`，只卸载重载目标插件与
+依赖它的插件；只有安装、删除、依赖补齐这类会改变插件集合的操作才走
+:meth:`AddonManager.reload_all_addons`。
 """
 
 import os
@@ -22,7 +26,11 @@ from types import ModuleType
 from typing import Dict, List, Optional, Any
 from functions.web_update.translation_source import CustomTranslateSource
 from functions.base.common.json_io import read_json, write_json
-from functions.extension.addon.namespace_registry import NamespaceRegistry
+from functions.extension.addon.namespace_registry import (
+    NamespaceRegistry,
+    clear_current_owner,
+    set_current_owner,
+)
 
 #: Windows 不允许出现在目录名里的字符。插件的 ``name`` 会被直接用作目录名，
 #: 所以校验时用同一份规则，避免安装到一半才发现 ``mkdir`` 失败。
@@ -176,6 +184,12 @@ class AddonManager:
         # 必需插件的下载器（由 app 层注入）。签名：callable(addon_name) -> bool。
         # 交给外部注入是为了让 extension 层不必知道云端下载怎么做。
         self.required_installer: Optional[Any] = None
+        # 单个插件载入时产生的副作用，卸载时按插件精确回收，避免只重载一个
+        # 插件却留下旧菜单/汉化源/命名空间。
+        self._addon_menu_items: Dict[str, List[Any]] = {}
+        self._addon_translate_sources: Dict[str, List[Any]] = {}
+        # 全量重载与单插件重载不能同时改管理器状态；RLock 允许嵌套调用。
+        self._reload_lock = threading.RLock()
         self.scan_addons()
 
     def register_tray_item(self, item) -> None:
@@ -485,6 +499,31 @@ class AddonManager:
 
         return [name for name in order if name not in skipped], skipped
 
+    @staticmethod
+    def _new_items(before: List[Any], after: List[Any]) -> List[Any]:
+        """按对象身份找出 ``after`` 里新出现的项（插件可能直接 append 列表）。"""
+        seen = {id(item) for item in before}
+        return [item for item in after if id(item) not in seen]
+
+    def _record_addon_side_effects(self, addon_name: str,
+                                   menu_before: List[Any],
+                                   custom_before: List[Any],
+                                   source_before: List[Any]) -> None:
+        """记录本次载入新增的托盘项与汉化源，供单插件卸载时回收。
+
+        有些老插件不走 ``register_tray_item``，而是直接
+        ``MANAGER.menu_items.append(...)``；这里统一按对象身份做前后对比，
+        两种写法都能覆盖。记录在载入失败时同样生效，避免半初始化的插件
+        把菜单留在托盘里。
+        """
+        added = self._new_items(menu_before, self.menu_items)
+        added += self._new_items(custom_before, self.custom_tray_items)
+        if added:
+            self._addon_menu_items.setdefault(addon_name, []).extend(added)
+        sources = self._new_items(source_before, self.extend_translate_source)
+        if sources:
+            self._addon_translate_sources.setdefault(addon_name, []).extend(sources)
+
     def run_addon(self, addon_name: str, ADDON_ARG: Optional[Dict[str, Any]] = None) -> bool:
         """按依赖顺序载入单个插件：检查启用状态/依赖，再 exec 它的 scr.py。
 
@@ -555,12 +594,22 @@ class AddonManager:
             with open(scr_path, 'r', encoding='utf-8') as f:
                 addon_scr = f.read()
 
-            exec(compile(addon_scr, scr_path, 'exec'), module_globals)
+            menu_before = list(self.menu_items)
+            custom_before = list(self.custom_tray_items)
+            source_before = list(self.extend_translate_source)
+            set_current_owner(addon_name)
+            try:
+                exec(compile(addon_scr, scr_path, 'exec'), module_globals)
+            finally:
+                clear_current_owner()
+                self._record_addon_side_effects(
+                    addon_name, menu_before, custom_before, source_before)
 
             mod = ModuleType(f"__addon_{addon_name}__")
             mod.__dict__.update({k: v for k, v in module_globals.items() if not k.startswith('__')})
             mod.__file__ = scr_path
             self.loaded_modules[addon_name] = mod
+            self.dep_skipped.pop(addon_name, None)
 
             if not hasattr(self, 'gamestart_owners'):
                 self.gamestart_owners = {}
@@ -619,6 +668,21 @@ class AddonManager:
         for bucket in (self.del_funcs, self.enabled_funcs, self.disabled_funcs):
             bucket[:] = [x for x in bucket if x.get('name') != name]
         self.run_funcs.pop(name, None)
+
+        # 单插件重载时只回收这个插件自己的副作用；其他插件注册的菜单、
+        # 汉化源和命名空间原样保留。
+        menu_ids = {id(item) for item in self._addon_menu_items.pop(name, [])}
+        if menu_ids:
+            self.menu_items[:] = [
+                item for item in self.menu_items if id(item) not in menu_ids]
+            self.custom_tray_items[:] = [
+                item for item in self.custom_tray_items if id(item) not in menu_ids]
+        for source in self._addon_translate_sources.pop(name, []):
+            self.extend_translate_source[:] = [
+                item for item in self.extend_translate_source if item is not source]
+        self.namespaces.drop_owner(name)
+        self.dep_skipped.pop(name, None)
+        self._refresh_tray_menu()
         return mod is not None
 
     def unload_all_addons(self) -> None:
@@ -648,6 +712,8 @@ class AddonManager:
         self.namespaces.clear()
         self.dep_skipped.clear()
         self.run_funcs.clear()
+        self._addon_menu_items.clear()
+        self._addon_translate_sources.clear()
         self.clear_custom_tray_items()
 
     def reload_all_addons(self, ADDON_ARG: Optional[Dict[str, Any]] = None) -> bool:
@@ -661,17 +727,102 @@ class AddonManager:
         """
         print("开始重载插件...")
         try:
-            self.extend_translate_source.clear()
+            with self._reload_lock:
+                self.extend_translate_source.clear()
 
-            self.unload_all_addons()
-            self.scan_addons()
-            self.run_all_addon(ADDON_ARG)
+                self.unload_all_addons()
+                self.scan_addons()
+                self.run_all_addon(ADDON_ARG)
             print("插件重载完成")
             return True
         except Exception as e:
             print(f"插件重载失败: {e}")
             return False
-        
+
+    def _dependent_addons(self, addon_name: str) -> List[str]:
+        """找出直接或间接依赖 ``addon_name`` 的插件。
+
+        单插件重载时被依赖方也必须一起卸载重跑：使用方通常在载入时就把
+        命名空间对象存成局部变量，只换掉提供方会让它们继续拿着旧对象。
+
+        Args:
+            addon_name: 插件目录名。
+
+        Returns:
+            list[str]: 依赖它的插件名（不含自身），顺序不保证。
+        """
+        reverse: Dict[str, List[str]] = {name: [] for name in self.addon_names}
+        for name in self.addon_names:
+            for dep in self.get_addon_requires(name):
+                if dep in reverse:
+                    reverse[dep].append(name)
+
+        result: List[str] = []
+        seen = {addon_name}
+        stack = list(reverse.get(addon_name, []))
+        while stack:
+            current = stack.pop()
+            if current in seen:
+                continue
+            seen.add(current)
+            result.append(current)
+            stack.extend(reverse.get(current, []))
+        return result
+
+    def reload_addon(self, addon_name: str,
+                     ADDON_ARG: Optional[Dict[str, Any]] = None) -> bool:
+        """只重载一个插件及其依赖者，不碰无关插件。
+
+        改插件设置或开关时，全量重载会把所有插件卸载再跑一遍：无关插件的
+        线程、窗口和命名空间都会被无谓地打断。这里先算出受影响的集合
+        （目标 + 直接/间接依赖它的插件），按载入顺序卸载、再按顺序重新
+        载入；目标被禁用时，依赖它的插件也保持卸载状态并记录跳过原因。
+
+        Args:
+            addon_name: 插件目录名。
+            ADDON_ARG: 透传给 :meth:`run_addon` 的扩展参数。
+
+        Returns:
+            bool: 流程是否完成（插件自身载入失败仍返回 True，失败信息由
+            ``run_addon`` 打印）。
+        """
+        name = str(addon_name or '').strip()
+        if not name:
+            return False
+        args = ADDON_ARG if ADDON_ARG is not None else {}
+
+        with self._reload_lock:
+            self.scan_addons()
+            dependents = self._dependent_addons(name)
+            targets = [name] + dependents
+
+            order, _skipped = self.resolve_load_order()
+            rank = {item: index for index, item in enumerate(order)}
+            targets.sort(key=lambda item: rank.get(item, len(order) + 1))
+
+            for item in reversed(targets):
+                self.unload_addon(item)
+
+            info = self.get_addon_info(name) or {}
+            enabled = bool(info.get('permanent')) or bool(
+                (info.get('settings') or {}).get('enable', True))
+
+            if not enabled:
+                for item in dependents:
+                    self.dep_skipped[item] = f'依赖已禁用: {name}'
+
+            for item in targets:
+                if item != name and not enabled:
+                    continue
+                try:
+                    self.run_addon(item, args)
+                except Exception as exc:
+                    print(f"重载插件 {item} 时发生未捕获错误: {exc}")
+
+            self._sync_extend_translate_source()
+            self._refresh_tray_menu()
+            return True
+
     def add_addon(self, addon_path: str, addon_name: Optional[str] = None) -> bool:
         """把一个现成的插件目录复制进 ``addons/``。
 

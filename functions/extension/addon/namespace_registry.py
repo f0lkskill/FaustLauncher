@@ -23,7 +23,28 @@
       ``try/except`` 或 :meth:`NamespaceRegistry.has` 判断后优雅降级。
 """
 
+import threading
 from typing import Any, Dict, Iterator, List, Optional
+
+
+#: 当前正在执行 scr.py 的插件名。插件调 ``provide``/``expose`` 时据此记录
+#: 每个工具由谁注册，单插件重载时才能只摘掉自己的命名空间内容。
+_owner_local = threading.local()
+
+
+def set_current_owner(owner: str) -> None:
+    """标记当前线程正在载入哪个插件。"""
+    _owner_local.name = str(owner or '').strip() or None
+
+
+def clear_current_owner() -> None:
+    """清除当前线程的插件标记。"""
+    _owner_local.name = None
+
+
+def _current_owner() -> Optional[str]:
+    """取当前线程的插件标记；不在插件载入流程中时返回 None。"""
+    return getattr(_owner_local, 'name', None)
 
 
 class NamespaceMissing(AttributeError):
@@ -37,12 +58,14 @@ class Namespace:
     没有提供 ``setattr``/``__setitem__``，所以插件无法误改别人的工具。
     """
 
-    __slots__ = ('_name', '_items')
+    __slots__ = ('_name', '_items', '_owners')
 
     def __init__(self, name: str) -> None:
         """初始化对象状态。"""
         self._name = name
         self._items: Dict[str, Any] = {}
+        #: 每个工具最后是由哪个插件注册的，用于单插件重载时精确清理。
+        self._owners: Dict[str, str] = {}
 
     # ---------- 提供方接口 ----------
 
@@ -74,6 +97,11 @@ class Namespace:
         if key in self._items and self._items[key] is not value:
             print(f"[插件命名空间] {self._name} 的工具 {key} 被覆盖")
         self._items[key] = value
+        owner = _current_owner()
+        if owner:
+            self._owners[key] = owner
+        else:
+            self._owners.pop(key, None)
 
     # ---------- 使用方接口 ----------
 
@@ -152,6 +180,32 @@ class NamespaceRegistry:
     def drop(self, space: str) -> bool:
         """移除一个命名空间（插件卸载时清理用）。"""
         return self._spaces.pop(str(space), None) is not None
+
+    def drop_owner(self, owner: str) -> List[str]:
+        """摘掉某个插件注册的全部工具，返回因此被清空的命名空间名。
+
+        单插件重载只卸载目标插件，不能像全量重载那样 ``clear()``，否则会
+        把其他插件仍在使用的命名空间一起抹掉。这里按注册者精确删除；某个
+        命名空间若还有别人注册的工具就保留，只有彻底空了才移除。
+
+        Args:
+            owner: 插件目录名，与 :func:`set_current_owner` 写入的值一致。
+
+        Returns:
+            list[str]: 被完全移除的命名空间名。
+        """
+        owner = str(owner or '').strip()
+        if not owner:
+            return []
+        dropped: List[str] = []
+        for name, space in list(self._spaces.items()):
+            for key in [k for k, who in space._owners.items() if who == owner]:
+                space._items.pop(key, None)
+                space._owners.pop(key, None)
+            if not space._items:
+                self._spaces.pop(name, None)
+                dropped.append(name)
+        return dropped
 
     def clear(self) -> None:
         """清空全部命名空间（启动器重载插件时调用）。"""

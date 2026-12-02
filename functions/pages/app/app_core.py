@@ -94,6 +94,27 @@ class FaustLauncherCore:
         except Exception as e:
             print(f"重载插件时发生错误: {e}")
 
+    def _on_reload_addon(self, name):
+        """只重载指定插件及其依赖者。
+
+        Args:
+            name: 插件目录名。
+
+        Returns:
+            bool: 是否完成重载。
+        """
+        try:
+            ok = bool(self.addon_manager.reload_addon(name))
+            if hasattr(self, 'tray') and self.tray is not None: # type: ignore
+                try:
+                    self.tray.update_menu() # type: ignore
+                except Exception:
+                    pass
+            return ok
+        except Exception as e:
+            print(f"重载插件 {name} 时发生错误: {e}")
+            return False
+
     def setup_terminal_redirect(self):
         """setupterminalredirect相关处理。"""
         if self.terminal_text:

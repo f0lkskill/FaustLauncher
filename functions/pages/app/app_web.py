@@ -783,6 +783,10 @@ def _res_icon_uri(base_dir, name):
 _ADDON_RELOAD_STATE = {'running': False, 'pending': False, 'notify': False}
 _ADDON_RELOAD_LOCK = threading.Lock()
 
+#: 单插件重载的任务状态：把连续开关合并成一批，逐个只重载受影响的插件。
+_ADDON_ONE_RELOAD_STATE = {'running': False, 'names': set(), 'notify': False}
+_ADDON_ONE_RELOAD_LOCK = threading.Lock()
+
 
 def _res_icon_exists(base_dir, name):
     """是否有可用的图标文件（只看存在性，不读盘、不缩放）。"""
@@ -2912,6 +2916,57 @@ class AppApi:
 
         threading.Thread(target=_run, name="faust-addon-reload", daemon=True).start()
 
+    def _reload_addon_async(self, name, notify=True):
+        """后台只重载指定插件（及其依赖者），不打断无关插件。
+
+        连续快速切换多个插件时把名字合并进同一批，后台逐个调用
+        :meth:`AppCore._on_reload_addon`；不会像全量重载那样卸载所有插件。
+
+        Args:
+            name: 插件目录名。
+            notify: 完成后是否向前端推 ``__onResChanged`` 刷新列表。
+        """
+        name = str(name or '').strip()
+        if not name:
+            return
+        with _ADDON_ONE_RELOAD_LOCK:
+            _ADDON_ONE_RELOAD_STATE['names'].add(name)
+            _ADDON_ONE_RELOAD_STATE['notify'] = bool(
+                _ADDON_ONE_RELOAD_STATE['notify'] or notify)
+            if _ADDON_ONE_RELOAD_STATE['running']:
+                return
+            _ADDON_ONE_RELOAD_STATE['running'] = True
+
+        def _run():
+            """内部执行相关操作。"""
+            try:
+                while True:
+                    with _ADDON_ONE_RELOAD_LOCK:
+                        names = sorted(_ADDON_ONE_RELOAD_STATE['names'])
+                        _ADDON_ONE_RELOAD_STATE['names'] = set()
+                        want_notify = _ADDON_ONE_RELOAD_STATE['notify']
+                        _ADDON_ONE_RELOAD_STATE['notify'] = False
+                    for item in names:
+                        try:
+                            self.core._on_reload_addon(item)
+                        except Exception as e:
+                            print(f"重载插件 {item} 失败: {e}")
+                    if want_notify:
+                        try:
+                            self._notify_res_changed('addon')
+                        except Exception as e:
+                            print(f"重载插件后通知前端失败: {e}")
+                    with _ADDON_ONE_RELOAD_LOCK:
+                        if not _ADDON_ONE_RELOAD_STATE['names']:
+                            _ADDON_ONE_RELOAD_STATE['running'] = False
+                            return
+            except BaseException:
+                with _ADDON_ONE_RELOAD_LOCK:
+                    _ADDON_ONE_RELOAD_STATE['running'] = False
+                raise
+
+        threading.Thread(target=_run, name="faust-addon-reload-one", daemon=True).start()
+
     def _fire_addon_disabled(self, name):
         """内部fire插件disabled相关处理。"""
         try:
@@ -2934,7 +2989,8 @@ class AppApi:
             write_json(path, info, indent=4)
             if was_enabled and not bool(info['settings'].get('enable', True)):
                 self._fire_addon_disabled(name)
-            self._reload_addons_async()
+            # 只重载这个插件；改设置没有必要把所有插件都卸载重跑。
+            self._reload_addon_async(name)
             return {'error': None}
         except Exception as e:
             return {'error': str(e)}
@@ -2971,7 +3027,8 @@ class AppApi:
                 self._fire_addon_disabled(name)
             # 后端要真正卸载/重新加载插件（否则开关只是改了个 JSON 字段）。
             # notify=False: 前端那张卡片已经就地更新过，不再让列表整体重建。
-            self._reload_addons_async(notify=False)
+            # 只重载这个插件及其依赖者，其他插件保持运行。
+            self._reload_addon_async(name, notify=False)
             return {'error': None}
         except Exception as e:
             return {'error': str(e)}
