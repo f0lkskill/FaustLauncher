@@ -1066,6 +1066,10 @@ class AppApi:
         self._dl_lock = threading.Lock()
         self._dl_guis = {}
         self._dl_cancelled = set()
+        # 依赖详情（含图标 data URI）的内存缓存：详情弹窗反复打开时不必每次
+        # 重扫本地清单 / 遍历云端目录 / 读取图标文件。资源变更或云端刷新时清空。
+        self._dep_cache = {}
+        self._dep_cache_lock = threading.Lock()
         if start_services:
             self._start_user_sync()
             self._bind_skin_events()
@@ -2994,6 +2998,10 @@ class AppApi:
 
     def _notify_res_changed(self, kind, error=None):
         """内部通知reschanged。"""
+        cache = getattr(self, '_dep_cache', None)
+        if cache is not None:
+            with self._dep_cache_lock:
+                cache.clear()
         try:
             win = self.window_ref.get("win") if self.window_ref else None
             if win is None:
@@ -3268,7 +3276,7 @@ if %errorlevel% equ 0 (
         """内部获取cached列表。"""
         from functions.pages.app import page_loader as _pl
         if _pl._cloud_sync_cache.get(kind):
-            print(f"获取到 {kind} 云端资源缓存。")
+            # 命中内存缓存是常态，不要每次打开详情都刷一行日志。
             return _pl._cloud_sync_cache[kind]
         wt = self._get_web_trigger()
         print(f"初始化云端 {kind} 资源...")
@@ -3298,7 +3306,8 @@ if %errorlevel% equ 0 (
         Mod 可以依赖插件（例如 Mod 依赖一个面板插件），反之亦然。名字和目录名
         都可能不一致，按清单里的 ``name`` 反查。云端也同时查两份目录，取不到
         （没网、刚清过缓存、条目还没更新）时降级用本地信息，离线也能看清
-        依赖是什么。
+        依赖是什么。结果按依赖名做内存缓存（含图标 data URI），资源变更或
+        云端目录刷新后整体失效；反复打开详情不会重复扫描文件或访问网络。
 
         Args:
             name: 依赖项名字（清单里的 name 或目录名）。
@@ -3313,6 +3322,12 @@ if %errorlevel% equ 0 (
         want = str(name or '').strip()
         if not want:
             return {'ok': False, 'error': '缺少依赖名'}
+        cache = getattr(self, '_dep_cache', None)
+        if cache is not None:
+            with self._dep_cache_lock:
+                cached = cache.get(want)
+            if cached is not None:
+                return dict(cached)
         result = {
             'ok': True, 'name': want, 'dir': want, 'desc': '', 'version': '',
             'author': '', 'author_links': [], 'icon': '', 'source': 'none',
@@ -3370,6 +3385,9 @@ if %errorlevel% equ 0 (
         except Exception as e:
             print(f"读取云端依赖目录失败（依赖 {want} 降级用本地信息）: {e}")
 
+        if cache is not None:
+            with self._dep_cache_lock:
+                cache[want] = dict(result)
         return result
 
     def get_mod_dep(self, name):
@@ -3894,6 +3912,10 @@ if %errorlevel% equ 0 (
             kinds = ['addon', 'mod'] if kind in ('both', None, '') else [str(kind)]
             for k in kinds:
                 _pl._cloud_sync_cache[k] = None
+            cache = getattr(self, '_dep_cache', None)
+            if cache is not None:
+                with self._dep_cache_lock:
+                    cache.clear()
             memo_clear()
             wt = self._get_web_trigger()
             counts = {}
