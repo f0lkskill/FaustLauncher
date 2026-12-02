@@ -957,7 +957,47 @@ class AddonManager:
         except Exception as e:
             print(f"删除插件失败: {e}")
             return False
-        
+
+    def delete_addon(self, addon_name: str) -> bool:
+        """卸载插件后删除目录，不触发全量重载。
+
+        已载入的插件先走它自己的 ``on_unload``（清理钩子、线程、命名空间、
+        菜单等），然后直接删目录；没有载入的插件才回退到删除回调收集。
+        删除只改变一个插件，其他插件不需要被卸载重跑。
+
+        Args:
+            addon_name: 插件目录名。
+
+        Returns:
+            bool: 目录是否成功删除。
+        """
+        name = str(addon_name or '').strip()
+        if not name:
+            return False
+
+        if name in self.loaded_modules:
+            self.unload_addon(name)
+        else:
+            ran = self._run_del_funcs(name, self.del_funcs)
+            if not ran:
+                scratch = self.collect_addon_callbacks(name)
+                if scratch.del_funcs:
+                    self._run_del_funcs(name, scratch.del_funcs)
+
+        addon_path = self.get_addon_path(name)
+        if not addon_path:
+            print(f"插件 {name} 不存在")
+            return False
+        try:
+            import shutil
+            shutil.rmtree(addon_path)
+            self.scan_addons()
+            print(f"插件 {name} 删除成功")
+            return True
+        except Exception as e:
+            print(f"删除插件失败: {e}")
+            return False
+
     def ensure_required(self) -> Dict[str, Dict[str, Any]]:
         """补齐必需插件；下载器还没注入时只是记录缺失原因。
 

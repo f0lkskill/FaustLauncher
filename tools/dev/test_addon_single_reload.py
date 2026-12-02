@@ -87,6 +87,17 @@ class SingleAddonReloadTest(unittest.TestCase):
         self.assertEqual(
             self._events(), ['unload:C', 'unload:A', 'load:A', 'load:C'])
 
+    def test_delete_addon_only_unloads_target(self):
+        self._load_all()
+        self._reset()
+        self.assertTrue(self.manager.delete_addon('A'))
+        self.assertEqual(self._events(), ['unload:A'])
+        self.assertFalse((self.addons / 'A').exists())
+        self.assertNotIn('A', self.manager.loaded_modules)
+        self.assertFalse(self.manager.namespaces.has('a_ns'))
+        for name in ('B', 'C', 'D'):
+            self.assertIn(name, self.manager.loaded_modules)
+
     def test_disable_removes_own_side_effects_and_keeps_others(self):
         self._load_all()
         self.assertTrue(self.manager.namespaces.has('a_ns'))

@@ -3121,7 +3121,10 @@ class AppApi:
             return []
 
     def delete_addon(self, name):
-        """删除插件：先释放目录占用，再走管理器删除并重载。
+        """删除插件：先释放目录占用、执行卸载，再删目录。
+
+        删除只影响这一个插件，不再触发全量重载；前端删除后会自己刷新
+        资源列表，其他插件保持运行。
 
         Returns:
             dict: ``{'error': str|None}``；目录仍被占用时给出明确错误。
@@ -3133,7 +3136,10 @@ class AppApi:
             self._release_addon_dir(name)
             am = getattr(self.core, 'addon_manager', None)
             ok = False
-            if am is not None and hasattr(am, 'remove_addon'):
+            if am is not None and hasattr(am, 'delete_addon'):
+                ok = bool(am.delete_addon(str(name)))
+            elif am is not None and hasattr(am, 'remove_addon'):
+                # 兼容旧管理器：至少还是只删目录，不再重载全部插件。
                 ok = bool(am.remove_addon(str(name)))
             else:
                 import os, shutil
@@ -3151,7 +3157,6 @@ class AppApi:
                     ok = True
             if not ok:
                 return {'error': f'插件 {name} 删除失败，目录仍被占用'}
-            self._reload_addons_async()
             return {'error': None}
         except Exception as e:
             return {'error': str(e)}
@@ -3592,7 +3597,12 @@ if %errorlevel% equ 0 (
             finally:
                 self._dl_release(gui)
         if kind == 'addon' and reload_addons:
-            self._reload_addons_async(notify=False)
+            # 只重载新插件，并连带重载依赖它的插件；不再全量卸载重跑。
+            reload_one = getattr(self, '_reload_addon_async', None)
+            if reload_one is not None:
+                reload_one(name, notify=False)
+            else:
+                self._reload_addons_async(notify=False)
         log(f'{name} 安装完成')
         return True
 
