@@ -75,17 +75,28 @@ def save_info(name, data) -> dict:
                 authors = {uname: str(ui.get("profile_url") or "").strip()}
         except Exception:
             authors = {}
-    info = {
+    # 只覆盖界面里可编辑的字段, 其余字段（requires/tags/permanent/provides 等）
+    # 必须从现有清单继承：之前这里重建整个字典，在 YisangMirrorFlow 里改一次
+    # “信息”就会把依赖声明抹掉，发布后启动器下载时不会补依赖。
+    _, existing = core.package_info(name)
+    info = dict(existing) if isinstance(existing, dict) else {}
+    info.update({
         "name": (str(data.get("name") or name)).strip() or name,
         "desc": str(data.get("desc") or "").strip(),
         "version": str(data.get("version") or "0.0.1").strip() or "0.0.1",
         "authors": authors,
-    }
+    })
+    settings = dict(info.get("settings") or {})
+    settings["enable"] = True
+    info["settings"] = settings
+    if "requires" in data:
+        requires = data.get("requires")
+        if isinstance(requires, str):
+            requires = [requires]
+        info["requires"] = [str(x).strip() for x in (requires or []) if str(x).strip()]
     if kind == "addon":
-        info["settings"] = {"enable": True}
         info_file = core.INFO_ADDON_NAME
     else:
-        info["settings"] = {"enable": True}
         info["single_file"] = True
         info["file_names"] = core.scan_load_files(name)
         info_file = core.INFO_MOD_NAME

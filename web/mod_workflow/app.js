@@ -628,6 +628,8 @@
       $("info-name").value = (r.info && r.info.name) || "";
       $("info-desc").value = (r.info && r.info.desc) || "";
       $("info-version").value = (r.info && r.info.version) || "0.0.1";
+      $("info-requires").value = (r.info && Array.isArray(r.info.requires))
+        ? r.info.requires.join(", ") : "";
 
       authorsMap = {};
       var authors = (r.info && r.info.authors) || {};
@@ -661,6 +663,8 @@
       name: $("info-name").value.trim(),
       desc: $("info-desc").value.trim(),
       version: $("info-version").value.trim() || "0.0.1",
+      requires: String($("info-requires").value || "").split(/[,，、]/)
+        .map(function (s) { return s.trim(); }).filter(Boolean),
       authors: authorsMap,
       icon_path: infoCtx.iconPath || ""
     };

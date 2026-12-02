@@ -4,7 +4,7 @@
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>YisangMirrorFlow</title>
-<link rel="stylesheet" href="style.css">
+<link rel="stylesheet" href="style.css?v=2">
 </head>
 <body>
 <div class="wf-app">
@@ -121,6 +121,11 @@
         <input id="info-version" type="text" placeholder="0.0.1">
       </div>
       <div class="info-field">
+        <label>依赖</label>
+        <input id="info-requires" type="text" placeholder="逗号分隔，如 WarpHook, PaneLib">
+        <div class="info-subhint">发布后启动器会先下载这里的依赖，再安装本资源。</div>
+      </div>
+      <div class="info-field">
         <label>作者</label>
         <div id="info-authors" class="author-list"></div>
         <button class="btn-add-author" id="info-add-author" type="button">+ 添加作者</button>
@@ -187,6 +192,6 @@
 
 <div class="wf-toast" id="wf-toast" hidden></div>
 
-<script src="app.js"></script>
+<script src="app.js?v=2"></script>
 </body>
 </html>

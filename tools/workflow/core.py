@@ -332,13 +332,13 @@ def create_package(name, kind="mod") -> dict:
             (path / "scr.py").write_text(ADDON_SCR_TEMPLATE, encoding="utf-8")
             _write_json(path / INFO_ADDON_NAME, {
                 "name": candidate, "desc": "", "version": "0.0.1",
-                "authors": {}, "settings": {"enable": True},
+                "authors": {}, "settings": {"enable": True}, "requires": [],
             })
         else:
             # 创建 Mod 包即写入初始 mod_info.json（后续“信息”里再补全）
             _write_json(path / INFO_MOD_NAME, {
                 "name": candidate, "desc": "", "version": "0.0.1",
-                "authors": {}, "settings": {"enable": True},
+                "authors": {}, "settings": {"enable": True}, "requires": [],
                 "single_file": True, "file_names": [],
             })
     except OSError:

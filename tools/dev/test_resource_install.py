@@ -343,5 +343,39 @@ class ResourceInstallTest(unittest.TestCase):
                 self.assertEqual(self.downloads[-2:], [(name, 'lib'), ('Mod', 'main')])
 
 
+class WorkflowInfoTest(unittest.TestCase):
+    def test_save_info_preserves_dependency_declaration(self):
+        workflow_dir = str(ROOT / 'tools/workflow')
+        sys.path.insert(0, workflow_dir)
+        sys.path.insert(0, str(ROOT))
+        self.addCleanup(sys.path.remove, str(ROOT))
+        self.addCleanup(sys.path.remove, workflow_dir)
+        import core
+        import package_publish
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp) / 'Demo'
+            pkg.mkdir()
+            (pkg / 'icon.png').write_bytes(b'\x89PNG\r\n\x1a\n')
+            info_file = pkg / 'mod_info.json'
+            info_file.write_text(json.dumps({
+                'name': 'Demo', 'desc': 'old', 'version': '0.0.1', 'authors': {},
+                'settings': {'enable': True}, 'requires': ['WarpHook', 'PaneLib'],
+                'tags': ['test'], 'single_file': True, 'file_names': [],
+            }, ensure_ascii=False), encoding='utf-8')
+            with patch.object(core, 'package_dir', lambda name: pkg), \
+                    patch.object(core, 'package_kind', lambda name: 'mod'), \
+                    patch.object(core, 'package_info',
+                                 lambda name: ('mod', read_json(info_file))):
+                result = package_publish.save_info('Demo', {
+                    'name': 'Demo', 'desc': 'new', 'version': '0.0.2', 'authors': {},
+                })
+            self.assertTrue(result['ok'])
+            saved = read_json(info_file)
+            self.assertEqual(saved['requires'], ['WarpHook', 'PaneLib'])
+            self.assertEqual(saved['tags'], ['test'])
+            self.assertEqual(saved['version'], '0.0.2')
+
+
 if __name__ == '__main__':
     unittest.main()

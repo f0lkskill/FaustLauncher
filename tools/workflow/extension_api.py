@@ -66,6 +66,9 @@ class ExtensionToolsMixin:
                     "desc": str(info.get("desc") or ""),
                     "version": str(info.get("version") or ""),
                     "authors": info.get("authors") or {},
+                    "requires": [str(x).strip() for x in (
+                        [info.get("requires")] if isinstance(info.get("requires"), str)
+                        else (info.get("requires") or [])) if str(x).strip()],
                 },
                 "icon": core.package_icon_uri(name),
                 "load_files": core.scan_load_files(name),
