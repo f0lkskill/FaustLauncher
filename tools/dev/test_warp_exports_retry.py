@@ -58,6 +58,15 @@ class ExportRetryTests(unittest.TestCase):
     def get(self, refresh=False):
         return self.ns['resolve_exports'](refresh)
 
+    def test_missing_game_path_is_silent_and_retries_after_config(self):
+        self.settings['game_path'] = ''
+        self.assertEqual(self.get(), {})
+        self.assertEqual(self.calls, [])
+        self.assertEqual(self.logs, [])
+        self.settings['game_path'] = str(self.directory)
+        self.assertEqual(self.get(), self.response['mapping'])
+        self.assertEqual(len(self.calls), 1)
+
     def test_failure_recovers_after_backoff_and_logs_are_throttled(self):
         self.response = {'ok': False, 'mapping': {}, 'reason': 'zero refs'}
         self.assertEqual(self.get(), {})

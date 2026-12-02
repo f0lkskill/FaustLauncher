@@ -801,7 +801,9 @@ def resolve_exports(refresh=False):
             from functions.base import il2cpp_exports as ix
 
             if not directory:
-                raise ValueError("设置里没有游戏路径")
+                # 首次运行还没设置游戏路径，属于正常状态，不算错误；
+                # 配好路径后 identity 变化，这里会自然重试。
+                return {}
             result = ix.resolve(directory, refresh=refresh, names_path=names_table())
             # 扫描期间更新/切换文件时，旧结果不可绑定到新身份。
             if _exports_identity()[1] != identity:
