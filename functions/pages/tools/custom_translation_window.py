@@ -420,7 +420,6 @@ class TranslationEngine:
         os.makedirs(self.lang_dir, exist_ok=True)
         self._layers = None
         self._layer_files = {}
-        self._broken_layers = set()
         #: 最近一次写盘失败原因；保存接口据此返回失败，避免提示“已写入”
         #: 但文件其实没变。
         self._last_persist_error = None
@@ -500,7 +499,6 @@ class TranslationEngine:
         """内部加载layers。"""
         self._layers = {}
         self._layer_files = {}
-        self._broken_layers.clear()
         try:
             if not os.path.isdir(self.lang_dir):
                 return
@@ -514,8 +512,7 @@ class TranslationEngine:
                 try:
                     text, _meta = _read_text(path)
                     if not text.strip():
-                        # 空文件通常是上次保存被中断留下的，按空记录处理，
-                        # 允许这次保存把它恢复正常，而不是永久拒绝写回。
+                        # 空文件通常是上次保存被中断留下的，按空记录加载。
                         print(f"[CustomLocale] 图层文件 {fname} 为空，按空记录加载")
                         self._layers[marker] = {}
                         continue
@@ -526,9 +523,9 @@ class TranslationEngine:
                         print(f"[CustomLocale] 跳过非对象图层文件: {fname}")
                         self._layers[marker] = {}
                 except Exception as e:
-                    # 解析失败时记住这个层：后续保存不能把原文件覆盖成空对象。
-                    print(f"[CustomLocale] 解析图层文件失败 {fname}: {e}")
-                    self._broken_layers.add(marker)
+                    # changes.json 是工具生成的，坏了就从空记录重建，
+                    # 不阻塞后续保存。
+                    print(f"[CustomLocale] 解析图层文件失败 {fname}，按空记录加载: {e}")
                     self._layers[marker] = {}
             for m in list(self._state.keys()):
                 if m not in self._layer_files:
@@ -554,26 +551,9 @@ class TranslationEngine:
             marker: 图层标记，空串表示默认的 ``changes.json``。
 
         Returns:
-            bool: 是否成功写回；源文件解析失败或写盘失败时返回 False。
+            bool: 是否成功写回；写盘失败时返回 False。
         """
         path = self._layer_path(marker)
-        if marker in self._broken_layers:
-            # 源文件读不懂时绝不覆盖，避免把用户的补丁写成空对象。
-            # 但磁盘文件如果已经是空的（上次写入被中断），没有数据可保护，
-            # 应允许本次保存把它恢复成正常 JSON。
-            blank = not os.path.exists(path)
-            if not blank:
-                try:
-                    text, _meta = _read_text(path)
-                    blank = not text.strip()
-                except Exception:
-                    blank = False
-            if not blank:
-                self._last_persist_error = f"图层 {marker or '默认'} 源文件解析失败，已跳过写回"
-                print(f"[CustomLocale] {self._last_persist_error}")
-                return False
-            self._broken_layers.discard(marker)
-            print(f"[CustomLocale] 图层 {marker or '默认'} 磁盘文件为空，按空记录恢复写回")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         data = self._layers.get(marker, {})
         tmp_path = path + ".tmp"

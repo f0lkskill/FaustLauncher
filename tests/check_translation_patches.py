@@ -168,7 +168,7 @@ class TranslationPatchTest(unittest.TestCase):
         self.assertEqual(self.open().modified_data,
                          {"action": "new", "changes": {"text": "after"}})
 
-    def test_bom_changes_file_loads_and_broken_file_is_not_overwritten(self):
+    def test_bom_changes_file_loads_and_broken_file_is_rebuilt(self):
         source = self.lang / "Demo.json"
         source.write_text(json.dumps({"dataList": [{"text": "A"}, {"text": "B"}]}),
                           encoding="utf-8")
@@ -180,13 +180,15 @@ class TranslationPatchTest(unittest.TestCase):
         self.assertTrue(engine.open_file("Demo.json")["ok"])
         self.assertEqual(engine.modified_data["dataList"][1]["text"], "B2")
 
-        # 真正损坏的文件不能被保存覆盖成空对象。
+        # changes.json 是工具生成的文件，损坏时按空记录加载并由保存重建，
+        # 不再永久拒绝写回。
         (self.lang / "changes.json").write_text("{oops", encoding="utf-8")
         broken = TranslationEngine(str(self.lang))
-        before = (self.lang / "changes.json").read_text(encoding="utf-8")
+        self.assertEqual(broken._layers.get(""), {})
         broken.open_file("Demo.json")
-        broken.compute_and_save()
-        self.assertEqual((self.lang / "changes.json").read_text(encoding="utf-8"), before)
+        self.assertTrue(broken.compute_and_save()["ok"])
+        self.assertEqual(
+            json.loads((self.lang / "changes.json").read_text(encoding="utf-8")), {})
 
     def test_game_patch_handles_mixed_id_and_null_placeholders(self):
         original = [{"id": 1, "text": "A"}, {"id": 2, "text": "B"}]
@@ -248,22 +250,16 @@ class TranslationPatchTest(unittest.TestCase):
     def test_empty_layer_file_loads_as_empty_and_can_be_saved(self):
         (self.lang / "changes.json").write_text("", encoding="utf-8")
         editor = self.open({"title": "a"})
-        self.assertNotIn("", editor._broken_layers)
         self.assertTrue(editor.set_value("root/title", "b")["ok"])
         self.assertTrue(editor.compute_and_save()["ok"])
         self.assertEqual(self.patch(), {"title": "b"})
 
-    def test_corrupt_layer_allows_recovery_only_after_file_becomes_empty(self):
+    def test_corrupt_layer_is_rebuilt_instead_of_blocking_save(self):
+        (self.lang / "changes.json").write_text("{oops", encoding="utf-8")
         editor = self.open({"title": "a"})
-        changes = self.lang / "changes.json"
-        changes.write_text("{oops", encoding="utf-8")
-        editor._broken_layers.add("")
-        self.assertFalse(editor._persist_layer(""))
-        self.assertIn("解析失败", editor._last_persist_error)
-        changes.write_text("", encoding="utf-8")
-        self.assertTrue(editor._persist_layer(""))
-        self.assertNotIn("", editor._broken_layers)
-        self.assertEqual(json.loads(changes.read_text(encoding="utf-8")), {})
+        self.assertTrue(editor.set_value("root/title", "b")["ok"])
+        self.assertTrue(editor.compute_and_save()["ok"])
+        self.assertEqual(self.patch(), {"title": "b"})
 
 
 if __name__ == "__main__":
