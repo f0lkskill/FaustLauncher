@@ -209,6 +209,18 @@ class TranslationPatchTest(unittest.TestCase):
         self.assertEqual(apply_color_gradient_custom("A", "#123456", "#ffffff", 2),
                          "<color=#123456>A</color>")
 
+    def test_persist_layer_replaces_atomically_and_leaves_no_temp(self):
+        editor = self.open({"title": "a"})
+        self.assertTrue(editor._persist_layer(""))
+        self.assertEqual(json.loads((self.lang / "changes.json").read_text(encoding="utf-8")), {})
+        self.assertFalse((self.lang / "changes.json.tmp").exists())
+
+    def test_save_without_edits_reports_zero_clearly(self):
+        editor = self.open({"title": "a"})
+        result = editor.compute_and_save()
+        self.assertEqual(result["count"], 0)
+        self.assertIn("没有需要写入", result["msg"])
+
 
 if __name__ == "__main__":
     unittest.main()

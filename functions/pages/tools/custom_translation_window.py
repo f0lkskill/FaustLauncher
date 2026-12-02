@@ -532,8 +532,19 @@ class TranslationEngine:
         fname = "changes.json" if marker == "" else f"changes_{marker}.json"
         return os.path.join(self.lang_dir, fname)
 
-    def _persist_layer(self, marker: str):
-        """内部persistlayer相关处理。"""
+    def _persist_layer(self, marker: str) -> bool:
+        """把修改记录层写回磁盘，返回是否成功。
+
+        先写同目录临时文件再 ``os.replace`` 原子替换：游戏启动或另一个窗口
+        恰好在读 ``changes.json`` 时，不能看到被截断的空文件（否则补丁加载
+        会报 ``Expecting value: line 1 column 1``）。
+
+        Args:
+            marker: 图层标记，空串表示默认的 ``changes.json``。
+
+        Returns:
+            bool: 是否成功写回；源文件解析失败或写盘失败时返回 False。
+        """
         if marker in self._broken_layers:
             # 源文件读不懂时绝不覆盖，避免把用户的补丁写成空对象。
             print(f"[CustomLocale] 图层 {marker or '默认'} 解析失败，已跳过写回")
@@ -541,8 +552,21 @@ class TranslationEngine:
         path = self._layer_path(marker)
         os.makedirs(os.path.dirname(path), exist_ok=True)
         data = self._layers.get(marker, {})
-        with open(path, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=4)
+        tmp_path = path + ".tmp"
+        try:
+            with open(tmp_path, "w", encoding="utf-8") as f:
+                json.dump(data, f, ensure_ascii=False, indent=4)
+                f.flush()
+                os.fsync(f.fileno())
+            os.replace(tmp_path, path)
+            return True
+        except Exception as e:  # noqa: BLE001 - 写盘失败要反馈给调用方
+            try:
+                os.remove(tmp_path)
+            except OSError:
+                pass
+            print(f"[CustomLocale] 写回图层 {marker or '默认'} 失败: {e}")
+            return False
 
     def _persist_all_layers(self):
         """内部persist全部layers相关处理。"""
@@ -1024,6 +1048,10 @@ class TranslationEngine:
         self._remerge_current()
         self.saved_view = _deep_copy(self.modified_data)
         name = self._layer_name(self._active)
+        if n <= 0:
+            return {"ok": True,
+                    "msg": "没有需要写入的修改（当前文件与修改记录一致）",
+                    "count": 0}
         return {"ok": True,
                 "msg": f"已写入编辑目标 {name} ({n} 处修改)", "count": n}
 
@@ -1035,6 +1063,10 @@ class TranslationEngine:
         self._remerge_current()
         self.saved_view = _deep_copy(self.modified_data)
         name = self._layer_name(self._active)
+        if n <= 0:
+            return {"ok": True,
+                    "msg": "没有需要写入的修改（当前文件与修改记录一致）",
+                    "count": 0}
         return {"ok": True,
                 "msg": f"已写入编辑目标 {name} ({n} 处修改)"}
 

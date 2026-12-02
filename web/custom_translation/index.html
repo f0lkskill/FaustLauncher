@@ -1224,6 +1224,12 @@ async function saveCurrent() {
     const btn = $("btn-save");
     btn.disabled = true;
     try {
+        // JSON 模式下图里是可直接编辑的文本，先应用再保存；
+        // 否则文本框里的修改根本没进后端，保存会显示 0 处修改。
+        if (state.mode === "json") {
+            const applied = await api.apply_raw_json($("json-text").value);
+            if (!applied.ok) { showToast(applied.msg, true); return; }
+        }
         const r = await api.compute_and_save();
         if (r.ok) {
             showToast(r.msg);
