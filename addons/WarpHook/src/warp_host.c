@@ -3,6 +3,7 @@
  * 由 warp_host.c 拆分而来（原第 1128-1241 行）。
  */
 #include "warp_internal.h"
+#include "warp_overlay.h"
 
 /* 进程正在退出（由 DllMain 的 DETACH 置位）。这时控制线程只许安静退出，
  * 绝不能再碰 MinHook —— 见 warp_thread 末尾的说明。 */
@@ -142,12 +143,14 @@ void warp_start(void)
     g_thread = CreateThread(NULL, 0, warp_thread, NULL, 0, NULL);
     if (g_thread)
         CloseHandle(g_thread);
+    warp_overlay_start();
 }
 
 void warp_stop_cleanup(void)
 {
     /* 先立退出标记，再叫醒线程：控制线程看到标记就直接 return。 */
     g_detaching = 1;
+    warp_overlay_stop();
     if (g_stop)
         SetEvent(g_stop);
     /* Called under loader lock: never wait or unmap the shared view here.
