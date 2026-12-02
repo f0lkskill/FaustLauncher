@@ -55,11 +55,34 @@ function isActiveDownload(t) {
   return t.status === 'waiting' || t.status === 'downloading';
 }
 
-function addDownloadTask({ name, kind, icon, key = name }) {
+// 同一个任务可能被依赖链重复请求（A 和 B 都依赖 C），用同一个 Promise 等它结束。
+const downloadWaiters = new Map();
+
+function downloadWaiter(kind, key) {
+  const k = kind + ':' + key;
+  let waiter = downloadWaiters.get(k);
+  if (!waiter) {
+    let resolve;
+    const promise = new Promise(r => { resolve = r; });
+    waiter = { promise, resolve };
+    downloadWaiters.set(k, waiter);
+  }
+  return waiter;
+}
+
+function settleDownloadWaiter(task, ok) {
+  const k = task.kind + ':' + task.key;
+  const waiter = downloadWaiters.get(k);
+  if (!waiter) return;
+  downloadWaiters.delete(k);
+  waiter.resolve(!!ok);
+}
+
+function addDownloadTask({ name, kind, icon, key = name, dependency = false }) {
   const idx = downloadTasks.findIndex(t => t.kind === kind && t.key === key);
   if (idx >= 0 && isActiveDownload(downloadTasks[idx])) return null;
   const task = { id: downloadSession + '-' + (++nextDownloadId), name, kind, key, icon: icon || PROJECT_ICON,
-    iconUri: null, status: 'waiting', percent: 0, downloaded: 0, total: 0, speed: 0 };
+    dependency, iconUri: null, status: 'waiting', percent: 0, downloaded: 0, total: 0, speed: 0 };
   if (idx >= 0) downloadTasks.splice(idx, 1, task);
   else downloadTasks.push(task);
   renderDownloadDrawer();
@@ -105,6 +128,7 @@ function failDownloadTask(t, text) {
   if (!isActiveDownload(t)) return;
   t.status = 'error';
   t.error = text;
+  settleDownloadWaiter(t, false);
   renderDownloadDrawer();
   updateFabVisibility();
 }
@@ -114,7 +138,8 @@ function completeDownloadTask(t) {
   t.status = 'done';
   t.percent = 100;
   if (t.kind !== 'skin') markItemDownloaded(t.kind, t.name);
-  toastTop(t.name + ' 下载完成', 'success');
+  toastTop((t.dependency ? '依赖 ' : '') + t.name + ' 下载完成', 'success');
+  settleDownloadWaiter(t, true);
   renderDownloadDrawer();
   updateFabVisibility();
   setTimeout(() => removeDownloadTask(t.id, true), 300);
@@ -134,6 +159,7 @@ function handleDownloadEvent(event, data) {
   else if (event === 'failed') failDownloadTask(t, String(data.text || '下载失败'));
   else if (event === 'completed') completeDownloadTask(t);
   else if (event === 'cancelled') {
+    settleDownloadWaiter(t, false);
     removeDownloadTask(t.id, false);
     toastTop('已取消下载：' + t.name, 'info');
   }
@@ -160,6 +186,9 @@ async function cancelDownload(id) {
 function removeDownloadTask(id, animate) {
   const idx = downloadTasks.findIndex(t => t.id === id);
   if (idx < 0) return;
+  if (animate && isActiveDownload(downloadTasks[idx])) {
+    settleDownloadWaiter(downloadTasks[idx], false);
+  }
   const row = downloadTaskRow(id);
   if (animate && row) {
     row.classList.add('leaving');
@@ -211,8 +240,8 @@ function renderDownloadDrawer() {
     const iconAttrs = needResolve
       ? ' data-icon-url="' + esc(t.icon) + '" data-icon-name="' + esc(t.name) + '" data-icon-task="' + esc(t.id) + '"'
       : '';
-    // 皮肤任务运行期间不能取消，结束后可以关闭。
-    const canCancel = t.kind !== 'skin' || !isActiveDownload(t);
+    // 皮肤任务运行期间不能取消；依赖是父任务自动排队的，也不单独取消。
+    const canCancel = !t.dependency && (t.kind !== 'skin' || !isActiveDownload(t));
     row.innerHTML =
       '<img class="dl-icon" src="' + esc(iconSrc) + '"' + iconAttrs +
         ' onerror="this.src=\'' + PROJECT_ICON + '\'">' +
@@ -245,24 +274,98 @@ function renderDownloadDrawer() {
   });
 }
 
-function startDownloadItem(kind, item) {
-  const url = item.dowload_url || item.download_url || item.url;
-  if (!url) { toast('下载链接无效', 'error'); return; }
-  if (!api) { toast('浏览器预览模式', 'warn'); return; }
+function itemRequires(item) {
+  let raw = item && item.requires;
+  if (!raw) return [];
+  if (typeof raw === 'string') raw = raw.split(',');
+  if (!Array.isArray(raw)) return [];
+  return [...new Set(raw.map(x => String(x || '').trim()).filter(Boolean))];
+}
+
+function itemDownloadUrl(item) {
+  return item && (item.dowload_url || item.download_url || item.url);
+}
+
+// 依赖条目也来自云端列表；资源页直接点下载时下载中心列表可能还没加载。
+async function ensureCloudLists() {
+  if (!api) return;
+  const jobs = [];
+  if (!dcAddonItems.length) jobs.push(api.get_addon_list().then(r => {
+    dcAddonItems = (r.pages || []).flat().filter(Boolean);
+  }).catch(() => {}));
+  if (!dcModItems.length) jobs.push(api.get_mod_list().then(r => {
+    dcModItems = (r.pages || []).flat().filter(Boolean);
+  }).catch(() => {}));
+  if (jobs.length) await Promise.all(jobs);
+}
+
+function findDependencyItem(kind, name) {
+  const same = (kind === 'addon' ? dcAddonItems : dcModItems)
+    .find(x => x && String(x.name || '') === name);
+  if (same) return { kind, item: same };
+  const otherKind = kind === 'addon' ? 'mod' : 'addon';
+  const other = (otherKind === 'addon' ? dcAddonItems : dcModItems)
+    .find(x => x && String(x.name || '') === name);
+  return other ? { kind: otherKind, item: other } : null;
+}
+
+// 依赖走和普通下载完全相同的入口：先挂一条 waiting 任务，下载依赖后再下本体。
+async function startItemDependencies(kind, item, task, chain) {
+  const deps = itemRequires(item);
+  if (!deps.length) return true;
+  await ensureCloudLists();
+  for (const dep of deps) {
+    const depKey = kind + ':' + dep;
+    if (chain.includes(depKey)) continue;   // 循环依赖交给后端日志处理
+    const found = findDependencyItem(kind, dep);
+    if (!found || !itemDownloadUrl(found.item)) {
+      // 云端暂时取不到条目时交给后端现有递归逻辑兜底。
+      continue;
+    }
+    let installed = false;
+    try {
+      installed = !!(await api.check_item_downloaded(found.kind, dep)).downloaded;
+    } catch (e) { /* 查不到就当没装，后端还会再判断一次 */ }
+    if (installed) continue;
+    if (task) updateDownloadTask(task, { text: '等待依赖 ' + dep + '…' });
+    const ok = await startDownloadItem(found.kind, found.item, {
+      dependency: true, chain,
+    });
+    if (!ok) return false;
+  }
+  return true;
+}
+
+async function startDownloadItem(kind, item, opts = {}) {
+  const url = itemDownloadUrl(item);
+  if (!url) { toast('下载链接无效', 'error'); return false; }
+  if (!api) { toast('浏览器预览模式', 'warn'); return false; }
   const name = item.name || 'unknown';
-  const task = addDownloadTask({ name, kind, icon: item.icon_url });
-  if (!task) return;
+  const chain = Array.isArray(opts.chain) ? opts.chain : [];
+  const waiter = downloadWaiter(kind, name);
+  const task = addDownloadTask({ name, kind, icon: item.icon_url,
+    dependency: !!opts.dependency });
+  if (!task) return waiter.promise;
   item.download_count = (Number(item.download_count) || 0) + 1;
   updateDownloadCountDisplay(kind, name, item.download_count);
   toggleDrawer(true);
+  // 依赖和本体都算一次真实下载，复用同一个计数接口。
   api.increase_download_count(kind, name).catch(() => {});
-  const download = kind === 'addon' ? api.download_addon : api.download_mod;
-  download.call(api, name, url, item.local_dir || null, task.id).then(accepted => {
+  try {
+    if (!await startItemDependencies(kind, item, task,
+                                     [...chain, kind + ':' + name])) {
+      failDownloadTask(task, '依赖安装失败');
+      return false;
+    }
+    if (!isActiveDownload(task)) return false;   // 等依赖期间被取消/移除
+    const download = kind === 'addon' ? api.download_addon : api.download_mod;
+    const accepted = await download.call(api, name, url, item.local_dir || null, task.id);
     if (!accepted) failDownloadTask(task, '无法启动下载');
-  }).catch(e => {
+  } catch (e) {
     toast('下载失败: ' + e, 'error');
     failDownloadTask(task, String(e));
-  });
+  }
+  return waiter.promise;
 }
 
 function startSkinDownload(skin) {
