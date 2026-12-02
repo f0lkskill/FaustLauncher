@@ -575,25 +575,13 @@ function resStateHtml(enabled) {
 }
 
 
-// 设置字段渲染 (bool→开关, number→数字框, 其余→文本框); enable 标签译为"启用"
-// 例外: enable 是"启用/禁用这个资源"本身, 统一用与卡片一致的电源按钮, 不再用滑动开关
+// 设置字段渲染 (bool→开关, number→数字框, 其余→文本框)。
+// 启用/禁用是例外项：完全由外部资源卡片/标题状态控制，详情里不渲染。
 function renderSettingsFields(settings, opts) {
-  const permanent = !!(opts && opts.permanent);
-  const keys = settings ? Object.keys(settings) : [];
-  // 依赖库: 启用项还在, 只是不可交互 —— 它自己不产生行为,
-  // 被关掉只会让依赖它的插件静默失效, 所以开关锁死在"已启用"。
+  const keys = (settings ? Object.keys(settings) : []).filter(k => k !== 'enable');
+  if (!keys.length) return '<div class="res-empty">暂无配置项</div>';
   let html = '<div class="res-settings">';
-  if (permanent) {
-    html +=
-      '<label class="res-set-row res-set-locked">' +
-        '<span class="res-set-name">启用</span>' +
-        '<span class="switch"><input type="checkbox" checked disabled><span class="slider"></span></span>' +
-      '</label>';
-  }
-  if (!keys.length && !permanent) return '<div class="res-empty">暂无配置项</div>';
   keys.forEach(k => {
-    // permanent 插件的 enable 固定显示在上方，不重复渲染可编辑项。
-    if (permanent && k === 'enable') return;
     const v = settings[k];
     const label = SETTING_LABELS[k] || k;
     if (typeof v === 'boolean') {

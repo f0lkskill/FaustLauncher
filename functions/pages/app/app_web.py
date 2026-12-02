@@ -2862,7 +2862,10 @@ class AppApi:
             return {'error': f"Mod 信息文件不存在: {path}"}
         try:
             info = read_json(path)
-            info['settings'] = dict(settings or {})
+            # 详情面板不再渲染 enable，保存时保留原有启用状态。
+            merged = dict(info.get('settings') or {})
+            merged.update(dict(settings or {}))
+            info['settings'] = merged
             write_json(path, info, indent=4)
             return {'error': None}
         except Exception as e:
@@ -2985,7 +2988,10 @@ class AppApi:
         try:
             info = read_json(path)
             was_enabled = bool(info.get('settings', {}).get('enable', True))
-            info['settings'] = dict(settings or {})
+            # 详情面板不再渲染 enable，保存时保留原有启用状态。
+            merged = dict(info.get('settings') or {})
+            merged.update(dict(settings or {}))
+            info['settings'] = merged
             write_json(path, info, indent=4)
             if was_enabled and not bool(info['settings'].get('enable', True)):
                 self._fire_addon_disabled(name)
