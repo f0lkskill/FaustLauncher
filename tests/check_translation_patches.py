@@ -245,6 +245,26 @@ class TranslationPatchTest(unittest.TestCase):
         self.assertEqual(json.loads(changes.read_text(encoding="utf-8")), {"old": 1})
         self.assertFalse((self.lang / "changes.json.tmp").exists())
 
+    def test_empty_layer_file_loads_as_empty_and_can_be_saved(self):
+        (self.lang / "changes.json").write_text("", encoding="utf-8")
+        editor = self.open({"title": "a"})
+        self.assertNotIn("", editor._broken_layers)
+        self.assertTrue(editor.set_value("root/title", "b")["ok"])
+        self.assertTrue(editor.compute_and_save()["ok"])
+        self.assertEqual(self.patch(), {"title": "b"})
+
+    def test_corrupt_layer_allows_recovery_only_after_file_becomes_empty(self):
+        editor = self.open({"title": "a"})
+        changes = self.lang / "changes.json"
+        changes.write_text("{oops", encoding="utf-8")
+        editor._broken_layers.add("")
+        self.assertFalse(editor._persist_layer(""))
+        self.assertIn("解析失败", editor._last_persist_error)
+        changes.write_text("", encoding="utf-8")
+        self.assertTrue(editor._persist_layer(""))
+        self.assertNotIn("", editor._broken_layers)
+        self.assertEqual(json.loads(changes.read_text(encoding="utf-8")), {})
+
 
 if __name__ == "__main__":
     unittest.main()

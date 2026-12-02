@@ -500,6 +500,7 @@ class TranslationEngine:
         """内部加载layers。"""
         self._layers = {}
         self._layer_files = {}
+        self._broken_layers.clear()
         try:
             if not os.path.isdir(self.lang_dir):
                 return
@@ -511,6 +512,13 @@ class TranslationEngine:
                 path = os.path.join(self.lang_dir, fname)
                 self._layer_files[marker] = path
                 try:
+                    text, _meta = _read_text(path)
+                    if not text.strip():
+                        # 空文件通常是上次保存被中断留下的，按空记录处理，
+                        # 允许这次保存把它恢复正常，而不是永久拒绝写回。
+                        print(f"[CustomLocale] 图层文件 {fname} 为空，按空记录加载")
+                        self._layers[marker] = {}
+                        continue
                     data = _read_json(path)
                     if isinstance(data, dict):
                         self._layers[marker] = data
@@ -548,12 +556,24 @@ class TranslationEngine:
         Returns:
             bool: 是否成功写回；源文件解析失败或写盘失败时返回 False。
         """
+        path = self._layer_path(marker)
         if marker in self._broken_layers:
             # 源文件读不懂时绝不覆盖，避免把用户的补丁写成空对象。
-            self._last_persist_error = f"图层 {marker or '默认'} 源文件解析失败，已跳过写回"
-            print(f"[CustomLocale] {self._last_persist_error}")
-            return False
-        path = self._layer_path(marker)
+            # 但磁盘文件如果已经是空的（上次写入被中断），没有数据可保护，
+            # 应允许本次保存把它恢复成正常 JSON。
+            blank = not os.path.exists(path)
+            if not blank:
+                try:
+                    text, _meta = _read_text(path)
+                    blank = not text.strip()
+                except Exception:
+                    blank = False
+            if not blank:
+                self._last_persist_error = f"图层 {marker or '默认'} 源文件解析失败，已跳过写回"
+                print(f"[CustomLocale] {self._last_persist_error}")
+                return False
+            self._broken_layers.discard(marker)
+            print(f"[CustomLocale] 图层 {marker or '默认'} 磁盘文件为空，按空记录恢复写回")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         data = self._layers.get(marker, {})
         tmp_path = path + ".tmp"
