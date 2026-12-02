@@ -22,6 +22,7 @@
 #include <new>
 #include <string>
 #include <vector>
+#include <cstdint>
 
 #include "imgui.h"
 #include "backends/imgui_impl_win32.h"
@@ -48,10 +49,17 @@ HWND g_game = nullptr;
 HWND g_overlay = nullptr;
 ID3D11Device *g_dev = nullptr;
 ID3D11DeviceContext *g_ctx = nullptr;
-IDXGISwapChain *g_swap = nullptr;
+ID3D11Texture2D *g_target = nullptr;
+ID3D11Texture2D *g_staging = nullptr;
 ID3D11RenderTargetView *g_rtv = nullptr;
+HDC g_screen_dc = nullptr;
+HDC g_mem_dc = nullptr;
+HBITMAP g_dib = nullptr;
+void *g_dib_bits = nullptr;
 bool g_imgui_ready = false;
 bool g_f7_prev = false;
+int g_win_x = 0;
+int g_win_y = 0;
 int g_win_w = 0;
 int g_win_h = 0;
 
@@ -296,54 +304,84 @@ bool create_overlay_window() {
     RegisterClassExW(&wc);
 
     g_overlay = CreateWindowExW(
-        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_NOACTIVATE,
+        WS_EX_TOPMOST | WS_EX_TOOLWINDOW | WS_EX_LAYERED | WS_EX_NOACTIVATE,
         L"WarpOverlayWindow", L"WarpHook", WS_POPUP,
         0, 0, kWelcomW, kWelcomH, nullptr, nullptr, wc.hInstance, nullptr);
     if (!g_overlay) return false;
     return true;
 }
 
-bool create_rtv() {
-    ID3D11Texture2D *bb = nullptr;
-    if (FAILED(g_swap->GetBuffer(0, IID_PPV_ARGS(&bb))) || !bb) return false;
-    HRESULT hr = g_dev->CreateRenderTargetView(bb, nullptr, &g_rtv);
-    bb->Release();
-    return SUCCEEDED(hr) && g_rtv;
+/* 离屏纹理 + 读回，不经 DXGI Present：ReShade 之类的 Present hook 抓不到。 */
+bool create_target(int w, int h) {
+    if (g_rtv) { g_rtv->Release(); g_rtv = nullptr; }
+    if (g_staging) { g_staging->Release(); g_staging = nullptr; }
+    if (g_target) { g_target->Release(); g_target = nullptr; }
+
+    D3D11_TEXTURE2D_DESC td = {};
+    td.Width = (UINT)w;
+    td.Height = (UINT)h;
+    td.MipLevels = 1;
+    td.ArraySize = 1;
+    td.Format = DXGI_FORMAT_B8G8R8A8_UNORM;
+    td.SampleDesc.Count = 1;
+    td.Usage = D3D11_USAGE_DEFAULT;
+    td.BindFlags = D3D11_BIND_RENDER_TARGET;
+    if (FAILED(g_dev->CreateTexture2D(&td, nullptr, &g_target)) || !g_target)
+        return false;
+    if (FAILED(g_dev->CreateRenderTargetView(g_target, nullptr, &g_rtv)) ||
+        !g_rtv)
+        return false;
+
+    D3D11_TEXTURE2D_DESC sd = td;
+    sd.Usage = D3D11_USAGE_STAGING;
+    sd.BindFlags = 0;
+    sd.CPUAccessFlags = D3D11_CPU_ACCESS_READ;
+    if (FAILED(g_dev->CreateTexture2D(&sd, nullptr, &g_staging)) ||
+        !g_staging)
+        return false;
+
+    if (g_dib) {
+        DeleteObject(g_dib);
+        g_dib = nullptr;
+        g_dib_bits = nullptr;
+    }
+    BITMAPINFO bmi = {};
+    bmi.bmiHeader.biSize = sizeof(BITMAPINFOHEADER);
+    bmi.bmiHeader.biWidth = w;
+    bmi.bmiHeader.biHeight = -h;   /* 自上而下 */
+    bmi.bmiHeader.biPlanes = 1;
+    bmi.bmiHeader.biBitCount = 32;
+    bmi.bmiHeader.biCompression = BI_RGB;
+    g_dib = CreateDIBSection(g_mem_dc, &bmi, DIB_RGB_COLORS, &g_dib_bits,
+                             nullptr, 0);
+    if (!g_dib || !g_dib_bits) return false;
+    SelectObject(g_mem_dc, g_dib);
+    return true;
 }
 
 bool create_device(int w, int h) {
-    DXGI_SWAP_CHAIN_DESC sd = {};
-    sd.BufferCount = 2;
-    sd.BufferDesc.Width = w;
-    sd.BufferDesc.Height = h;
-    sd.BufferDesc.Format = DXGI_FORMAT_R8G8B8A8_UNORM;
-    sd.BufferUsage = DXGI_USAGE_RENDER_TARGET_OUTPUT;
-    sd.OutputWindow = g_overlay;
-    sd.SampleDesc.Count = 1;
-    sd.Windowed = TRUE;
-    sd.SwapEffect = DXGI_SWAP_EFFECT_DISCARD;
-
     D3D_FEATURE_LEVEL fl;
-    HRESULT hr = D3D11CreateDeviceAndSwapChain(
-        nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr, 0, nullptr, 0,
-        D3D11_SDK_VERSION, &sd, &g_swap, &g_dev, &fl, &g_ctx);
-    if (FAILED(hr) || !g_swap || !g_dev || !g_ctx) return false;
+    HRESULT hr = D3D11CreateDevice(
+        nullptr, D3D_DRIVER_TYPE_HARDWARE, nullptr,
+        D3D11_CREATE_DEVICE_BGRA_SUPPORT, nullptr, 0,
+        D3D11_SDK_VERSION, &g_dev, &fl, &g_ctx);
+    if (FAILED(hr) || !g_dev || !g_ctx) return false;
+
+    g_screen_dc = GetDC(nullptr);
+    if (!g_screen_dc) return false;
+    g_mem_dc = CreateCompatibleDC(g_screen_dc);
+    if (!g_mem_dc) return false;
+
     g_win_w = w;
     g_win_h = h;
-    return create_rtv();
+    return create_target(w, h);
 }
 
 void resize(int w, int h) {
     if (w <= 0 || h <= 0) return;
-    if (g_rtv) { g_rtv->Release(); g_rtv = nullptr; }
-    g_ctx->OMSetRenderTargets(0, nullptr, nullptr);
-    if (FAILED(g_swap->ResizeBuffers(0, (UINT)w, (UINT)h,
-                                     DXGI_FORMAT_UNKNOWN, 0))) {
-        return;
-    }
+    if (!create_target(w, h)) return;
     g_win_w = w;
     g_win_h = h;
-    create_rtv();
 }
 
 void emit_event(int panel, int row, int kind, int value) {
@@ -368,8 +406,13 @@ void render_rows(WARP_OVERLAY *ov, WARP_OVERLAY_PANEL *p) {
         text[WARP_OVERLAY_TEXT_LEN - 1] = '\0';
         switch (r->kind) {
         case WARP_OVERLAY_ROW_TEXT:
-        case WARP_OVERLAY_ROW_LABEL:
             ImGui::TextWrapped("%s", text);
+            break;
+        case WARP_OVERLAY_ROW_LABEL:
+            ImGui::PushStyleColor(ImGuiCol_Text,
+                                  ImGui::GetStyleColorVec4(ImGuiCol_TextDisabled));
+            ImGui::TextWrapped("%s", text);
+            ImGui::PopStyleColor();
             break;
         case WARP_OVERLAY_ROW_SEP:
             ImGui::Separator();
@@ -475,10 +518,11 @@ void draw_panels() {
 /* 欢迎卡片：图标 + F7 提示，透明度与位置由启动时间驱动。 */
 void draw_welcome(float alpha) {
     ImGuiIO &io = ImGui::GetIO();
+    const float a = alpha < 0.0f ? 0.0f : (alpha > 1.0f ? 1.0f : alpha);
     ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
     ImGui::SetNextWindowSize(io.DisplaySize, ImGuiCond_Always);
     ImGui::PushStyleColor(ImGuiCol_WindowBg,
-                          ImVec4(0.055f, 0.062f, 0.078f, 1.0f));
+                          ImVec4(0.055f, 0.062f, 0.078f, a));
     ImGui::Begin("##warp_welcome", nullptr,
                  ImGuiWindowFlags_NoTitleBar |
                  ImGuiWindowFlags_NoResize |
@@ -487,7 +531,6 @@ void draw_welcome(float alpha) {
                  ImGuiWindowFlags_NoScrollbar |
                  ImGuiWindowFlags_NoScrollWithMouse |
                  ImGuiWindowFlags_NoNav);
-    const float a = alpha < 0.0f ? 0.0f : (alpha > 1.0f ? 1.0f : alpha);
     if (g_logo) {
         ImGui::SetCursorPos(ImVec2(20.0f, 18.0f));
         ImGui::Image((ImTextureID)(intptr_t)g_logo, ImVec2(72.0f, 72.0f),
@@ -503,10 +546,52 @@ void draw_welcome(float alpha) {
     ImGui::PopStyleColor();
 }
 
+/* 把渲染结果读回 BGRA 并交给 GDI 分层窗口，完全绕开 DXGI Present。 */
+void present_layered() {
+    if (!g_staging || !g_target || !g_dib_bits) return;
+    g_ctx->CopyResource(g_staging, g_target);
+    D3D11_MAPPED_SUBRESOURCE m = {};
+    if (FAILED(g_ctx->Map(g_staging, 0, D3D11_MAP_READ, 0, &m))) return;
+    const int w = g_win_w;
+    const int h = g_win_h;
+    for (int y = 0; y < h; ++y) {
+        const uint32_t *src = reinterpret_cast<const uint32_t *>(
+            reinterpret_cast<const BYTE *>(m.pData) + (size_t)y * m.RowPitch);
+        uint32_t *dst = reinterpret_cast<uint32_t *>(
+            reinterpret_cast<BYTE *>(g_dib_bits) + (size_t)y * w * 4);
+        for (int x = 0; x < w; ++x) {
+            uint32_t p = src[x];
+            uint32_t a = p >> 24;
+            if (a == 0) {
+                dst[x] = 0;
+            } else if (a == 255) {
+                dst[x] = p;
+            } else {
+                uint32_t r = (p >> 16) & 0xff;
+                uint32_t g = (p >> 8) & 0xff;
+                uint32_t b = p & 0xff;
+                r = (r * a + 127) / 255;
+                g = (g * a + 127) / 255;
+                b = (b * a + 127) / 255;
+                dst[x] = (a << 24) | (r << 16) | (g << 8) | b;
+            }
+        }
+    }
+    g_ctx->Unmap(g_staging, 0);
+
+    POINT dst = {g_win_x, g_win_y};
+    SIZE sz = {w, h};
+    POINT src = {0, 0};
+    BLENDFUNCTION bf = {AC_SRC_OVER, 0, 255, AC_SRC_ALPHA};
+    UpdateLayeredWindow(g_overlay, g_screen_dc, &dst, &sz, g_mem_dc, &src,
+                        0, &bf, ULW_ALPHA);
+}
+
 void render(float alpha, bool welcome) {
     if (!g_imgui_ready || !g_rtv) return;
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
+    ImGui::GetIO().DisplaySize = ImVec2((float)g_win_w, (float)g_win_h);
     ImGui::NewFrame();
     if (welcome) {
         draw_welcome(alpha);
@@ -515,11 +600,11 @@ void render(float alpha, bool welcome) {
     }
     ImGui::Render();
 
-    float clear[4] = {0.055f, 0.062f, 0.078f, 1.0f};
+    float clear[4] = {0.0f, 0.0f, 0.0f, 0.0f};
     g_ctx->OMSetRenderTargets(1, &g_rtv, nullptr);
     g_ctx->ClearRenderTargetView(g_rtv, clear);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
-    g_swap->Present(1, 0);
+    present_layered();
 }
 
 float welcome_alpha(ULONGLONG now) {
@@ -584,18 +669,9 @@ void sync_window(bool welcome) {
         x = tl.x + g_offset.x;
         y = tl.y + g_offset.y;
     }
-    if (w != g_win_w || h != g_win_h) {
-        RECT wr;
-        GetWindowRect(g_overlay, &wr);
-        int nx = g_dragging ? wr.left : x;
-        int ny = g_dragging ? wr.top : y;
-        SetWindowPos(g_overlay, HWND_TOPMOST, nx, ny, w, h,
-                     SWP_NOACTIVATE);
-        resize(w, h);
-    } else if (!g_dragging) {
-        SetWindowPos(g_overlay, HWND_TOPMOST, x, y, 0, 0,
-                     SWP_NOSIZE | SWP_NOACTIVATE);
-    }
+    if (w != g_win_w || h != g_win_h) resize(w, h);
+    g_win_x = x;
+    g_win_y = y;
 }
 
 bool game_foreground() {
