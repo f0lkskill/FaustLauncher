@@ -779,6 +779,13 @@ body.modal-open .res-card {
 }
 .res-dep-list .res-card .res-icon { width: 44px; height: 44px; border-radius: 9px; }
 .res-dep-list .res-dep-desc { -webkit-line-clamp: 3; }
+/* 依赖卡片悬浮时整张卡片填充主题蓝，不是只给描边/外发光。 */
+.res-dep-list .res-card:hover {
+  background: linear-gradient(135deg, rgba(var(--accent-rgb), .30), rgba(var(--accent-rgb), .16));
+  border-color: rgba(var(--accent-rgb), .65);
+  box-shadow: 0 6px 18px rgba(var(--accent-rgb), .20);
+}
+.res-dep-list .res-card:hover .res-dep-desc { color: var(--text-2); }
 .res-settings-scroll {
   max-height: 220px;
   overflow-y: auto;
@@ -1094,6 +1101,10 @@ body.modal-open .res-card {
   border-radius: 6px; padding: 6px 9px; outline: none; width: 55%; min-width: 120px;
 }
 .res-set-row input:focus { border-color: var(--accent); }
+/* 数字框去掉原生上下箭头：深色输入框里那块白色小控件非常突兀。 */
+input[type=number] { -webkit-appearance: textfield; -moz-appearance: textfield; appearance: textfield; }
+input[type=number]::-webkit-inner-spin-button,
+input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin: 0; }
 .res-detail-ops {
   display: flex; gap: 10px; justify-content: flex-end;
   padding: 14px 20px; margin-top: 14px;
@@ -1107,7 +1118,6 @@ body.modal-open .res-card {
 .res-modal-card .res-dep-list { max-height: none; overflow: visible; }
 .res-modal-card .res-detail-ops {
   flex: 0 0 auto; margin-top: 0;
-  border-top: 1px solid var(--border);
 }
 /* 比全局滚动条更窄一点，背景留白，不抢内容视觉 */
 .res-modal-scroll::-webkit-scrollbar { width: 9px; height: 9px; }
