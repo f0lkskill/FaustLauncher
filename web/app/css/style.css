@@ -764,11 +764,21 @@ body.modal-open .res-card {
   font-size: 11.5px; color: var(--text-3); line-height: 1.5;
   padding: 6px 2px 0;
 }
-/* 插件详情里的依赖列表（资源页/下载中心共用） */
+/* 插件详情里的依赖列表（资源页/下载中心共用）：
+   不再自己开一个滚动区，统一交给 .res-modal-scroll，避免弹窗里叠出多条滚动条。
+   卡片之间留间距并补上可见的底色/描边，避免依赖卡片紧贴成一片。 */
 .res-dep-list {
-  margin: 8px 16px 4px;
-  max-height: 240px; overflow-y: auto; scrollbar-gutter: stable;
+  margin: 8px 20px 4px;
+  display: flex; flex-direction: column; gap: 10px;
 }
+.res-dep-list .res-card {
+  background: rgba(var(--tint-rgb), .05);
+  border-color: rgba(var(--tint-rgb), .14);
+  border-radius: 10px;
+  padding: 10px 12px;
+}
+.res-dep-list .res-card .res-icon { width: 44px; height: 44px; border-radius: 9px; }
+.res-dep-list .res-dep-desc { -webkit-line-clamp: 3; }
 .res-settings-scroll {
   max-height: 220px;
   overflow-y: auto;
@@ -1088,6 +1098,34 @@ body.modal-open .res-card {
   display: flex; gap: 10px; justify-content: flex-end;
   padding: 14px 20px; margin-top: 14px;
 }
+/* 资源详情弹窗：内容整体滚动、操作按钮固定在底部。
+   描述 / 设置 / 依赖区不再各滚各的，弹窗里只保留一条滚动条。 */
+.res-modal-card .res-modal-scroll { flex: 1; min-height: 0; overflow-y: auto; }
+.res-modal-card .res-detail-desc,
+.res-modal-card .res-detail-files,
+.res-modal-card .res-settings-scroll,
+.res-modal-card .res-dep-list { max-height: none; overflow: visible; }
+.res-modal-card .res-detail-ops {
+  flex: 0 0 auto; margin-top: 0;
+  border-top: 1px solid var(--border);
+}
+/* 比全局滚动条更窄一点，背景留白，不抢内容视觉 */
+.res-modal-scroll::-webkit-scrollbar { width: 9px; height: 9px; }
+.res-modal-scroll::-webkit-scrollbar-track { background: transparent; }
+.res-modal-scroll::-webkit-scrollbar-button { display: none; width: 0; height: 0; }
+.res-modal-scroll::-webkit-scrollbar-thumb {
+  background: rgba(140, 155, 178, .32);
+  border: 2px solid transparent;
+  background-clip: content-box;
+  border-radius: 99px;
+  min-height: 40px;
+}
+.res-modal-scroll::-webkit-scrollbar-thumb:hover {
+  background: rgba(160, 176, 200, .55);
+  border: 2px solid transparent;
+  background-clip: content-box;
+}
+.res-modal-scroll::-webkit-scrollbar-corner { background: transparent; }
 .btn-download { background: linear-gradient(135deg, var(--success), #059669); border: none; font-weight: 600; }
 .btn-download:hover { filter: brightness(1.1); }
 .btn-download:disabled { opacity: .45; cursor: not-allowed; }

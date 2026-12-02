@@ -717,7 +717,8 @@ function openResModal(kind, item) {
   panel.id = 'res-modal';
   panel.className = 'panel-overlay';
   panel.innerHTML =
-    '<div class="panel-card">' +
+    '<div class="panel-card res-modal-card">' +
+      '<div class="res-modal-scroll">' +
       '<div class="res-detail-head">' +
         '<img class="res-detail-icon" src="' + resIconFor(item) + '" data-res-icon="' +
           esc((kind + '|' + dir)) + '" onerror="this.src=\'' + PROJECT_ICON + '\'">' +
@@ -737,6 +738,7 @@ function openResModal(kind, item) {
       '<div class="res-detail-desc">' + esc(item.description || '（无描述）') + '</div>' +
       '<div class="res-settings-scroll">' + renderSettingsFields(item.settings, { permanent: item.permanent }) + '</div>' +
       ((item.requires || []).length ? '<div class="res-dep-list" id="res-dep-list"></div>' : '') +
+      '</div>' +
       '<div class="res-detail-ops">' +
          '<button class="btn btn-ghost" id="res-open-dir">打开目录</button>' +
          (canReinstall ? '<button class="btn btn-primary" id="res-reinstall">重装</button>' : '') +

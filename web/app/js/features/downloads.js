@@ -460,15 +460,16 @@ function openDcModal(kind, item) {
   if (existing) { closePanel(existing); return; }
   document.body.classList.add('modal-open');
   const disabled = item.disabled;
-  // 云端插件条目也可能声明 requires（字符串或数组）；和本地资源页一样在详情里展示依赖卡片。
-  let deps = (kind === 'addon') ? (item.requires || []) : [];
+  // 云端插件/Mod 条目都可能声明 requires（字符串或数组）；和本地资源页一样在详情里展示依赖卡片。
+  let deps = item.requires || [];
   if (typeof deps === 'string') deps = [deps];
   deps = deps.filter(Boolean);
   const panel = document.createElement('div');
   panel.id = 'dc-modal';
   panel.className = 'panel-overlay';
   panel.innerHTML =
-    '<div class="panel-card">' +
+    '<div class="panel-card res-modal-card">' +
+      '<div class="res-modal-scroll">' +
       '<div class="res-detail-head">' +
         '<img class="res-detail-icon" src="' + PROJECT_ICON + '" alt="" ' +
           'data-icon-url="' + esc(item.icon_url || '') + '" data-icon-name="' + esc(item.name || '') + '" ' +
@@ -488,6 +489,7 @@ function openDcModal(kind, item) {
       '</div>' +
       '<div class="res-detail-desc">' + esc(item.desc || '无描述') + '</div>' +
       (deps.length ? '<div class="res-dep-list" id="res-dep-list"></div>' : '') +
+      '</div>' +
       '<div class="res-detail-ops">' +
         '<button class="btn btn-primary" id="dc-modal-dl" ' + (disabled ? 'disabled' : '') + '>' +
           '<svg class="ico" data-icon="download-two.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 下载' +
