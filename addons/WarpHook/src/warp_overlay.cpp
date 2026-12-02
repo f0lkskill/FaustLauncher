@@ -85,7 +85,7 @@ void load_default_font() {
     cfg.PixelSnapH = true;
     ImFont *f = io.Fonts->AddFontFromFileTTF(
         path.c_str(), 18.0f, &cfg,
-        io.Fonts->GetGlyphRangesChineseSimplifiedCommon());
+        io.Fonts->GetGlyphRangesChineseFull());
     if (f) {
         io.FontDefault = f;
         log_overlay("外绘：已加载项目默认中文字体");
@@ -193,27 +193,11 @@ bool create_device() {
 }
 
 void draw_ui() {
-    ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Once);
+    ImGui::SetNextWindowPos(ImVec2(0, 0), ImGuiCond_Always);
     ImGui::SetNextWindowSize(ImVec2((float)kPanelW, (float)kPanelH), ImGuiCond_Always);
     ImGui::Begin("084 工具箱 (v0.0.3)", nullptr,
                  ImGuiWindowFlags_NoCollapse | ImGuiWindowFlags_NoResize |
-                 ImGuiWindowFlags_NoSavedSettings);
-    /* 拖动标题栏：把 ImGui 窗口内的位移同步成覆盖窗口的位置偏移。 */
-    ImVec2 wp = ImGui::GetWindowPos();
-    if (wp.x != 0.0f || wp.y != 0.0f) {
-        g_panel_offset.x += (LONG)wp.x;
-        g_panel_offset.y += (LONG)wp.y;
-        ImGui::SetWindowPos(ImVec2(0, 0));
-        if (g_game && IsWindow(g_game)) {
-            RECT r;
-            if (GetWindowRect(g_game, &r)) {
-                SetWindowPos(g_overlay, HWND_TOPMOST,
-                             r.left + g_panel_offset.x,
-                             r.top + g_panel_offset.y,
-                             0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
-            }
-        }
-    }
+                 ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings);
     ImGui::Text("WarpHook 游戏内外绘");
     ImGui::Text("渲染后端：D3D11 独立窗口");
     ImGui::Text("F7 显示/隐藏面板");
@@ -247,7 +231,59 @@ void follow_game_window() {
     }
     SetWindowPos(g_overlay, HWND_TOPMOST,
                  r.left + g_panel_offset.x, r.top + g_panel_offset.y,
-                 0, 0, SWP_NOSIZE | SWP_NOACTIVATE | SWP_SHOWWINDOW);
+                 0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+}
+
+/* 原生拖拽：按住面板顶部 28px 区域移动整个覆盖窗口，不依赖 ImGui 窗口拖动。 */
+void handle_drag() {
+    static bool dragging = false;
+    static POINT last = {0, 0};
+    bool down = (GetAsyncKeyState(VK_LBUTTON) & 0x8000) != 0;
+    if (!down) {
+        dragging = false;
+        return;
+    }
+    if (!g_overlay || !IsWindow(g_overlay)) return;
+    POINT pt;
+    GetCursorPos(&pt);
+    RECT wr;
+    GetWindowRect(g_overlay, &wr);
+    bool in_title = pt.x >= wr.left && pt.x < wr.right &&
+                    pt.y >= wr.top && pt.y < wr.top + 28;
+    if (!dragging) {
+        if (in_title) {
+            dragging = true;
+            last = pt;
+        }
+        return;
+    }
+    g_panel_offset.x += pt.x - last.x;
+    g_panel_offset.y += pt.y - last.y;
+    last = pt;
+    if (g_game && IsWindow(g_game)) {
+        RECT r;
+        if (GetWindowRect(g_game, &r)) {
+            SetWindowPos(g_overlay, HWND_TOPMOST,
+                         r.left + g_panel_offset.x, r.top + g_panel_offset.y,
+                         0, 0, SWP_NOSIZE | SWP_NOACTIVATE);
+        }
+    }
+}
+
+/* 只有本进程（游戏/覆盖窗）是前台时才显示；切到其他程序自动隐藏。 */
+void update_focus() {
+    static int last = -1;
+    HWND fg = GetForegroundWindow();
+    DWORD pid = 0;
+    if (fg) GetWindowThreadProcessId(fg, &pid);
+    int ours = (pid == GetCurrentProcessId()) ? 1 : 0;
+    if (ours == last) return;
+    last = ours;
+    if (!ours) {
+        ShowWindow(g_overlay, SW_HIDE);
+    } else if (g_visible) {
+        ShowWindow(g_overlay, SW_SHOWNA);
+    }
 }
 
 bool init_overlay() {
@@ -309,7 +345,9 @@ DWORD WINAPI overlay_thread(LPVOID) {
         }
 
         if (g_visible) {
+            update_focus();
             follow_game_window();
+            handle_drag();
             render();
         }
         Sleep(16);
