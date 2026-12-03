@@ -311,10 +311,6 @@ body.no-hw .hero {
   height: calc(100vh - var(--titlebar-h) - 68px);
   transition: height .28s cubic-bezier(.4, 0, .2, 1);
 }
-/* 终端展开时, 玻璃窗整体收缩到终端上方的可见区域, 不再被终端盖住 */
-body.term-open .skin-wrap {
-  height: calc(100vh - var(--titlebar-h) - 68px - var(--term-h) + 36px);
-}
 .skin-side {
   width: 220px; flex-shrink: 0; display: flex; flex-direction: column;
   background: rgba(var(--panel-rgb), var(--panel-alpha));
@@ -2746,10 +2742,6 @@ body.inbox-page-active #main {
   height: calc(100vh - var(--titlebar-h) - var(--term-handle-h));
   min-height: 0;
   transition: height .28s cubic-bezier(.4, 0, .2, 1);
-}
-body.term-open #page-inbox.active {
-  /* 展开时可见区延伸到抽屉顶部, 仍保持主区整体居中。 */
-  height: calc(100vh - var(--titlebar-h) - var(--term-h));
 }
 .inbox-notice-root {
   display: flex; align-items: center; justify-content: center;
