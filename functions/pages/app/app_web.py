@@ -2521,7 +2521,7 @@ class AppApi:
             if not url:
                 return {'ok': False, 'error': f'缓存中没有与 {name} 匹配的云端下载地址'}
             return {'ok': True, 'error': None,
-                    'item': {**cloud, 'dowload_url': url}, 'local_dir': local_dir}
+                    'item': {**cloud, 'dowload_url': url}, 'local_dir': local_dir} # type: ignore
         except Exception as exc:
             return {'ok': False, 'error': str(exc)}
 

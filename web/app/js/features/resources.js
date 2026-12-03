@@ -108,15 +108,12 @@ function syncResActions() {
   if (m) m.hidden = kind !== 'mod';
 }
 
-// 依赖库由启动器维护，不允许用户手动重装（例如 WarpHook）。
-// permanent 是 addon_info.json 的权威标记；provides 用于兼容只声明命名空间、
-// 但没有 permanent 的旧依赖库。
+// 绝对依赖库由启动器维护，不允许用户手动重装（例如 WarpHook）。
+// permanent 是 addon_info.json 的权威标记；
 function isDependencyAddon(item) {
   if (!item) return false;
   if (item.permanent === true) return true;
-  const provides = item.provides;
-  if (Array.isArray(provides)) return provides.some(v => String(v || '').trim());
-  return !!(provides && String(provides).trim());
+  return false;
 }
 
 function bindResReinstallButtons() {
