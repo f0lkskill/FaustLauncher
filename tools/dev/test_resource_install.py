@@ -26,7 +26,7 @@ def launcher_api():
         '_install_from_archive', '_iter_cloud_addons', '_cloud_addon_item',
         '_install_addon_sync', '_install_mod_sync', '_install_cloud_archive',
         '_install_staged_resource', '_resource_package', '_resource_download_url',
-        '_copy_user_resource_files', '_merge_resource_settings',
+        '_copy_user_resource_files', '_merge_resource_settings', '_cache_temp_dir',
     }
     namespace = dict(globals())
     for file, names in (

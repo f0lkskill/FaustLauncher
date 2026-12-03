@@ -2700,6 +2700,13 @@ class AppApi:
 
     _resource_install_lock = threading.Lock()
 
+    @staticmethod
+    def _cache_temp_dir(name):
+        """返回 cache 下的专用临时目录，避免在安装根目录留下临时文件夹。"""
+        path = os.path.abspath(os.path.join('cache', name))
+        os.makedirs(path, exist_ok=True)
+        return path
+
     def _install_staged_resource(self, kind, target, local_dir, *, replace=True, cancelled=None):
         """切换已验证的目录。如果提交失败，把原目录移回原处。"""
         import shutil
@@ -2725,7 +2732,9 @@ class AppApi:
                     or getattr(info, 'st_file_attributes', 0) & stat.FILE_ATTRIBUTE_REPARSE_POINT):
                 raise ValueError(f'现有资源路径不是普通目录: {dest}')
 
-            backup_root = tempfile.mkdtemp(prefix='.faust-resource-backup-', dir=os.path.dirname(root))
+            backup_root = tempfile.mkdtemp(
+                prefix='.faust-resource-backup-',
+                dir=self._cache_temp_dir('resource_backup'))
             backup = os.path.join(backup_root, local_dir)
             addon_stopped = False
             try:
@@ -2793,7 +2802,9 @@ class AppApi:
     def _install_from_archive(self, archive, kind):
         """验证本地 ZIP/7z，再将资源移入安装目录。"""
         try:
-            with tempfile.TemporaryDirectory(prefix='.faust-install-', dir=os.getcwd()) as staging:
+            with tempfile.TemporaryDirectory(
+                    prefix='.faust-install-',
+                    dir=self._cache_temp_dir('install_tmp')) as staging:
                 extract_dir = os.path.join(staging, self._archive_stage_name(archive))
                 os.mkdir(extract_dir)
                 error = self._extract_archive(archive, extract_dir)
@@ -3539,7 +3550,9 @@ if %errorlevel% equ 0 (
 
         if cancelled():
             return False
-        with tempfile.TemporaryDirectory(prefix='.faust-download-', dir=os.getcwd()) as staging:
+        with tempfile.TemporaryDirectory(
+                prefix='.faust-download-',
+                dir=self._cache_temp_dir('download_tmp')) as staging:
             unpacked = os.path.join(staging, 'package')
             os.mkdir(unpacked)
             if gui is None:
