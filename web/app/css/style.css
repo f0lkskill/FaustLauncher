@@ -933,9 +933,12 @@ body.modal-open .res-card {
 }
 .res-set-name { font-size: 12.5px; color: var(--text-2); word-break: break-word; flex: 1; }
 .res-set-row input[type=text], .res-set-row input[type=number] {
-  font-family: var(--font); font-size: 12.5px; color: var(--text);
-  background: var(--bg); border: 1px solid var(--border-2);
-  border-radius: 6px; padding: 6px 9px; outline: none; width: 55%; min-width: 120px;
+  font-family: var(--font); font-size: 13px; color: var(--text);
+  /* 与启动器设置页 .set-control 使用同一套主题控件变量，避免 WebView 原生黑底。 */
+  background-color: var(--bg-2); border: 1px solid var(--border-2);
+  border-radius: 8px; padding: 7px 10px; outline: none; width: 55%; min-width: 120px;
+  color-scheme: inherit; -webkit-appearance: none; appearance: none;
+  -webkit-text-fill-color: var(--text);
 }
 .res-set-row input:focus { border-color: var(--accent); }
 /* 分页: 固定尺寸的方形页码按钮 —— 位数不同也不会让按钮变形 */
@@ -1086,9 +1089,12 @@ body.modal-open .res-card {
 }
 .res-set-name { font-size: 12.5px; color: var(--text-2); word-break: break-word; flex: 1; }
 .res-set-row input[type=text], .res-set-row input[type=number] {
-  font-family: var(--font); font-size: 12.5px; color: var(--text);
-  background: var(--bg); border: 1px solid var(--border-2);
-  border-radius: 6px; padding: 6px 9px; outline: none; width: 55%; min-width: 120px;
+  font-family: var(--font); font-size: 13px; color: var(--text);
+  /* 与启动器设置页 .set-control 使用同一套主题控件变量，避免 WebView 原生黑底。 */
+  background-color: var(--bg-2); border: 1px solid var(--border-2);
+  border-radius: 8px; padding: 7px 10px; outline: none; width: 55%; min-width: 120px;
+  color-scheme: inherit; -webkit-appearance: none; appearance: none;
+  -webkit-text-fill-color: var(--text);
 }
 .res-set-row input:focus { border-color: var(--accent); }
 /* 数字框去掉原生上下箭头：深色输入框里那块白色小控件非常突兀。 */
