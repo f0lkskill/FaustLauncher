@@ -1,0 +1,13 @@
+{
+  "name": "韩文更新汉化补丁模板",
+  "desc": "用于同步游戏韩文更新内容的中文翻译补丁模板。把 extra_files 下与 LLC_zh-CN 同名的 JSON 翻成中文后再发布；未翻译的条目当前保留韩文。",
+  "version": "0.0.1",
+  "authors": {
+    "FaustLauncher": "https://github.com/f0lkskill/FaustLauncher"
+  },
+  "settings": {
+    "enable": true
+  },
+  "file_names": [],
+  "requires": []
+}
