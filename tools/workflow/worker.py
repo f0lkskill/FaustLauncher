@@ -281,8 +281,8 @@ def _monitor_process(name: str, proc) -> None:
 
 def run_worker(package_dir, debug: bool = False) -> int:
     pkg = Path(package_dir).resolve()
-    mods_dir = core.MODS_DIR.resolve()
-    if pkg.parent != mods_dir or not pkg.is_dir():
+    workshop_dir = core.WORKSHOP_DIR.resolve()
+    if pkg.parent != workshop_dir or not pkg.is_dir():
         print("[workflow] 非法的包目录: %s" % pkg)
         return 1
 

@@ -4,7 +4,7 @@
 这里只保留功能方法（包装 Mod / 生成插件模板 / 发布 Mod·插件），
 窗口相关逻辑交给总览页的 OverviewApi（继承 WindowChromeBridge）。
 
-`post_extension_tools` 里 mods/ addons/ 是相对路径；这里统一锚定到仓库根，
+`post_extension_tools` 里工作区/插件目录是相对路径；这里统一锚定到启动器根，
 这样总览进程无论从哪个工作目录启动都能找到正确的目录。
 """
 
@@ -18,9 +18,9 @@ import core
 import package_publish
 from functions.tools import post_extension_tools as pet
 
-# 包装/发布 Mod 统一使用 workflow 下的 mods（tools/workflow/mods），
-# 与打包工作流的包目录一致；插件模板仍放在仓库根的 addons/。
-pet.MODS_DIR = str(core.MODS_DIR)
+# 包装/发布 Mod 统一使用 cache/workshop 工作区，
+# 与打包工作流的包目录一致；插件模板仍放在根目录的 addons/。
+pet.MODS_DIR = str(core.WORKSHOP_DIR)
 pet.ADDONS_DIR = os.path.join(str(core.PROJECT_ROOT), "addons")
 
 
@@ -44,7 +44,7 @@ class ExtensionToolsMixin:
     """给 OverviewApi 提供扩展工具的全部 js_api 方法。"""
 
     def _default_pick_dir(self):
-        """文件夹/文件对话框的默认打开目录：优先 tools/workflow/mods。"""
+        """文件夹/文件对话框的默认打开目录：优先 cache/workshop 工作区。"""
         for cand in (pet.MODS_DIR, str(core.WORKFLOW_DIR)):
             try:
                 if cand and os.path.isdir(cand):
@@ -119,10 +119,10 @@ class ExtensionToolsMixin:
     def list_mods(self):
         result = []
         try:
-            mods_dir = pet.MODS_DIR
-            if os.path.isdir(mods_dir):
-                for d in sorted(os.listdir(mods_dir)):
-                    path = os.path.join(mods_dir, d)
+            workshop_dir = pet.MODS_DIR
+            if os.path.isdir(workshop_dir):
+                for d in sorted(os.listdir(workshop_dir)):
+                    path = os.path.join(workshop_dir, d)
                     if os.path.isdir(path):
                         result.append({
                             "name": d,
@@ -130,7 +130,7 @@ class ExtensionToolsMixin:
                             "wrapped": os.path.isfile(os.path.join(path, "mod_info.json")),
                         })
         except Exception as e:
-            print(f"[Extensions] 获取 mods 列表失败: {e}")
+            print(f"[Extensions] 获取工作区列表失败: {e}")
         return result
 
     def list_addons(self):

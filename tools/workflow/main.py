@@ -1,7 +1,7 @@
 """YisangMirrorFlow entry point.
 
   python tools/workflow/main.py                 # 总览窗口
-  python tools/workflow/main.py --worker --package-dir tools/workflow/mods/<包名>
+  python tools/workflow/main.py --worker --package-dir cache/workshop/<包名>
 """
 
 from __future__ import annotations

@@ -1,6 +1,6 @@
 """YisangMirrorFlow 的核心逻辑（不依赖 pywebview）。
 
-每个包就是 ``tools/workflow/mods/<包名>`` 下的一个文件夹：
+每个包就是 ``cache/workshop/<包名>`` 下的一个文件夹：
   · 用户把 .zip / .bank / .carra2 / .rebank 放进该文件夹；
   · 解包时把 .zip 内第一个顶层目录的内容解压到包根目录；
   · 打包时把它作为 mod_loader 的 --work-dir；
@@ -40,7 +40,10 @@ else:
     WORKFLOW_DIR = Path(__file__).resolve().parent
     PROJECT_ROOT = WORKFLOW_DIR.parent.parent
     WORKER_SCRIPT = WORKFLOW_DIR / "main.py"
-MODS_DIR = WORKFLOW_DIR / "mods"
+#: 工作区统一放在 cache 下，打包版和源码版都不依赖仓库里的 tools/workflow/mods。
+WORKSHOP_DIR = PROJECT_ROOT / "cache" / "workshop"
+#: 旧版开发目录，首次创建时把里面的包迁移到 cache/workshop。
+LEGACY_MODS_DIR = WORKFLOW_DIR / "mods"
 SETTINGS_FILE = WORKFLOW_DIR / "settings.json"
 
 JOB_NAME = ".workflow_job.json"
@@ -79,7 +82,22 @@ STAGE_TITLES = {
 
 
 def ensure_dirs() -> None:
-    MODS_DIR.mkdir(parents=True, exist_ok=True)
+    WORKSHOP_DIR.mkdir(parents=True, exist_ok=True)
+    # 源码开发时旧工作区在 tools/workflow/mods；一次性迁到 cache/workshop，
+    # 之后只使用新目录，打包版也不会再有仓库目录依赖。
+    if LEGACY_MODS_DIR.is_dir() and not LEGACY_MODS_DIR.is_symlink():
+        for item in list(LEGACY_MODS_DIR.iterdir()):
+            target = WORKSHOP_DIR / item.name
+            if target.exists():
+                continue
+            try:
+                shutil.move(str(item), str(target))
+            except OSError:
+                pass
+        try:
+            LEGACY_MODS_DIR.rmdir()
+        except OSError:
+            pass
 
 
 def clean_asset_info_files(root) -> int:
@@ -344,7 +362,7 @@ def safe_package_name(name) -> str:
 
 
 def package_dir(name) -> Path:
-    return MODS_DIR / safe_package_name(name)
+    return WORKSHOP_DIR / safe_package_name(name)
 
 
 def create_package(name, kind="mod") -> dict:
@@ -354,10 +372,10 @@ def create_package(name, kind="mod") -> dict:
     base = safe_package_name(name)
     candidate = base
     index = 2
-    while (MODS_DIR / candidate).exists():
+    while (WORKSHOP_DIR / candidate).exists():
         candidate = "%s (%d)" % (base, index)
         index += 1
-    path = MODS_DIR / candidate
+    path = WORKSHOP_DIR / candidate
     path.mkdir(parents=True, exist_ok=False)
     try:
         _write_json(path / KIND_NAME, {"kind": kind})
@@ -1062,7 +1080,7 @@ def package_summary(name) -> dict:
 def list_packages() -> list:
     ensure_dirs()
     result = []
-    for item in MODS_DIR.iterdir():
+    for item in WORKSHOP_DIR.iterdir():
         if item.is_dir() and not item.name.startswith("."):
             result.append(package_summary(item.name))
     result.sort(key=lambda p: p["name"].lower())
@@ -1077,7 +1095,7 @@ def overview_state() -> dict:
         "packages": list_packages(),
         "game": game_info(),
         "threads": resolve_threads(),
-        "mods_dir": str(MODS_DIR),
+        "workshop_dir": str(WORKSHOP_DIR),
     }
 
 
@@ -1172,7 +1190,7 @@ def open_package(name) -> dict:
 
 def open_mods_dir() -> dict:
     ensure_dirs()
-    return open_path(MODS_DIR)
+    return open_path(WORKSHOP_DIR)
 
 
 def append_worker_log(name, text: str) -> None:

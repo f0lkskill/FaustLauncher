@@ -32,9 +32,11 @@ tools/workflow/
 ├─ overview_api.py  合并前端 API（包管理 + 扩展工具）
 ├─ extension_api.py 扩展工具后端（包装 Mod / 插件模板 / 发布）
 ├─ worker.py        单个包的打包子进程 + pywebview 窗口
-├─ VERSION
-└─ mods/            每个包一个文件夹（不入库）
+└─ VERSION
 ```
+
+> 包工作区固定在 `cache/workshop/`（每个包一个文件夹），源码版和打包版一致；
+> 旧版 `tools/workflow/mods/` 会在首次运行时自动迁移。
 
 > 前端页面在 `web/mod_workflow/`；扩展工具的包装/发布逻辑复用
 > `functions/tools/post_extension_tools.py`。启动器不再提供扩展工具入口，也不需要开发者密钥。
@@ -74,7 +76,7 @@ tools/workflow/
   - 发布内容：除启动器/工作流运行时标记外全部带上（`*.log`、`loader_progress.txt`、`loader_threads.txt`、`launcher_manifest.json`、`.workflow_*`、`*.bank.orig`、`*.rebank.src` 等不带）；不再按 carra2 / rebank / json 白名单挑选，Installer 完整包、混合资源等也能原样发布。
   - 插件：同样只排除运行时标记，`scr.py`、脚本、资源等全部带上。
 - 单文件 Mod 支持 `.bank` / `.carra2` / `.rebank`；可额外导入不限量 `.json`（仅放根目录，不做处理）。
-- 默认目录统一在 `tools/workflow/mods/`；包装/发布复用 `functions/tools/post_extension_tools.py`。
+- 默认工作区统一在 `cache/workshop/`；包装/发布复用 `functions/tools/post_extension_tools.py`。
 
 ## 环境
 

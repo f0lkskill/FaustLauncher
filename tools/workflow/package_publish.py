@@ -1,6 +1,6 @@
 """workflow 包的发布：提取信息 → 生成临时目录 → 生成临时 zip → 上传。
 
-包目录（tools/workflow/mods/<包名>）本身是发布对象：
+包目录（cache/workshop/<包名>）本身是发布对象：
   · 发布前从 mod_info.json / addon_info.json 提取信息并按必填项校验；
   · 只排除启动器/工作流的运行时标记文件（见 _keep），其余内容统一带上；
   · 再把临时目录压缩成临时 zip，用该 zip 上传蓝奏云，最后更新云端信息；

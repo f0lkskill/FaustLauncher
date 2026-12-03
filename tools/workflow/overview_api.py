@@ -101,7 +101,7 @@ class OverviewApi(ExtensionToolsMixin, WindowChromeBridge):
     def import_package(self, mode="folder"):
         """导入已包装好的包：mode=folder 选文件夹，mode=archive 选压缩包。
 
-        自动识别 Mod / 插件并完整复制到 tools/workflow/mods 下。
+        自动识别 Mod / 插件并完整复制到 cache/workshop 工作区下。
         """
         try:
             import webview
