@@ -28,6 +28,7 @@ def launcher_api():
         '_install_addon_sync', '_install_mod_sync', '_install_cloud_archive',
         '_install_staged_resource', '_resource_package', '_resource_download_url',
         '_copy_user_resource_files', '_merge_resource_settings', '_cache_temp_dir',
+        '_cleanup_asset_info',
     }
     namespace = dict(globals())
     for file, names in (
@@ -225,6 +226,18 @@ class ResourceInstallTest(unittest.TestCase):
         # 新包的 mod_info.json 原样使用，不再把旧 settings 合并进来。
         self.assertNotIn('settings', read_json(mod / 'mod_info.json'))
 
+    def test_mod_install_cleans_asset_info_files(self):
+        self.packages['ok'] = {
+            'mod_info.json': '{"name":"Mod"}',
+            'Assets/Installation/a/b/__info': 'cache',
+            'Assets/Uninstallation/c/d/edit_info': 'cache',
+        }
+        self.assertTrue(self.api._install_mod_sync(
+            'Mod', 'ok', [], [[{'name': 'Mod'}]]))
+        mod = Path('mods/Mod')
+        self.assertFalse((mod / 'Assets/Installation/a/b/__info').exists())
+        self.assertFalse((mod / 'Assets/Uninstallation/c/d/edit_info').exists())
+
     def test_failed_directory_swap_restores_original(self):
         prior = self.fixture('addons/Local', {
             'addon_info.json': '{"name":"CloudName"}', 'scr.py': 'old code',
@@ -388,6 +401,22 @@ class WorkflowInfoTest(unittest.TestCase):
             self.assertEqual(saved['requires'], ['WarpHook', 'PaneLib'])
             self.assertEqual(saved['tags'], ['test'])
             self.assertEqual(saved['version'], '0.0.2')
+
+    def test_workflow_cleans_asset_info_before_packaging(self):
+        workflow_dir = str(ROOT / 'tools/workflow')
+        sys.path.insert(0, workflow_dir)
+        self.addCleanup(sys.path.remove, workflow_dir)
+        import core
+
+        with tempfile.TemporaryDirectory() as tmp:
+            pkg = Path(tmp) / 'Demo'
+            cache = pkg / 'Assets' / 'Installation' / 'a' / 'b'
+            cache.mkdir(parents=True)
+            (cache / '__info').write_text('cache', encoding='utf-8')
+            (cache / 'keep.txt').write_text('keep', encoding='utf-8')
+            self.assertEqual(core.clean_asset_info_files(pkg), 1)
+            self.assertFalse((cache / '__info').exists())
+            self.assertTrue((cache / 'keep.txt').exists())
 
 
 if __name__ == '__main__':

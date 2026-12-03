@@ -288,6 +288,8 @@ def run_worker(package_dir, debug: bool = False) -> int:
 
     name = pkg.name
     core.append_worker_log(name, "worker 启动, pid=%d" % os.getpid())
+    # 双保险：即使从旧入口直接拉起 worker，也先清理 Assets 下的缓存元数据。
+    core.clean_asset_info_files(pkg)
 
     current = core._read_json(pkg / core.JOB_NAME)
     try:

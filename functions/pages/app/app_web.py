@@ -2701,6 +2701,26 @@ class AppApi:
     _resource_install_lock = threading.Lock()
 
     @staticmethod
+    def _cleanup_asset_info(directory):
+        """删除 Mod 根 ``Assets/`` 下各子目录里的 ``__info`` / ``*_info``。
+
+        这些是 Unity 资源缓存元数据，留在 Mod 目录里没有用途。失败静默，
+        不影响安装结果。
+        """
+        assets = os.path.join(directory, 'Assets')
+        if not os.path.isdir(assets):
+            return
+        for root, _dirs, files in os.walk(assets):
+            for name in files:
+                lower = name.lower()
+                if lower != '__info' and not lower.endswith('_info'):
+                    continue
+                try:
+                    os.remove(os.path.join(root, name))
+                except OSError:
+                    pass
+
+    @staticmethod
     def _cache_temp_dir(name):
         """返回 cache 下的专用临时目录，并顺手清理一天前的残留。
 
@@ -2742,6 +2762,8 @@ class AppApi:
                 return False
             if not os.path.lexists(dest):
                 os.replace(target, dest)
+                if kind == 'mod':
+                    self._cleanup_asset_info(dest)
                 return True
             if not replace:
                 raise FileExistsError(f'插件 {local_dir} 已安装')
@@ -2794,6 +2816,8 @@ class AppApi:
                     os.rmdir(backup_root)
 
             shutil.rmtree(backup_root, ignore_errors=True)
+            if kind == 'mod':
+                self._cleanup_asset_info(dest)
             return True
 
     def _merge_resource_settings(self, kind, existing, staged):

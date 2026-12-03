@@ -82,6 +82,29 @@ def ensure_dirs() -> None:
     MODS_DIR.mkdir(parents=True, exist_ok=True)
 
 
+def clean_asset_info_files(root) -> int:
+    """删除包根 ``Assets/`` 下所有子目录里的 ``__info`` / ``*_info`` 文件。
+
+    这些是 Unity 资源缓存元数据，不应随 Mod 包发布；打包前静默清理，
+    返回删除数量。
+    """
+    assets = Path(root) / 'Assets'
+    if not assets.is_dir():
+        return 0
+    removed = 0
+    for path in assets.rglob('*'):
+        if not path.is_file():
+            continue
+        name = path.name.lower()
+        if name == '__info' or name.endswith('_info'):
+            try:
+                path.unlink()
+                removed += 1
+            except OSError:
+                pass
+    return removed
+
+
 def _now_iso() -> str:
     return datetime.now().isoformat(timespec="seconds")
 
@@ -1069,6 +1092,9 @@ def start_package(name) -> dict:
     job = read_job(name)
     if job["status"] == "running":
         return {"ok": False, "error": "正在打包，请等待完成"}
+
+    # 打包前清掉 Assets 下的 Unity 缓存元数据，避免它们进入发布包。
+    clean_asset_info_files(pkg)
 
     files = package_files(name)
     counts = _file_counts(files)
