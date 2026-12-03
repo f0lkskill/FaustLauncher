@@ -2,6 +2,7 @@
 
 import subprocess
 import os
+import threading
 
 from functions.base.settings_manager import get_settings_manager
 from functions.base.launcher_mode import is_launcher_mode, project_root, STEAM_BINDING_KEY
@@ -151,7 +152,7 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
             [loader_py, loader_script, game_exe, f"--threads={thread_count}",
              *mode_args, *clean_args],
             creationflags=subprocess.CREATE_NO_WINDOW)
-        _open_progress(proc.pid)
+        _open_progress_when_active(proc)
         return
 
     if external_available:
@@ -167,13 +168,13 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
         flags = subprocess.CREATE_NO_WINDOW if _settings.get_setting("hide_mod_load") else 0
         proc = subprocess.Popen([builtin_exe, game_exe, f"--threads={thread_count}",
                                  *mode_args, *clean_args], creationflags=flags)
-        _open_progress(proc.pid)
+        _open_progress_when_active(proc)
         return
 
     print("使用内置 mod loader (venv 直跑) 启动...")
     proc = subprocess.Popen([loader_py, loader_script, game_exe, f"--threads={thread_count}",
                              *mode_args, *clean_args], creationflags=subprocess.CREATE_NO_WINDOW)
-    _open_progress(proc.pid)
+    _open_progress_when_active(proc)
 
 
 def _open_progress(loader_pid: int):
@@ -186,3 +187,19 @@ def _open_progress(loader_pid: int):
     """
     from functions.pages.tools.mod_loader_progress import open_mod_loader_progress
     open_mod_loader_progress(loader_pid)
+
+
+def _open_progress_when_active(proc, delay: float = 1.5):
+    """确认 loader 没有立即退出后再弹进度窗口。
+
+    mod loader 在“文件列表没变”时会直接退出；如果一启动就弹进度窗口，
+    用户会看到窗口闪一下。这里先等一小段时间，进程仍在运行才弹。
+    """
+    def _wait():
+        try:
+            proc.wait(timeout=delay)
+        except subprocess.TimeoutExpired:
+            _open_progress(proc.pid)
+        except Exception:
+            pass
+    threading.Thread(target=_wait, name="mod-loader-progress", daemon=True).start()
