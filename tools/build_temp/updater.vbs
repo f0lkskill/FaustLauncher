@@ -46,7 +46,7 @@ End If
 ' ========== 等待旧进程退出 (5 秒) ==========
 ' 旧启动器退出时会先隐藏窗口再后台慢慢关闭 (WebView2 销毁), 需等待其完全退出,
 ' 否则覆盖 exe 时文件被占用而失败
-WScript.Sleep 5000
+WScript.Sleep 8000
 
 ' ========== 1) 顶层文件: 覆盖复制 (排除 VBS 自己) ==========
 For Each file In fso.GetFolder(currentDir).Files
