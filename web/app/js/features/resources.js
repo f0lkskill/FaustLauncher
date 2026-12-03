@@ -488,6 +488,7 @@ function buildResCard(item) {
           (ver ? '<span class="res-ver-inline">v' + esc(ver) + '</span>' : '') +
         '</div>' +
         '<div class="res-desc">' + esc(desc) + '</div>' +
+        (item.load_error ? '<div class="res-load-error">' + esc(item.load_error) + '</div>' : '') +
         (authorLinksHtml(item.author_links) ? '<div class="res-desc res-authors">' + authorLinksHtml(item.author_links) + '</div>' : '') +
       '</div>' +
     '</div>' +

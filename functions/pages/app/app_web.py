@@ -2287,6 +2287,11 @@ class AppApi:
                         'settings': info.get('settings', {}),
                         'tags': cloud_tags or local_tags,
                         'reinstall_available': cloud_item is not None,
+                        'load_error': (
+                            (addon_manager.dep_skipped.get(name) if addon_manager is not None else '')
+                            or ('' if os.path.isfile(os.path.join(base, name, 'scr.py'))
+                                else '缺少 scr.py')
+                        ),
                     })
         except Exception as e:
             print(f"读取插件失败: {e}")
@@ -2793,7 +2798,11 @@ class AppApi:
                 self._merge_resource_settings(kind, dest, target)
                 if cancelled and cancelled():
                     if addon_stopped:
-                        self._reload_addons_async(notify=False)
+                        reload_one = getattr(self, '_reload_addon_async', None)
+                        if reload_one is not None:
+                            reload_one(local_dir, notify=False)
+                        else:
+                            self._reload_addons_async(notify=False)
                     return False
                 os.replace(dest, backup)
                 try:
@@ -2809,7 +2818,11 @@ class AppApi:
                     raise
             except Exception:
                 if addon_stopped:
-                    self._reload_addons_async(notify=False)
+                    reload_one = getattr(self, '_reload_addon_async', None)
+                    if reload_one is not None:
+                        reload_one(local_dir, notify=False)
+                    else:
+                        self._reload_addons_async(notify=False)
                 raise
             finally:
                 if not os.path.lexists(backup):
@@ -2860,7 +2873,11 @@ class AppApi:
                 name = self._resource_package(target, kind)
                 self._install_staged_resource(kind, target, name, replace=kind == 'mod')
             if kind == 'addon':
-                self._reload_addons_async()
+                reload_one = getattr(self, '_reload_addon_async', None)
+                if reload_one is not None:
+                    reload_one(name, notify=False)
+                else:
+                    self._reload_addons_async(notify=False)
             return {'ok': True, 'error': None, 'name': name}
         except Exception as exc:
             return {'ok': False, 'error': str(exc)}
@@ -2880,8 +2897,16 @@ class AppApi:
                 return {'ok': False, 'error': None}
             if path.lower().endswith(('.zip', '.7z')):
                 return self._install_from_archive(path, 'addon')
-            from functions.extension.addon.addon_utils import AddonManager
-            ok = AddonManager().add_addon(path)
+            from functions.extension.addon.addon_utils import validate_addon_dir
+            name, error = validate_addon_dir(path)
+            if error:
+                return {'ok': False, 'error': error}
+            manager = getattr(self.core, 'addon_manager', None)
+            if manager is None or not hasattr(manager, 'add_addon'):
+                return {'ok': False, 'error': '插件管理器不可用'}
+            ok = manager.add_addon(path, name)
+            if ok:
+                self._reload_addon_async(name, notify=False)
             return {'ok': bool(ok), 'error': None}
         except Exception as e:
             return {'ok': False, 'error': str(e)}
@@ -2952,6 +2977,7 @@ class AppApi:
                         self.core._on_reload_addons()
                     except Exception as e:
                         print(f"重载插件失败: {e}")
+                    notify_translate_source_changed()
                     if want_notify:
                         try:
                             self._notify_res_changed('addon')
@@ -3003,6 +3029,8 @@ class AppApi:
                             self.core._on_reload_addon(item)
                         except Exception as e:
                             print(f"重载插件 {item} 失败: {e}")
+                    # 汉化源可能随插件重载变化；即使不刷新资源列表也要更新芯片。
+                    notify_translate_source_changed()
                     if want_notify:
                         try:
                             self._notify_res_changed('addon')
@@ -3028,6 +3056,31 @@ class AppApi:
         except Exception as e:
             print(f"触发插件 {name} 的禁用回调失败: {e}")
 
+    def _disable_dependent_addons(self, name, unload=False):
+        """依赖被禁用/删除时，按默认禁用流程逐个关闭依赖它的插件。"""
+        am = getattr(self.core, 'addon_manager', None)
+        if am is None or not hasattr(am, 'get_dependent_addons'):
+            return
+        import os
+        for dep in am.get_dependent_addons(name):
+            path = os.path.join('addons', str(dep), 'addon_info.json')
+            if not os.path.exists(path):
+                continue
+            try:
+                info = read_json(path)
+                if info.get('permanent'):
+                    continue
+                settings = info.setdefault('settings', {})
+                if not bool(settings.get('enable', True)):
+                    continue
+                settings['enable'] = False
+                write_json(path, info, indent=4)
+                self._fire_addon_disabled(dep)
+                if unload and hasattr(am, 'unload_addon'):
+                    am.unload_addon(dep)
+            except Exception as exc:
+                print(f'禁用依赖插件 {dep} 失败: {exc}')
+
     def set_addon_settings(self, name, settings):
         """设置插件设置。"""
         import json, os
@@ -3044,6 +3097,7 @@ class AppApi:
             write_json(path, info, indent=4)
             if was_enabled and not bool(info['settings'].get('enable', True)):
                 self._fire_addon_disabled(name)
+                self._disable_dependent_addons(name)
             # 只重载这个插件；改设置没有必要把所有插件都卸载重跑。
             self._reload_addon_async(name)
             return {'error': None}
@@ -3080,6 +3134,7 @@ class AppApi:
             write_json(path, info, indent=4)
             if was_enabled and not bool(enabled):
                 self._fire_addon_disabled(name)
+                self._disable_dependent_addons(name)
             # 后端要真正卸载/重新加载插件（否则开关只是改了个 JSON 字段）。
             # notify=False: 前端那张卡片已经就地更新过，不再让列表整体重建。
             # 只重载这个插件及其依赖者，其他插件保持运行。
@@ -3171,6 +3226,8 @@ class AppApi:
             # 目录当工作目录时，文件能删掉但目录会一直提示被占用。
             self._release_addon_dir(name)
             am = getattr(self.core, 'addon_manager', None)
+            # 删除依赖提供方时，依赖它的插件也走默认禁用流程，避免留下坏引用。
+            self._disable_dependent_addons(name, unload=True)
             ok = False
             if am is not None and hasattr(am, 'delete_addon'):
                 ok = bool(am.delete_addon(str(name)))
@@ -3193,6 +3250,13 @@ class AppApi:
                     ok = True
             if not ok:
                 return {'error': f'插件 {name} 删除失败，目录仍被占用'}
+            # 删除后插件注册的自定义汉化源要同步从全局列表移除，并刷新首页芯片。
+            try:
+                if am is not None and hasattr(am, '_sync_extend_translate_source'):
+                    am._sync_extend_translate_source()
+            except Exception:
+                pass
+            notify_translate_source_changed()
             return {'error': None}
         except Exception as e:
             return {'error': str(e)}
@@ -3633,7 +3697,8 @@ if %errorlevel% equ 0 (
             # 只重载新插件，并连带重载依赖它的插件；不再全量卸载重跑。
             reload_one = getattr(self, '_reload_addon_async', None)
             if reload_one is not None:
-                reload_one(name, notify=False)
+                # 实际落盘目录可能和云端显示名不同（重装时尤其明显）。
+                reload_one(local_dir or name, notify=False)
             else:
                 self._reload_addons_async(notify=False)
         log(f'{name} 安装完成')
@@ -4746,6 +4811,19 @@ def _start_tray(core, window, win32_show):
     threading.Thread(target=tray.run, daemon=True).start()
     return tray
 
+#: 由 run_web_ui 注入的前端推送器；页面还没起来时保持 None。
+_translate_source_pusher = None
+
+
+def notify_translate_source_changed():
+    """通知前端重新读取当前汉化源名称（插件注册/移除自定义源后调用）。"""
+    try:
+        if _translate_source_pusher is not None:
+            _translate_source_pusher()
+    except Exception:
+        pass
+
+
 def run_web_ui(debug: bool = False):
     """执行Web界面。"""
     try:
@@ -4796,6 +4874,10 @@ def run_web_ui(debug: bool = False):
                     sys.__stderr__.write(f"执行JS代码失败: {e}\n")
                 except Exception:
                     pass
+
+    global _translate_source_pusher
+    _translate_source_pusher = lambda: _evaluate_js(
+        "window.__onTranslateSourceChanged && window.__onTranslateSourceChanged()")
 
     def _push_log(text):
         """内部推送日志。"""

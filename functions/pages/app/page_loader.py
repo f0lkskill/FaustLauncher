@@ -1071,6 +1071,8 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
                                 manager.reload_addon(directory)
                             except Exception as exc:
                                 print(f"重载更新后的插件 {directory} 失败: {exc}")
+                        from functions.pages.app.app_web import notify_translate_source_changed
+                        notify_translate_source_changed()
                 except Exception:
                     pass
             except Exception as e:

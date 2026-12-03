@@ -35,6 +35,10 @@ if (typeof _currentRec !== 'undefined' && _currentRec && typeof renderRecommend 
 // 插件增删/重载后: 插件可能注册了自定义汉化源, 主页"汉化源"名字要重新取
 if (typeof updateSourceChip === 'function') updateSourceChip();
 };
+// 只刷新汉化源芯片，不重建资源列表（安装/删除/重载路径共用）
+window.__onTranslateSourceChanged = function () {
+  if (typeof updateSourceChip === 'function') updateSourceChip();
+};
 // 后端自动设置游戏路径后同步前端 (设置页控件 + 首页路径 chip)
 window.__onPathSynced = function () {
 if (typeof updatePathChip === 'function') updatePathChip();

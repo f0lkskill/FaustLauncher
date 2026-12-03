@@ -18,6 +18,7 @@
 :meth:`AddonManager.reload_all_addons`。
 """
 
+import importlib
 import os
 import json
 import sys
@@ -188,6 +189,9 @@ class AddonManager:
         # 插件却留下旧菜单/汉化源/命名空间。
         self._addon_menu_items: Dict[str, List[Any]] = {}
         self._addon_translate_sources: Dict[str, List[Any]] = {}
+        # 禁用回调刚执行过的函数 id；随后 unload_addon 再遇到同一个 on_unload
+        # 时跳过，避免插件把 disabled = on_unload 后重复清理。
+        self._disabled_callback_ids: Dict[str, set] = {}
         # 全量重载与单插件重载不能同时改管理器状态；RLock 允许嵌套调用。
         self._reload_lock = threading.RLock()
         self.scan_addons()
@@ -370,6 +374,16 @@ class AddonManager:
                 return path
         return None
     
+    def _canonical_addon_name(self, addon_name: str) -> str:
+        """按 Windows 目录规则（忽略大小写）找到实际插件目录名。"""
+        want = os.path.normcase(str(addon_name or '').strip())
+        if not want:
+            return ''
+        for name in self.addon_names:
+            if os.path.normcase(name) == want:
+                return name
+        return ''
+
     def get_all_addons(self) -> List[Dict[str, Any]]:
         """返回 ``[{'name', 'path', 'info'}, ...]``；清单读不到时用占位描述。"""
         addons = []
@@ -450,7 +464,12 @@ class AddonManager:
         """
         names = list(self.addon_names)
         exists = set(names)
-        requires = {name: self.get_addon_requires(name) for name in names}
+        requires: Dict[str, List[str]] = {}
+        for name in names:
+            requires[name] = [
+                self._canonical_addon_name(dep) or dep
+                for dep in self.get_addon_requires(name)
+            ]
 
         order: List[str] = []
         state: Dict[str, int] = {}       # 1=访问中 2=已完成
@@ -593,10 +612,20 @@ class AddonManager:
         except Exception:
             pass
 
-        missing = [dep for dep in self.get_addon_requires(addon_name)
-                   if dep not in self.addon_names]
+        requires = [
+            self._canonical_addon_name(dep) or dep
+            for dep in self.get_addon_requires(addon_name)
+        ]
+        missing = [dep for dep in requires if dep not in self.addon_names]
         if missing:
             reason = '缺少依赖: ' + ', '.join(missing)
+            self.dep_skipped[addon_name] = reason
+            print(f"插件 {addon_name} 跳过载入（{reason}）")
+            return False
+        # 依赖被禁用或载入失败时，子插件不能继续启动；不能只看目录是否存在。
+        unavailable = [dep for dep in requires if dep not in self.loaded_modules]
+        if unavailable:
+            reason = '依赖未载入: ' + ', '.join(unavailable)
             self.dep_skipped[addon_name] = reason
             print(f"插件 {addon_name} 跳过载入（{reason}）")
             return False
@@ -608,10 +637,14 @@ class AddonManager:
 
         scr_path = os.path.join(addon_path, 'scr.py')
         if not os.path.exists(scr_path):
+            reason = '缺少 scr.py'
+            self.dep_skipped[addon_name] = reason
+            print(f"插件 {addon_name} 跳过载入（{reason}）")
             return False
 
         self._copy_extra_files(addon_name)
         print(f"载入插件 {addon_name}...")
+        module_globals: Dict[str, Any] = {}
 
         try:
             ADDON_ARG['AddonManager'] = self
@@ -645,6 +678,10 @@ class AddonManager:
                 clear_current_owner()
                 self._record_addon_side_effects(
                     addon_name, menu_before, custom_before, source_before)
+                if not hasattr(self, 'gamestart_owners'):
+                    self.gamestart_owners = {}
+                for f in self.gamestart_funcs[_gs_before:]:
+                    self.gamestart_owners[id(f)] = addon_name
 
             mod = ModuleType(f"__addon_{addon_name}__")
             mod.__dict__.update({k: v for k, v in module_globals.items() if not k.startswith('__')})
@@ -652,16 +689,26 @@ class AddonManager:
             self.loaded_modules[addon_name] = mod
             self.dep_skipped.pop(addon_name, None)
 
-            if not hasattr(self, 'gamestart_owners'):
-                self.gamestart_owners = {}
-            for f in self.gamestart_funcs[_gs_before:]:
-                self.gamestart_owners[id(f)] = addon_name
-
             # Legacy addons append directly to menu_items; refresh after loading too.
             self._refresh_tray_menu()
             print(f"插件 {addon_name} 初始化完成!")
             return True
         except Exception as e:
+            # 失败也要走一次卸载收尾：插件可能已经启动线程、注册回调或命名空间。
+            partial = ModuleType(f"__addon_{addon_name}__")
+            try:
+                partial.__dict__.update({
+                    k: v for k, v in module_globals.items()
+                    if not k.startswith('__')
+                })
+                partial.__file__ = scr_path
+            except Exception:
+                pass
+            try:
+                self.unload_addon(addon_name, module=partial)
+            except Exception as cleanup_error:
+                print(f"回滚插件 {addon_name} 失败: {cleanup_error}")
+            self.dep_skipped[addon_name] = f'载入失败: {e}'
             print(f"插件 {addon_name} 载入失败: {e}")
             return False
         
@@ -680,26 +727,65 @@ class AddonManager:
         for disabled_func in self.disabled_funcs:
             if disabled_func.get('name') == addon_name and disabled_func.get('func'):
                 try:
-                    disabled_func['func']()
+                    func = disabled_func['func']
+                    self._disabled_callback_ids.setdefault(addon_name, set()).add(id(func))
+                    func()
                     print(f"插件 {addon_name} 的禁用回调已执行")
                 except Exception as e:
                     print(f"执行插件 {addon_name} 的禁用回调失败: {e}")
 
-    def unload_addon(self, addon_name: str) -> bool:
+    def _purge_addon_modules(self, addon_name: str) -> None:
+        """移除插件目录下的模块缓存和 sys.path 条目，保证重载能读到新代码。"""
+        addon_path = self.get_addon_path(addon_name)
+        if not addon_path:
+            return
+        root = os.path.normcase(os.path.abspath(addon_path))
+        prefix = root + os.sep
+        for module_name, module in list(sys.modules.items()):
+            file_path = getattr(module, '__file__', None)
+            if not file_path:
+                continue
+            try:
+                current = os.path.normcase(os.path.abspath(file_path))
+            except (OSError, TypeError):
+                continue
+            if current == root or current.startswith(prefix):
+                sys.modules.pop(module_name, None)
+        for entry in list(sys.path):
+            try:
+                current = os.path.normcase(os.path.abspath(entry or ''))
+            except (OSError, TypeError):
+                continue
+            if current == root or current.startswith(prefix):
+                sys.path.remove(entry)
+        importlib.invalidate_caches()
+
+    def unload_addon(self, addon_name: str, module=None) -> bool:
         """卸载单个插件：执行它的 ``on_unload`` 并从管理器里摘掉。
 
         与 :meth:`remove_addon` 的区别：这里**只停插件、不碰磁盘**。重装插件前
         要先让插件的线程、共享内存、外部子进程收尾，之后才能安全删除目录。
+
+        Args:
+            addon_name: 插件目录名。
+            module: 可选的已执行模块；插件载入失败时传入部分执行的 globals，
+                让 ``on_unload`` 仍能清理已启动的资源。
         """
         name = str(addon_name or '').strip()
         mod = self.loaded_modules.pop(name, None)
+        if module is not None:
+            mod = module
         if mod is not None:
+            fired = self._disabled_callback_ids.pop(name, set())
             try:
                 on_unload = getattr(mod, 'on_unload', None)
-                if callable(on_unload):
+                # 禁用流程已经执行过同一个 on_unload 时不要重复调用。
+                if callable(on_unload) and id(on_unload) not in fired:
                     on_unload()
             except Exception as e:  # noqa: BLE001 - 插件收尾失败也要继续删
                 print(f"卸载插件 {name} 时出错: {type(e).__name__}: {e}")
+        else:
+            self._disabled_callback_ids.pop(name, None)
 
         # 摘掉这个插件遗留的回调，避免重装后同一函数被注册两次。
         owners = getattr(self, 'gamestart_owners', {}) or {}
@@ -723,6 +809,7 @@ class AddonManager:
                 item for item in self.extend_translate_source if item is not source]
         self.namespaces.drop_owner(name)
         self.dep_skipped.pop(name, None)
+        self._purge_addon_modules(name)
         self._refresh_tray_menu()
         return mod is not None
 
@@ -742,6 +829,7 @@ class AddonManager:
             for key in [f"__addon_{name}__"]:
                 if key in sys.modules:
                     del sys.modules[key]
+            self._purge_addon_modules(name)
 
         self.loaded_modules.clear()
         self.gamestart_funcs.clear()
@@ -755,6 +843,7 @@ class AddonManager:
         self.run_funcs.clear()
         self._addon_menu_items.clear()
         self._addon_translate_sources.clear()
+        self._disabled_callback_ids.clear()
         self.clear_custom_tray_items()
 
     def reload_all_addons(self, ADDON_ARG: Optional[Dict[str, Any]] = None) -> bool:
@@ -792,11 +881,13 @@ class AddonManager:
         Returns:
             list[str]: 依赖它的插件名（不含自身），顺序不保证。
         """
+        addon_name = self._canonical_addon_name(addon_name) or str(addon_name or '').strip()
         reverse: Dict[str, List[str]] = {name: [] for name in self.addon_names}
         for name in self.addon_names:
             for dep in self.get_addon_requires(name):
-                if dep in reverse:
-                    reverse[dep].append(name)
+                canonical = self._canonical_addon_name(dep)
+                if canonical:
+                    reverse[canonical].append(name)
 
         result: List[str] = []
         seen = {addon_name}
@@ -809,6 +900,10 @@ class AddonManager:
             result.append(current)
             stack.extend(reverse.get(current, []))
         return result
+
+    def get_dependent_addons(self, addon_name: str) -> List[str]:
+        """返回依赖指定插件的插件（供禁用/卸载做级联判断）。"""
+        return self._dependent_addons(addon_name)
 
     def reload_addon(self, addon_name: str,
                      ADDON_ARG: Optional[Dict[str, Any]] = None) -> bool:
@@ -827,13 +922,14 @@ class AddonManager:
             bool: 流程是否完成（插件自身载入失败仍返回 True，失败信息由
             ``run_addon`` 打印）。
         """
-        name = str(addon_name or '').strip()
-        if not name:
+        requested = str(addon_name or '').strip()
+        if not requested:
             return False
         args = ADDON_ARG if ADDON_ARG is not None else {}
 
         with self._reload_lock:
             self.scan_addons()
+            name = self._canonical_addon_name(requested) or requested
             dependents = self._dependent_addons(name)
             targets = [name] + dependents
 
@@ -854,13 +950,21 @@ class AddonManager:
                 for item in dependents:
                     self.dep_skipped[item] = f'依赖已禁用: {name}'
 
+            target_failed = False
             for item in targets:
-                if item != name and not enabled:
-                    continue
+                if item != name:
+                    if not enabled:
+                        continue
+                    if target_failed:
+                        self.dep_skipped[item] = f'依赖重载失败: {name}'
+                        continue
                 try:
-                    self.run_addon(item, args)
+                    ok = self.run_addon(item, args)
                 except Exception as exc:
                     print(f"重载插件 {item} 时发生未捕获错误: {exc}")
+                    ok = False
+                if item == name and not ok:
+                    target_failed = True
 
             self._sync_extend_translate_source()
             self._refresh_tray_menu()

@@ -105,6 +105,49 @@ class SingleAddonReloadTest(unittest.TestCase):
         self.assertEqual((target / 'addon_text.json').read_text(encoding='utf-8'),
                          '{"demo": 1}')
 
+    def test_disabled_dependency_skips_enabled_dependent(self):
+        info_path = self.addons / 'A' / 'addon_info.json'
+        info = json.loads(info_path.read_text(encoding='utf-8'))
+        info['settings']['enable'] = False
+        info_path.write_text(json.dumps(info), encoding='utf-8')
+        order, _ = self.manager.resolve_load_order()
+        for name in order:
+            self.manager.run_addon(name, {})
+        self.assertNotIn('A', self.manager.loaded_modules)
+        self.assertNotIn('C', self.manager.loaded_modules)
+        self.assertIn('依赖未载入', self.manager.dep_skipped.get('C', ''))
+
+    def test_unload_purges_plugin_modules_and_sys_path(self):
+        module_path = self.addons / 'A' / 'temp_addon_module.py'
+        module_path.write_text('VALUE = 1\n', encoding='utf-8')
+        module = type(sys)('temp_addon_module')
+        module.__file__ = str(module_path)
+        sys.modules['temp_addon_module'] = module
+        sys.path.append(str(self.addons / 'A'))
+        self.manager.unload_addon('A')
+        self.assertNotIn('temp_addon_module', sys.modules)
+        self.assertNotIn(str(self.addons / 'A'), sys.path)
+
+    def test_failed_load_rolls_back_registered_side_effects(self):
+        folder = self.addons / 'Broken'
+        folder.mkdir()
+        (folder / 'addon_info.json').write_text(
+            json.dumps({'name': 'Broken', 'settings': {'enable': True}}),
+            encoding='utf-8')
+        script = "\n".join([
+            'MANAGER = ADDON_ARG["AddonManager"]  # noqa: F821',
+            'MANAGER.menu_items.append("menu-Broken")',
+            'MANAGER.gamestart_funcs.append(lambda: None)',
+            'raise RuntimeError("boom")',
+        ])
+        (folder / 'scr.py').write_text(script, encoding='utf-8')
+        self.manager.scan_addons()
+        self._reset()
+        self.assertFalse(self.manager.run_addon('Broken', {}))
+        self.assertNotIn('Broken', self.manager.loaded_modules)
+        self.assertNotIn('menu-Broken', self.manager.menu_items)
+        self.assertIn('载入失败', self.manager.dep_skipped.get('Broken', ''))
+
     def test_delete_addon_only_unloads_target(self):
         self._load_all()
         self._reset()
