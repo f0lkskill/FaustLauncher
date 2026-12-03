@@ -579,7 +579,7 @@ function resStateHtml(enabled) {
 // 启用/禁用是例外项：完全由外部资源卡片/标题状态控制，详情里不渲染。
 function renderSettingsFields(settings, opts) {
   const keys = (settings ? Object.keys(settings) : []).filter(k => k !== 'enable');
-  if (!keys.length) return '<div class="res-empty">暂无配置项</div>';
+  if (!keys.length) return '';
   let html = '<div class="res-settings">';
   keys.forEach(k => {
     const v = settings[k];
@@ -701,6 +701,10 @@ function openResModal(kind, item) {
   const author = item.author || '';
   const ver = item.version || '';
   const canReinstall = !!item.reinstall_available && !(isAddon && isDependencyAddon(item));
+  const settingsHtml = renderSettingsFields(item.settings, { permanent: item.permanent });
+  const settingsBlock = settingsHtml
+    ? '<div class="res-settings-scroll">' + settingsHtml + '</div>'
+    : '';
   const panel = document.createElement('div');
   panel.id = 'res-modal';
   panel.className = 'panel-overlay';
@@ -724,7 +728,7 @@ function openResModal(kind, item) {
         '</div>' +
       '</div>' +
       '<div class="res-detail-desc">' + esc(item.description || '（无描述）') + '</div>' +
-      '<div class="res-settings-scroll">' + renderSettingsFields(item.settings, { permanent: item.permanent }) + '</div>' +
+      settingsBlock +
       ((item.requires || []).length ? '<div class="res-dep-list" id="res-dep-list"></div>' : '') +
       '</div>' +
       '<div class="res-detail-ops">' +
