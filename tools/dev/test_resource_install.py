@@ -172,7 +172,7 @@ class ResourceInstallTest(unittest.TestCase):
         self.assertEqual(self.stops, [])
         self.assertEqual(self.mod_unloads, [])
 
-    def test_reinstall_preserves_directory_appearance_and_settings(self):
+    def test_reinstall_keeps_user_files_but_uses_new_package_settings(self):
         addon = self.fixture('addons/Local', {
             'addon_info.json': '{"name":"CloudName","settings":{"enable":false,"custom":123}}',
             'scr.py': 'old code', '外来外观/skin.bundle': 'look',
@@ -190,7 +190,7 @@ class ResourceInstallTest(unittest.TestCase):
         self.assertEqual(read_json(addon / '外来外观/.mos-library.json')['id'], 'current')
         self.assertEqual((addon / 'configuration/presets.json').read_text(), 'user presets')
         self.assertEqual(read_json(addon / 'addon_info.json')['settings'],
-                         {'enable': False, 'custom': 123, 'new': 456})
+                         {'enable': True, 'new': 456})
         self.assertFalse(Path('addons/CloudName').exists())
         self.assertEqual(self.stops, ['Local'])
         self.assertEqual(len(self.reloads), 1)
@@ -210,7 +210,8 @@ class ResourceInstallTest(unittest.TestCase):
         self.assertTrue((mod / 'data/new.bundle').is_file())
         self.assertFalse((mod / 'data/old.bundle').exists())
         self.assertEqual((mod / 'data/notes.txt').read_text(), 'user notes')
-        self.assertEqual(read_json(mod / 'mod_info.json')['settings'], {'enable': True})
+        # 新包的 mod_info.json 原样使用，不再把旧 settings 合并进来。
+        self.assertNotIn('settings', read_json(mod / 'mod_info.json'))
 
     def test_failed_directory_swap_restores_original(self):
         prior = self.fixture('addons/Local', {

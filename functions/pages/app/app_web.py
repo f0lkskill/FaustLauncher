@@ -2770,6 +2770,11 @@ class AppApi:
             return True
 
     def _merge_resource_settings(self, kind, existing, staged):
+        """只保留旧包里的用户独有文件，不重写新包的清单。
+
+        新资源的 ``addon_info.json`` / ``mod_info.json`` 必须原样使用包内
+        内容；把旧配置合并进去会让新版本声明的默认值、设置项被旧数据污染。
+        """
         info_name = f'{kind}_info.json'
         try:
             old_info = read_json(os.path.join(existing, info_name))
@@ -2784,16 +2789,6 @@ class AppApi:
             excluded += ('Installer.bat', 'Uninstaller.bat')
         excluded = {os.path.normcase(os.path.normpath(path)) for path in excluded}
         self._copy_user_resource_files(existing, staged, excluded=excluded)
-        settings = old_info.get('settings')
-        if isinstance(settings, dict):
-            target_info = os.path.join(staged, info_name)
-            new_info = read_json(target_info)
-            new_settings = new_info.get('settings')
-            if isinstance(new_settings, dict):
-                settings = {**new_settings, **settings}
-            new_info['settings'] = settings
-            with open(target_info, 'w', encoding='utf-8') as file:
-                json.dump(new_info, file, ensure_ascii=False, indent=4)
 
     def _install_from_archive(self, archive, kind):
         """验证本地 ZIP/7z，再将资源移入安装目录。"""
@@ -3769,6 +3764,15 @@ if %errorlevel% equ 0 (
                 self._dl_cancelled.discard(task)
             raise
         return True
+
+    def download_api_version(self):
+        """下载 API 版本，供前端判断是否支持任务 ID / 依赖预下载。
+
+        旧版后端只有 ``download_addon(name, url)``，新版接受
+        ``local_dir`` 与 ``download_id``。前端先问版本，旧版就退回两参数
+        调用，避免直接抛 ``TypeError: takes 3 positional arguments``。
+        """
+        return 2
 
     def download_addon(self, name, url, local_dir=None, download_id=''):
         """从下载中心安装插件及其依赖。"""
