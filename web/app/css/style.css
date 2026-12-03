@@ -592,18 +592,18 @@ body.term-open .skin-wrap {
   position: relative; display: flex; align-items: center;
   flex: 1; min-width: 160px; max-width: 260px; margin-right: auto;
 }
-.res-search-wrap .res-search-ico {
-  position: absolute; left: 10px; width: 16px; height: 16px;
-  /* 放大镜要和 placeholder 一样清楚：用正文色，并直接给 path 上描边。
-     只靠 currentColor 在部分皮肤/水合顺序下会被算成很暗的颜色。 */
-  color: var(--text); pointer-events: none; z-index: 2;
-}
-.res-search-wrap .res-search-ico path {
-  stroke: var(--text) !important;
-  stroke-width: 4.2;
-  opacity: 1;
+/* 用 mask 绘制实色放大镜：颜色只取皮肤变量，不再受 SVG currentColor/水合顺序影响。 */
+.res-search-wrap .res-search-ico { display: none; }
+.res-search-wrap::before {
+  content: ""; position: absolute; left: 10px; top: 50%;
+  width: 16px; height: 16px; z-index: 3; pointer-events: none;
+  transform: translateY(-50%);
+  background-color: var(--text-2);
+  -webkit-mask: url("../assets/icon/search.svg") no-repeat center / contain;
+  mask: url("../assets/icon/search.svg") no-repeat center / contain;
 }
 .res-search {
+  position: relative; z-index: 0;
   width: 100%;
   background: rgba(var(--panel-rgb), var(--panel-alpha));
   border: 1px solid var(--border);
@@ -613,7 +613,7 @@ body.term-open .skin-wrap {
 }
 .res-search:focus { outline: none; border-color: var(--accent); }
 .res-search::placeholder { color: var(--text-3); }
-.res-search-wrap:focus-within .res-search-ico path { stroke: var(--accent) !important; }
+.res-search-wrap:focus-within::before { background-color: var(--accent); }
 /* 图标按钮 */
 .btn-icon { padding: 7px 10px; font-size: 15px; line-height: 1; display: inline-flex; align-items: center; justify-content: center; }
 .btn-icon .ico { width: 17px; height: 17px; }
