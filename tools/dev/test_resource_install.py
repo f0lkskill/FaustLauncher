@@ -6,6 +6,7 @@ from pathlib import Path
 import sys
 import tempfile
 import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
@@ -117,6 +118,17 @@ class ResourceInstallTest(unittest.TestCase):
             member.parent.mkdir(parents=True, exist_ok=True)
             member.write_text(content, encoding='utf-8')
         return directory
+
+    def test_cache_temp_dir_prunes_old_leftovers_only(self):
+        old = Path('cache/download_tmp/.faust-download-old')
+        old.mkdir(parents=True)
+        stale = time.time() - 2 * 24 * 3600
+        os.utime(old, (stale, stale))
+        fresh = Path('cache/download_tmp/.faust-download-fresh')
+        fresh.mkdir()
+        self.api._cache_temp_dir('download_tmp')
+        self.assertFalse(old.exists())
+        self.assertTrue(fresh.exists())
 
     def test_prepare_keeps_existing_addon_and_reports_directory(self):
         prior = self.fixture('addons/LocalName', {

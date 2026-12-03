@@ -2702,9 +2702,27 @@ class AppApi:
 
     @staticmethod
     def _cache_temp_dir(name):
-        """返回 cache 下的专用临时目录，避免在安装根目录留下临时文件夹。"""
+        """返回 cache 下的专用临时目录，并顺手清理一天前的残留。
+
+        下载/解包被取消或外部程序短暂占用文件时，Windows 可能删不掉临时
+        目录；这里只清理明显过期的目录，避免误删正在进行的任务。
+        """
         path = os.path.abspath(os.path.join('cache', name))
         os.makedirs(path, exist_ok=True)
+        import shutil
+        now = time.time()
+        try:
+            with os.scandir(path) as entries:
+                for entry in entries:
+                    try:
+                        if not entry.is_dir():
+                            continue
+                        if now - entry.stat().st_mtime > 24 * 3600:
+                            shutil.rmtree(entry.path, ignore_errors=True)
+                    except OSError:
+                        pass
+        except OSError:
+            pass
         return path
 
     def _install_staged_resource(self, kind, target, local_dir, *, replace=True, cancelled=None):
@@ -2804,7 +2822,8 @@ class AppApi:
         try:
             with tempfile.TemporaryDirectory(
                     prefix='.faust-install-',
-                    dir=self._cache_temp_dir('install_tmp')) as staging:
+                    dir=self._cache_temp_dir('install_tmp'),
+                    ignore_cleanup_errors=True) as staging:
                 extract_dir = os.path.join(staging, self._archive_stage_name(archive))
                 os.mkdir(extract_dir)
                 error = self._extract_archive(archive, extract_dir)
@@ -3552,7 +3571,8 @@ if %errorlevel% equ 0 (
             return False
         with tempfile.TemporaryDirectory(
                 prefix='.faust-download-',
-                dir=self._cache_temp_dir('download_tmp')) as staging:
+                dir=self._cache_temp_dir('download_tmp'),
+                ignore_cleanup_errors=True) as staging:
             unpacked = os.path.join(staging, 'package')
             os.mkdir(unpacked)
             if gui is None:
