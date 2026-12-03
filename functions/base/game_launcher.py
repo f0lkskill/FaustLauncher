@@ -507,6 +507,14 @@ class GameLauncher:
         print(f"[Debug] _apply_changes: 需要处理的目录: {dirs}")
 
         ModManager.load_language('', 'lang')
+        # 插件也支持 extra_files/：启动游戏前统一补导一次，避免插件在
+        # 设置游戏路径之前载入时漏掉。
+        try:
+            manager = getattr(self, '_addon_manager', None)
+            if manager is not None and hasattr(manager, 'copy_all_extra_files'):
+                manager.copy_all_extra_files()
+        except Exception as exc:
+            print(f"[Addon] 导入插件 extra_files 失败(忽略): {exc}")
 
         for dir_path in dirs:
             disabled_layers = set()

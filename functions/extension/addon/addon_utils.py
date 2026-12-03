@@ -524,6 +524,43 @@ class AddonManager:
         if sources:
             self._addon_translate_sources.setdefault(addon_name, []).extend(sources)
 
+    def _copy_extra_files(self, addon_name: str) -> None:
+        """把插件的 ``extra_files/`` 导入游戏当前语言目录。
+
+        和 Mod 的约定一致：``addons/<插件>/extra_files/`` 里的文本资源会
+        覆盖到 ``<游戏>/LimbusCompany_Data/lang/<当前语言>/``。没有游戏路径
+        或没有 extra_files 时静默跳过，不影响插件本身载入。
+
+        Args:
+            addon_name: 插件目录名。
+        """
+        try:
+            source = os.path.join(self.addons_dir, addon_name, 'extra_files')
+            if not os.path.isdir(source):
+                return
+            from functions.base.settings_manager import get_settings_manager
+            game_path = str(get_settings_manager().get_setting('game_path') or '')
+            if not game_path or not os.path.isdir(game_path):
+                return
+            from functions.extension.mod.mod_utils import _translation_dir_name
+            target = os.path.join(game_path, 'LimbusCompany_Data', 'lang',
+                                  _translation_dir_name())
+            os.makedirs(target, exist_ok=True)
+            import shutil
+            shutil.copytree(source, target, dirs_exist_ok=True)
+            print(f"插件 {addon_name} 的 extra_files 已导入: {target}")
+        except Exception as exc:  # noqa: BLE001 - 额外文件失败不影响插件
+            print(f"插件 {addon_name} 的 extra_files 导入失败: {exc}")
+
+    def copy_all_extra_files(self) -> None:
+        """为所有启用中的插件补导 extra_files，游戏启动前调用一次。"""
+        for name in self.addon_names:
+            info = self.get_addon_info(name) or {}
+            if not self.is_addon_permanent(name) and not bool(
+                    (info.get('settings') or {}).get('enable', True)):
+                continue
+            self._copy_extra_files(name)
+
     def run_addon(self, addon_name: str, ADDON_ARG: Optional[Dict[str, Any]] = None) -> bool:
         """按依赖顺序载入单个插件：检查启用状态/依赖，再 exec 它的 scr.py。
 
@@ -573,6 +610,7 @@ class AddonManager:
         if not os.path.exists(scr_path):
             return False
 
+        self._copy_extra_files(addon_name)
         print(f"载入插件 {addon_name}...")
 
         try:

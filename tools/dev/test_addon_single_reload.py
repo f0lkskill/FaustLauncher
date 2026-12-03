@@ -3,7 +3,9 @@ from pathlib import Path
 import json
 import sys
 import tempfile
+from types import SimpleNamespace
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[2]
 sys.path.insert(0, str(ROOT))
@@ -86,6 +88,22 @@ class SingleAddonReloadTest(unittest.TestCase):
         self.assertTrue(self.manager.reload_addon('A'))
         self.assertEqual(
             self._events(), ['unload:C', 'unload:A', 'load:A', 'load:C'])
+
+    def test_extra_files_are_copied_into_game_language_dir(self):
+        game = self.root / 'game'
+        target = game / 'LimbusCompany_Data' / 'lang' / 'LLC_zh-CN'
+        target.mkdir(parents=True)
+        source = self.addons / 'A' / 'extra_files'
+        source.mkdir()
+        (source / 'addon_text.json').write_text('{"demo": 1}', encoding='utf-8')
+        settings = SimpleNamespace(get_setting=lambda key: str(game))
+        with patch('functions.base.settings_manager.get_settings_manager',
+                   return_value=settings), \
+                patch('functions.extension.mod.mod_utils._translation_dir_name',
+                      return_value='LLC_zh-CN'):
+            self.manager.copy_all_extra_files()
+        self.assertEqual((target / 'addon_text.json').read_text(encoding='utf-8'),
+                         '{"demo": 1}')
 
     def test_delete_addon_only_unloads_target(self):
         self._load_all()
