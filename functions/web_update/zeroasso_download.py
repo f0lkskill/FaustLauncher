@@ -82,15 +82,24 @@ def _open_stream(url, source_url, **kwargs):
         resp.raise_for_status()
         return resp
 
+#: 这些是下载链路的内部实现细节，只写终端日志，不要出现在下载抽屉里。
+_HIDDEN_STATUS_WORDS = ('直链', '原链接', '解析', '蓝奏', '限流', 'HTTP')
+
+
 def _status_reporter(gui, label=''):
-    """生成一个状态回调：同时更新下载抽屉文案和终端日志。"""
+    """生成一个状态回调：终端保留细节，下载抽屉只显示用户能理解的阶段。"""
     prefix = f"{label}: " if label else ""
 
     def _status(text):
         """内部状态相关处理。"""
+        raw = str(text)
         try:
             if gui is not None and getattr(gui, 'current_file_var', None) is not None:
-                gui.current_file_var.set(prefix + str(text))
+                if any(word in raw for word in _HIDDEN_STATUS_WORDS):
+                    # 转直链/解析/HTTP 状态码都属于内部步骤，统一收成一句。
+                    gui.current_file_var.set(prefix + '正在准备下载...')
+                else:
+                    gui.current_file_var.set(prefix + raw)
         except Exception:
             pass
         print(f"[Download] {prefix}{text}")
