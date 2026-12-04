@@ -2671,13 +2671,6 @@ class AppApi:
             parts = name.replace('\\', '/').split('/')
             if any(part in ('', '.', '..') or ':' in part for part in parts):
                 raise ValueError(f'mod_info.json 的 file_names 含非法路径: {name}')
-        if (not os.path.isfile(os.path.join(directory, 'Installer.bat'))
-                and any(isinstance(name, str)
-                        and not os.path.isfile(os.path.join(directory, name))
-                        for name in files)):
-            # 历史极简清单可能只登记了文件但没打包进来：警告即可，不再拒绝安装。
-            print(f'Mod 清单声明的文件在压缩包里不存在，已跳过: '
-                  f'{os.path.basename(directory)}')
         return os.path.basename(directory)
 
     @staticmethod
