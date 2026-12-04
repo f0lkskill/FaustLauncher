@@ -35,6 +35,7 @@ extern IMGUI_IMPL_API LRESULT ImGui_ImplWin32_WndProcHandler(
     HWND hWnd, UINT msg, WPARAM wParam, LPARAM lParam);
 extern "C" WARP_HEADER *g_hdr;
 extern "C" void warp_log(const char *msg, int value);
+extern "C" HINSTANCE g_hinst;
 
 namespace {
 
@@ -94,7 +95,10 @@ WARP_OVERLAY *overlay_area() {
 }
 
 std::wstring module_dir() {
-    HMODULE h = GetModuleHandleW(L"warp_host.dll");
+    // 不能用固定文件名去找模块：DLL 从 1.0.1 起改成了 WarpHost_<version>.dll，
+    // GetModuleHandleW(L"warp_host.dll") 会失败并退回游戏 exe 目录，字体路径
+    // 就指到游戏目录去了。g_hinst 是 DllMain 拿到的本 DLL 模块句柄。
+    HMODULE h = g_hinst;
     if (!h) h = GetModuleHandleW(nullptr);
     wchar_t buf[MAX_PATH];
     DWORD n = GetModuleFileNameW(h, buf, MAX_PATH);

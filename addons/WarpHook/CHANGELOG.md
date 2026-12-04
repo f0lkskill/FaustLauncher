@@ -1,3 +1,10 @@
+## 1.0.4 - 修复版本化 DLL 改名后的模块路径（2026-12-04）
+
+- `module_dir()` 之前写死 `GetModuleHandleW(L"warp_host.dll")`。DLL 从 1.0.1 起改名为 `WarpHost_<version>.dll` 后这里永远找不到模块，回退到游戏 exe 目录，字体路径变成游戏目录下的 `..\..\assets\...`，实际不存在。
+- 字体加载失败后 `io.FontDefault` 在 1.0.2 里为空，ImGui 读字体大小时直接崩溃；1.0.1/1.0.3 则表现为 `g.WithinFrameScope` 断言和界面异常。1.0.0 的 DLL 还叫 `warp_host.dll`，所以路径碰巧正确、能运行。
+- 现在改用 DllMain 保存的 `g_hinst` 取本 DLL 目录，与文件名无关；字体、图标都从 `D:\FaustLauncher\addons\WarpHook\..\..\assets\...` 正确解析。
+- 协议保持 v26，文件名变为 `WarpHost_1.0.4.dll`。
+
 ## 1.0.3 - 修复 1.0.2 启动崩溃（2026-12-04）
 
 - 1.0.2 在部分用户机器上启动即崩溃，堆栈落在 ImGui 内部读取字体大小的指令。根因是字体在 `ImGui_ImplDX11_Init` 之后才加载，后端初始化时构建的字体纹理与 `io.FontDefault` 不一致，渲染阶段访问到空字体指针。
