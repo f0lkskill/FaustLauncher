@@ -145,12 +145,20 @@ class ResourceInstallTest(unittest.TestCase):
         prior = self.fixture('mods/DemoMod', {
             'mod_info.json': '{"name":"DemoMod"}', 'original.txt': 'old',
         })
-        for contents in ('{', '[]', '{"file_names":"file.bundle"}'):
+        for contents in ('{', '[]'):
             with self.subTest(contents=contents), zipfile.ZipFile('demo.zip', 'w') as archive:
                 archive.writestr('DemoMod/mod_info.json', contents)
             with self.subTest(contents=contents):
                 self.assertFalse(self.api._install_from_archive('demo.zip', 'mod')['ok'])
                 self.assertEqual((prior / 'original.txt').read_text(), 'old')
+
+    def test_mod_with_non_list_file_names_still_installs(self):
+        self.packages['ok'] = {
+            'mod_info.json': '{"name":"DemoMod","file_names":"file.bundle"}',
+            'original.txt': 'new',
+        }
+        self.assertTrue(self.api._install_mod_sync(
+            'DemoMod', 'ok', [], [[{'name': 'DemoMod'}]]))
 
     def test_local_mod_supports_nested_files_and_installer_outputs(self):
         for name, files in (
