@@ -572,12 +572,23 @@ NS['warp.plugin'].Host            # 扁平访问，等价
 python addons/WarpHook/tools/gen_thunks.py
 ```
 
-编译（`MH` 是 MinHook 目录）。**产物必须直接落在 `addons/WarpHook/warp_host.dll`** ——
-那是 `Host.dll_path()` 唯一会去注入的路径（`warphook/host.py` 的 `_warp_dir()/HOST_DLL_NAME`）。
-编到 `test/` 再忘了拷，会让「源码已改、机器上跑的仍是旧 DLL」，症状极难认：
+编译（`MH` 是 MinHook 目录）。**产物必须直接落在 `addons/WarpHook/WarpHost_<version>.dll`** ——
+文件名里的版本来自 `addon_info.json`，`Host.dll_path()` 会优先找它：
+``WarpHost_<version>.dll`` → 目录里版本最高的 ``WarpHost_*.dll`` → 旧安装的
+``warp_host.dll``。编到 `test/` 再忘了拷，会让「源码已改、机器上跑的仍是旧 DLL」，
+症状极难认。
+
+推荐直接用自带脚本（MinHook 已在 `third_party/minhook`，不依赖项目根 `test/`）：
+
+```powershell
+powershell -File addons/WarpHook/tools/build_host.ps1 -O2
+```
+
+手动编译：
 
 ```bash
-gcc -shared -O2 -Wall -s -static-libgcc -o addons/WarpHook/warp_host.dll \
+MH=addons/WarpHook/third_party/minhook
+gcc -shared -O2 -Wall -s -static-libgcc -o addons/WarpHook/WarpHost_1.0.1.dll \
   addons/WarpHook/src/warp_*.c \
   "$MH/src/hook.c" "$MH/src/buffer.c" "$MH/src/trampoline.c" "$MH/src/hde/hde64.c" \
   -I addons/WarpHook/src -I "$MH/include" -I "$MH/src/hde"
@@ -586,8 +597,29 @@ gcc -shared -O2 -Wall -s -static-libgcc -o addons/WarpHook/warp_host.dll \
 编完立刻核对版本与体积（旧 DLL 没被换掉的话，游戏里 `hdr.version` 和新源码对不上）：
 
 ```bash
-md5sum addons/WarpHook/warp_host.dll          # 与刚编出来的产物一致
+md5sum addons/WarpHook/WarpHost_1.0.1.dll   # 与刚编出来的产物一致
 ```
+
+### 宿主 DLL 版本化协议
+
+- **为什么带版本号**：Windows 对同一个路径的 DLL 再次 `LoadLibrary` 只会增加
+  引用计数，不会重新读取磁盘文件。固定名 `warp_host.dll` 在游戏运行中更新后，
+  游戏进程里仍然是旧映像，启动器却看到磁盘清单已是最新，形成「版本记录新、
+  运行时旧」的错位。版本化文件名让新版本总能落盘，游戏重启后按新名字加载。
+- **目录里保留几份**：正常只保留当前版本一份。`Host.inject_now()` 在注入前调用
+  `_cleanup_old_dlls()` 删掉旧版本；删除失败（旧 DLL 仍被游戏加载）就留着，
+  下次注入前再删，不阻塞本次流程。
+- **注入前检查**：`loaded_modules(pid)` 枚举游戏进程模块。当前版本已加载 → 跳过；
+  发现任意旧版 WarpHook 模块 → 拒绝注入第二份，日志提示关闭游戏，避免两个
+  宿主同时写同一块共享内存。
+- **协议不匹配**：Python 侧 `HOST_VERSION` 高于 DLL 的 `cfg.version` 时，
+  `Host` 把本进程管理的钩子清空并拒绝写新配置，`push()` 返回明确原因。旧 DLL
+  不会继续执行上次的 block 钩子并返回 0，游戏文本不会被清空。
+- **启动器侧**：自动更新永久依赖前会枚举游戏进程模块；插件目录里的 DLL 正在
+  使用就跳过本次更新，等游戏退出后的下一次启动再替换。这样不会出现整目录
+  替换失败，也不会提前把版本记录改成新值。
+- **打包**：发布包包含当前版本的 `WarpHost_<version>.dll`，不包含旧版本
+  DLL。`warp_host.dll` 只作为旧安装的兼容回退，不再作为发布文件名。
 
 ### Python 侧（`warphook/` 包）
 

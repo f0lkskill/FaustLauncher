@@ -1,5 +1,7 @@
-# 构建 warp_host.dll（C + Dear ImGui C++ 后端）
+# 构建版本化宿主 DLL（C + Dear ImGui C++ 后端）
 # 用法: powershell -File addons/WarpHook/tools/build_host.ps1 [-Out <path>] [-O2]
+# 默认输出: addons/WarpHook/WarpHost_<addon_info.version>.dll
+# MinHook 优先用插件自带的 third_party/minhook；旧环境才回退项目 test/。
 param(
     [string]$Out = "",
     [switch]$O2
@@ -13,8 +15,13 @@ $Third = Join-Path $Addon 'third_party\imgui'
 $Build = Join-Path $env:TEMP 'warp_build'
 New-Item -ItemType Directory -Force -Path $Build | Out-Null
 
-$MhHeader = (Get-ChildItem (Join-Path $Project 'test') -Recurse -Filter MinHook.h -ErrorAction SilentlyContinue | Select-Object -First 1)
-if (-not $MhHeader) { throw 'MinHook.h not found under test/' }
+$MhHeader = Get-ChildItem (Join-Path $Addon 'third_party\minhook') -Recurse -Filter MinHook.h -ErrorAction SilentlyContinue | Select-Object -First 1
+if (-not $MhHeader) {
+    $MhHeader = Get-ChildItem (Join-Path $Project 'test') -Recurse -Filter MinHook.h -ErrorAction SilentlyContinue | Select-Object -First 1
+}
+if (-not $MhHeader) {
+    throw 'MinHook.h not found under addons/WarpHook/third_party/minhook or test/'
+}
 $MhRoot = $MhHeader.Directory.Parent.FullName
 $MhSrc = Join-Path $MhRoot 'src'
 
@@ -62,7 +69,10 @@ foreach ($f in 'imgui_impl_win32.cpp', 'imgui_impl_dx11.cpp', 'imgui_impl_dx12.c
 }
 
 if (-not $Out) {
-    $Out = Join-Path $env:TEMP 'warp_host_with_overlay.dll'
+    $Info = Get-Content (Join-Path $Addon 'addon_info.json') -Raw -Encoding UTF8 | ConvertFrom-Json
+    $Version = [string]$Info.version
+    if (-not $Version) { throw 'addon_info.json has no version; cannot name the DLL' }
+    $Out = Join-Path $Addon ("WarpHost_{0}.dll" -f $Version)
 }
 & $cxx -shared -o $Out @objs `
     -ld3d11 -ld3d12 -ldxgi -ld3dcompiler -ldwmapi -lgdi32 -luser32 -limm32 `

@@ -897,6 +897,29 @@ def _cloud_version_key(value):
     return tuple(parts)
 
 
+def _loaded_plugin_dll(directory, loaded_modules):
+    """插件目录里是否有 DLL 正在游戏进程中使用。
+
+    Args:
+        directory: 插件目录名（``addons/`` 下）。
+        loaded_modules: 游戏进程已加载的模块名集合（小写）。
+
+    Returns:
+        命中的 DLL 文件名；没有命中返回空字符串。
+    """
+    import glob
+    try:
+        pattern = os.path.join('addons', str(directory), '**', '*.dll')
+        paths = glob.glob(pattern, recursive=True)
+    except Exception:
+        return ''
+    for path in paths:
+        name = os.path.basename(path)
+        if name.lower() in loaded_modules:
+            return name
+    return ''
+
+
 def sync_cloud_resources(obj=None, force_refresh=False, permanent_only=False,
                          push_status=None):
     """按云端目录检查插件/Mod 版本并自动更新。
@@ -986,6 +1009,15 @@ def sync_cloud_resources(obj=None, force_refresh=False, permanent_only=False,
                 resource_api = (obj if hasattr(obj, '_install_cloud_archive')
                                 else AppApi(core, {}, start_services=False))
 
+            # 游戏里已加载的插件 DLL 会锁住旧文件，整个插件目录换不掉。
+            # 这类更新留到游戏退出后的下一次启动，不在运行中硬碰。
+            loaded_modules = set()
+            try:
+                from functions.pages.app.app_web import _game_loaded_module_names
+                loaded_modules = _game_loaded_module_names()
+            except Exception:
+                pass
+
             local_addons = {}
             try:
                 for addon in core.addon_manager.get_all_addons():
@@ -1067,6 +1099,12 @@ def sync_cloud_resources(obj=None, force_refresh=False, permanent_only=False,
             for kind, name, url, directory, missing in jobs:
                 if not permanent_only and is_cancel_requested():
                     break
+                if kind == 'addon' and directory:
+                    blocked = _loaded_plugin_dll(directory, loaded_modules)
+                    if blocked:
+                        print(f"[PluginSync] {name} 的 {blocked} 正在游戏中加载，"
+                              f"跳过本次更新；关闭游戏后启动器会自动应用")
+                        continue
                 key = (kind, directory or name)
                 if key in updated:
                     continue

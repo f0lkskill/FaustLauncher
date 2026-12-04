@@ -291,7 +291,8 @@ class ResourceInstallTest(unittest.TestCase):
     def test_auto_update_uses_actual_local_directory(self):
         source = ROOT / 'functions/pages/app/page_loader.py'
         nodes = ast.parse(source.read_bytes()).body
-        wanted = {'is_cancel_requested', '_cloud_version_key', 'sync_cloud_resources'}
+        wanted = {'is_cancel_requested', '_cloud_version_key',
+                  '_loaded_plugin_dll', 'sync_cloud_resources'}
         selected = [
             node for node in nodes
             if getattr(node, 'name', None) in wanted
@@ -339,7 +340,8 @@ class ResourceInstallTest(unittest.TestCase):
     def test_permanent_dependency_forces_cloud_refresh_and_install(self):
         source = ROOT / 'functions/pages/app/page_loader.py'
         nodes = ast.parse(source.read_bytes()).body
-        wanted = {'is_cancel_requested', '_cloud_version_key', 'sync_cloud_resources'}
+        wanted = {'is_cancel_requested', '_cloud_version_key',
+                  '_loaded_plugin_dll', 'sync_cloud_resources'}
         selected = [
             node for node in nodes
             if getattr(node, 'name', None) in wanted

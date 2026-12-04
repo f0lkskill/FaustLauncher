@@ -19,6 +19,7 @@ from .base import (
     find_game_pid,
     has_gameassembly,
     inject_dll,
+    loaded_modules,
     log,
     debug_log,
     wait_for_injection_delay,
@@ -30,7 +31,14 @@ from .base import (
     WAIT_DLL_TIMEOUT,
 )
 from .game import gacha
-from .host import _INJECT_LOCK, Host, _owner_of_caller, _tick32, host_alive
+from .host import (
+    _INJECT_LOCK,
+    Host,
+    _is_warp_host_module,
+    _owner_of_caller,
+    _tick32,
+    host_alive,
+)
 
 # ========== warp.plugin：插件运行骨架 ==========
 
@@ -445,7 +453,10 @@ class Service:
         if self.shared:
             try:
                 pid = pid if pid is not None else find_game_pid()
-                return bool(pid and has_gameassembly(pid, module=os.path.basename(host.dll_path())))
+                if not pid:
+                    return False
+                return any(_is_warp_host_module(name)
+                           for name in loaded_modules(pid))
             except Exception:  # noqa: BLE001
                 return False
         try:

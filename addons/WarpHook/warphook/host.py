@@ -34,6 +34,7 @@ from .base import (
     find_game_pid,
     has_gameassembly,
     inject_dll,
+    loaded_modules,
     log,
     names_table,
     resolve_exports,
@@ -73,6 +74,13 @@ HOST_VERSION = 26                  # v26：新增游戏内外绘声明区（多�
 HOST_MAP_DEFAULT = "Local\\WarpHost_Default"
 HOST_MAP_ENV = "WARP_HOST_MAP"
 HOST_DLL_NAME = "warp_host.dll"
+#: 版本化 DLL 前缀。发布包里的文件名是 ``WarpHost_<addon_info.version>.dll``，
+#: 每次更新换一个新文件名：游戏里已加载的旧 DLL 仍然锁着旧文件，但新版本
+#: 可以正常落盘，下次启动游戏时注入新文件。旧文件在注入前清理。
+#: ``WarpHook_V`` 是 1.0.1 之前的过渡命名，只用于识别仍在游戏里的旧版。
+HOST_DLL_PREFIX = "WarpHost_"
+HOST_DLL_LEGACY_PREFIXES = ("WarpHook_V",)
+HOST_DLL_SUFFIX = ".dll"
 # 整个 WarpHook 只有一个日志文件（DLL 与 Python 共用），见 warphook/diag.py。
 LOG_FILE_NAME = "warp.log"
 
@@ -751,6 +759,51 @@ def host_alive(block):
         return False
 
 
+def _dll_version_key(text):
+    """把 ``1.0.0`` 这类版本片段转成可比较的元组。"""
+    import re as _re
+    parts = [int(x) for x in _re.findall(r'\d+', str(text) or '')[:4]]
+    while len(parts) < 4:
+        parts.append(0)
+    return tuple(parts)
+
+
+def _local_versioned_dlls():
+    """列出插件目录里的版本化 DLL，按版本从新到旧。"""
+    try:
+        names = os.listdir(_warp_dir())
+    except OSError:
+        return []
+    found = []
+    prefix = HOST_DLL_PREFIX.lower()
+    legacy = tuple(item.lower() for item in HOST_DLL_LEGACY_PREFIXES)
+    suffix = HOST_DLL_SUFFIX.lower()
+    for name in names:
+        lower = name.lower()
+        if not lower.endswith(suffix):
+            continue
+        for item in (prefix, *legacy):
+            if not lower.startswith(item):
+                continue
+            stem = name[len(item):-len(HOST_DLL_SUFFIX)]
+            found.append((_dll_version_key(stem), name))
+            break
+    found.sort(reverse=True)
+    return [name for _, name in found]
+
+
+def _is_warp_host_module(name):
+    """模块名是不是 WarpHook 宿主（含历史固定名 ``warp_host.dll``）。"""
+    lower = str(name or '').lower()
+    if lower == HOST_DLL_NAME.lower():
+        return True
+    suffix = HOST_DLL_SUFFIX.lower()
+    prefixes = (HOST_DLL_PREFIX.lower(),) + tuple(
+        item.lower() for item in HOST_DLL_LEGACY_PREFIXES)
+    return any(lower.startswith(item) and lower.endswith(suffix)
+               for item in prefixes)
+
+
 def host_build(log_path=None):
     """读宿主 DLL 自己打的那行构建戳，返回 `'Oct 31 2026 13:48:12'` 之类的字符串。
 
@@ -1056,10 +1109,14 @@ class Host:
         # 版本协商的响亮版：宿主 DLL 比这份 Python 老时（协议升过级、游戏里
         # 还是上个进程的 DLL），写进去的偏移全错，这里直接说明白。
         dll_version = int(self._block.cfg.version)
-        if dll_version < HOST_VERSION and not getattr(self, "_version_warned", False):
-            self._version_warned = True
-            self.log(f"宿主 DLL 协议 v{dll_version} 低于插件要求的 v{HOST_VERSION}，"
-                     f"本次不挂钩子 —— 关掉游戏重启（旧进程里跑的还是旧 DLL）")
+        if dll_version < HOST_VERSION:
+            self._protocol_mismatch = True
+            if not getattr(self, "_version_warned", False):
+                self._version_warned = True
+                self.log(f"宿主 DLL 协议 v{dll_version} 低于插件要求的 v{HOST_VERSION}，"
+                         f"本次不挂钩子 —— 关掉游戏重启（旧进程里跑的还是旧 DLL）")
+        else:
+            self._protocol_mismatch = False
         self._write_config(self._block)
         return self._block
 
@@ -1071,6 +1128,13 @@ class Host:
         """
         base = block.address
         hdr = block.cfg
+        if getattr(self, '_protocol_mismatch', False):
+            # 旧 DLL 不认识新 flags。这里不能“什么都不写”——共享内存里可能还
+            # 留着上一次配置的 block 钩子，旧 DLL 会继续拦原方法并返回 0，
+            # 游戏文本就变成空白。先把本进程管理的钩子全部清空再按段写回。
+            for entry in self._owners.values():
+                if isinstance(entry, dict):
+                    entry['hooks'] = []
         # 只要还有任何一个插件是开着的，宿主就继续工作。全关时**不写 0**：
         # 别的进程（另一个 Host 实例）可能还开着——写 0 会把人家一起停掉。
         # 关掉的插件自己的钩子段会被清空，行为上已经「停」了。
@@ -1430,6 +1494,8 @@ class Host:
                 entry["on"] = bool(enabled)
             self.enabled = bool(enabled)
         self._write_config(block)
+        if getattr(self, '_protocol_mismatch', False):
+            return "宿主 DLL 协议过旧，请关闭游戏后更新 WarpHook 并重启"
         return "已生效" if self.enabled else "已停用"
 
     def mapped_texts(self):
@@ -1457,11 +1523,46 @@ class Host:
     # ---------- 注入 ----------
 
     def dll_path(self):
-        """宿主 DLL 的绝对路径（就在 WarpHook 目录里）。"""
-        return os.path.join(_warp_dir(), HOST_DLL_NAME)
+        """当前版本宿主 DLL 的绝对路径。
+
+        发布包里的文件名是 ``WarpHost_<version>.dll``。这里优先按
+        ``addon_info.json`` 的版本拼名；找不到时退回目录里版本最高的
+        版本化 DLL，最后兼容旧安装的固定名 ``warp_host.dll``。
+        """
+        root = _warp_dir()
+        version = str(getattr(env, 'WARP_HOOK_VERSION', '') or '').strip()
+        if version:
+            named = os.path.join(
+                root, f"{HOST_DLL_PREFIX}{version}{HOST_DLL_SUFFIX}")
+            if os.path.isfile(named):
+                return named
+        candidates = _local_versioned_dlls()
+        if candidates:
+            return os.path.join(root, candidates[0])
+        return os.path.join(root, HOST_DLL_NAME)
+
+    def _cleanup_old_dlls(self, current_name):
+        """删除目录里不再使用的旧版本 DLL；被游戏占用就留到下次。"""
+        root = _warp_dir()
+        keep = os.path.basename(str(current_name)).lower()
+        for name in _local_versioned_dlls():
+            if name.lower() == keep:
+                continue
+            try:
+                os.remove(os.path.join(root, name))
+                self.log(f"已清理旧版宿主 DLL {name}")
+            except OSError:
+                pass
+        legacy = os.path.join(root, HOST_DLL_NAME)
+        if keep != HOST_DLL_NAME.lower() and os.path.isfile(legacy):
+            try:
+                os.remove(legacy)
+                self.log(f"已清理旧版宿主 DLL {HOST_DLL_NAME}")
+            except OSError:
+                pass
 
     def inject_now(self, wait=False, stop_event=None):
-        """找到游戏、把 warp_host.dll 注进去。"""
+        """找到游戏、把当前版本的宿主 DLL 注进去。"""
         dll = self.dll_path()
         if not os.path.isfile(dll):
             self.log(f"注入失败：找不到宿主 DLL {dll}")
@@ -1493,11 +1594,24 @@ class Host:
 
         # 宿主是进程内唯一的 DLL：一个插件注入过就够了。两个插件可能同时
         # 走完 wait_for_gameassembly，所以判定 + 注入要在同一把锁里做。
+        # 同名 LoadLibrary 只会增加引用计数、不会重读文件，所以必须按模块名
+        # 判断进程里实际跑的是哪一版；发现旧版就拒绝再注入第二份，避免两个
+        # 宿主同时写同一块共享内存。
         owner = self._current_owner()
+        current = os.path.basename(dll)
         with _INJECT_LOCK:
-            if has_gameassembly(pid, module=os.path.basename(dll)):
+            modules = [name for name in loaded_modules(pid)
+                       if _is_warp_host_module(name)]
+            if any(name.lower() == current.lower() for name in modules):
                 self.log("宿主已在运行，跳过重复注入", owner=owner)
                 return True
+            if modules:
+                self.log(
+                    f"游戏里已加载旧版 WarpHook（{', '.join(modules)}），"
+                    f"不重复注入 {current}；关闭游戏后启动器会自动使用新版本",
+                    owner=owner)
+                return False
+            self._cleanup_old_dlls(current)
             ok, message = inject_dll(pid, dll)
         if not ok:
             self.log(f"注入失败：{message}")

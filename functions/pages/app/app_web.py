@@ -4334,10 +4334,11 @@ if %errorlevel% equ 0 (
 
 _k32 = None
 _PROCESSENTRY32W = None
+_MODULEENTRY32W = None
 
 def _init_win32_proc():
     """内部初始化win32proc。"""
-    global _k32, _PROCESSENTRY32W
+    global _k32, _PROCESSENTRY32W, _MODULEENTRY32W
     if _k32 is not None:
         return _k32
     import ctypes
@@ -4358,6 +4359,21 @@ def _init_win32_proc():
             ("szExeFile", ctypes.c_wchar * 260),
         ]
 
+    class MODULEENTRY32W(ctypes.Structure):
+        """MODULEENTRY32W类。"""
+        _fields_ = [
+            ("dwSize", wintypes.DWORD),
+            ("th32ModuleID", wintypes.DWORD),
+            ("th32ProcessID", wintypes.DWORD),
+            ("GlblcntUsage", wintypes.DWORD),
+            ("ProccntUsage", wintypes.DWORD),
+            ("modBaseAddr", ctypes.POINTER(ctypes.c_byte)),
+            ("modBaseSize", wintypes.DWORD),
+            ("hModule", wintypes.HMODULE),
+            ("szModule", ctypes.c_wchar * 256),
+            ("szExePath", ctypes.c_wchar * 260),
+        ]
+
     k32 = ctypes.WinDLL("kernel32", use_last_error=True)
     k32.CreateToolhelp32Snapshot.restype = ctypes.c_void_p
     k32.CreateToolhelp32Snapshot.argtypes = [wintypes.DWORD, wintypes.DWORD]
@@ -4373,7 +4389,10 @@ def _init_win32_proc():
     k32.QueryFullProcessImageNameW.restype = wintypes.BOOL
     k32.ProcessIdToSessionId.argtypes = [wintypes.DWORD, ctypes.POINTER(wintypes.DWORD)]
     k32.ProcessIdToSessionId.restype = wintypes.BOOL
+    k32.Module32FirstW.argtypes = [ctypes.c_void_p, ctypes.POINTER(MODULEENTRY32W)]
+    k32.Module32NextW.argtypes = [ctypes.c_void_p, ctypes.POINTER(MODULEENTRY32W)]
     _PROCESSENTRY32W = PROCESSENTRY32W
+    _MODULEENTRY32W = MODULEENTRY32W
     _k32 = k32
     return k32
 
@@ -4531,6 +4550,44 @@ def _any_game_process_running():
 def _game_process_running():
     """内部游戏进程running相关处理。"""
     return bool(_game_process_pids())
+
+
+def _process_module_names(pid):
+    """列出目标进程已加载的模块名（含扩展名，失败返回空列表）。"""
+    try:
+        k32 = _init_win32_proc()
+        import ctypes
+        snap = k32.CreateToolhelp32Snapshot(0x00000008 | 0x00000010, int(pid))
+        if not snap:
+            return []
+        names = []
+        try:
+            assert _MODULEENTRY32W is not None
+            entry = _MODULEENTRY32W()
+            entry.dwSize = ctypes.sizeof(_MODULEENTRY32W)
+            if not k32.Module32FirstW(snap, ctypes.byref(entry)):
+                return []
+            while True:
+                names.append(str(entry.szModule))
+                if not k32.Module32NextW(snap, ctypes.byref(entry)):
+                    break
+        finally:
+            k32.CloseHandle(snap)
+        return names
+    except Exception:
+        return []
+
+
+def _game_loaded_module_names():
+    """本机游戏进程已加载的模块名（小写去重）。
+
+    自动更新用它判断插件目录里的 DLL 是否正在游戏里使用：已加载的 DLL
+    锁着旧文件，整个插件目录换不掉；这时应跳过更新，等游戏退出后再做。
+    """
+    names = set()
+    for pid in _game_process_pids():
+        names.update(str(name).lower() for name in _process_module_names(pid))
+    return names
 
 _game_state = {"alive": False, "busy": False, "observed": None}
 

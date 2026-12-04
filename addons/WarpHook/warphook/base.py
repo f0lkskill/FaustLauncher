@@ -363,6 +363,38 @@ def has_gameassembly(pid, module=GAME_DLL_NAME):
     return False
 
 
+def loaded_modules(pid):
+    """列出目标进程已加载的模块文件名。
+
+    用于注入前判断游戏里是不是已经有旧版 WarpHook。同名 DLL 再次
+    ``LoadLibrary`` 不会重新读文件，只会增加引用计数；必须按模块名
+    分辨当前进程实际跑的是哪一份。
+
+    Args:
+        pid: 目标进程 PID。
+
+    Returns:
+        模块文件名列表（含扩展名）；进程不存在或快照失败时返回空列表。
+    """
+    snapshot = _kernel32.CreateToolhelp32Snapshot(
+        TH32CS_SNAPMODULE | TH32CS_SNAPMODULE32, pid)
+    if not _valid_snapshot(snapshot):
+        return []
+    names = []
+    try:
+        entry = MODULEENTRY32W()
+        entry.dwSize = ctypes.sizeof(MODULEENTRY32W)
+        if not _kernel32.Module32FirstW(snapshot, ctypes.byref(entry)):
+            return []
+        while True:
+            names.append(str(entry.szModule))
+            if not _kernel32.Module32NextW(snapshot, ctypes.byref(entry)):
+                break
+    finally:
+        _kernel32.CloseHandle(snapshot)
+    return names
+
+
 def wait_for_game(timeout=WAIT_GAME_TIMEOUT, stop_event=None, process=GAME_PROCESS):
     """等游戏进程出现，返回 PID 或 ``None``（超时/被取消）。"""
     deadline = time.monotonic() + timeout

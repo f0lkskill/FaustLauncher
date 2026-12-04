@@ -287,3 +287,7 @@ addons/WarpHook/*_old.dll
 addons/WarpHook/warp_host_*.dll
 
 .codex/
+
+# 版本化宿主 DLL 是构建产物：随发布包分发，但不入库。
+addons/WarpHook/WarpHost_*.dll
+addons/WarpHook/WarpHook_V*.dll

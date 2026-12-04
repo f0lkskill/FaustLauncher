@@ -401,25 +401,35 @@ C/Python 偏移。它们不验证真实 GameAssembly 的 shutdown/GC 行为。
 
 ## 编译
 
-需要 MinGW-w64 与 MinHook 源码：
+需要 MinGW-w64。MinHook 已收进 `third_party/minhook`，不需要额外准备：
+
+```powershell
+powershell -File addons/WarpHook/tools/build_host.ps1 -O2
+```
+
+脚本会读取 `addon_info.json` 的 `version`，把产物写成
+`addons/WarpHook/WarpHost_<version>.dll`。也可以手动编译：
 
 ```bash
-MH=/path/to/minhook
-gcc -shared -O2 -Wall -s -static-libgcc -o addons/WarpHook/warp_host.dll \
+MH=addons/WarpHook/third_party/minhook
+gcc -shared -O2 -Wall -s -static-libgcc -o addons/WarpHook/WarpHost_1.0.1.dll \
   src/warp_*.c \
   "$MH/src/hook.c" "$MH/src/buffer.c" "$MH/src/trampoline.c" "$MH/src/hde/hde64.c" \
   -I src -I "$MH/include" -I "$MH/src/hde"
 ```
 
-编完把 `warp_host.dll` 放到本目录（与 `scr.py` 同级）即可，插件侧会按
-`插件目录 / warp_host.dll` 找它。
+产物名必须带当前版本号，插件侧会按
+`WarpHost_<version>.dll` → 目录里版本最高的 `WarpHost_*.dll` →
+旧安装的 `warp_host.dll` 的顺序查找。游戏里已加载的旧 DLL 不会被同名
+`LoadLibrary` 重新读取，所以每次版本更新都要换新文件名；注入前
+`Host` 会清理旧版本文件，被游戏占用的留到下次。
 
 ## 版本与目录
 
 - 代码在 `main` 上，跟着仓库一起演进；`.gitignore` 对 `addons/WarpHook/**` 开了白名单，
-  但 `warp_host.dll`、`__pycache__`、运行日志不入库。
+  但 `WarpHost_*.dll`、`__pycache__`、运行日志不入库（DLL 是构建产物，随发布包分发）。
 - 版本号唯一来源是 `addon_info.json`（`warphook/env.py` 启动时读它，不再各写一份），
-  发布时打 `warphook/vX.Y.Z` 标签（不要和启动器本体的版本混在一起）。
+  发布时打 `warphook/vX.Y.Z` 标签（不要和启动器本体的版本混在一起）。DLL 文件名也用它。
 - 改动写进本目录的 `CHANGELOG.md`；提交信息用 `feat(warphook): ...` 这种 scope，
   这样 `git log --grep warphook` 就能把它的历史单独筛出来。
 
