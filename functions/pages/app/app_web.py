@@ -4941,6 +4941,17 @@ def run_web_ui(debug: bool = False):
         core.addon_manager.ensure_required()
     except Exception as e:
         print(f"必需插件检查失败: {e}")
+    # 永久依赖插件（清单里的 permanent: true，例如 WarpHook）由启动器统一
+    # 维护：启动时强制刷新一次云端目录，把缺失或落后的版本补上。放到后台，
+    # 网络慢时不阻塞主窗口；失败只记日志，已有版本继续可用。
+    try:
+        from functions.pages.app.page_loader import sync_cloud_resources
+        threading.Thread(
+            target=sync_cloud_resources,
+            kwargs={'obj': api, 'force_refresh': True, 'permanent_only': True},
+            name='faust-permanent-sync', daemon=True).start()
+    except Exception as e:
+        print(f"永久依赖插件检查启动失败: {e}")
     try:
         from functions.pages.notice.version_notify import register_web_pusher
         register_web_pusher(api.push_version_modal)

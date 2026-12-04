@@ -4,6 +4,7 @@ import tkinter as tk
 from tkinter import ttk
 from typing import Dict, Callable, Optional, Any
 import traceback
+import threading
 from rich import print
 import os
 import webbrowser
@@ -881,6 +882,250 @@ class PageLoader:
                                 bg=self.core.bg_color, fg=C.TEXT_SECONDARY)
         detail_label.pack()
 
+_cloud_sync_lock = threading.Lock()
+
+
+def _cloud_version_key(value):
+    """把版本号转成可比较的整数元组。"""
+    import re as _re
+    try:
+        parts = [int(x) for x in _re.findall(r'\d+', str(value) or '0')[:3]] or [0]
+    except Exception:
+        parts = [0]
+    while len(parts) < 3:
+        parts.append(0)
+    return tuple(parts)
+
+
+def sync_cloud_resources(obj=None, force_refresh=False, permanent_only=False,
+                         push_status=None):
+    """按云端目录检查插件/Mod 版本并自动更新。
+
+    这是启动游戏前「检查插件与 Mod 版本」和启动器「维护永久依赖」
+    共用的入口：先刷新云端目录（``force_refresh`` 时绕过内存与短时缓存），
+    再对比本地版本，最后走与下载中心相同的安装链路。
+
+    Args:
+        obj: 提供 ``core`` / ``resource_api`` 的应用对象；省略时按需创建
+            一个不启动服务的 :class:`AppApi`。
+        force_refresh: True 时强制重新读取云端目录，不吃本次启动的短时缓存。
+        permanent_only: True 时只处理永久依赖插件（清单里的
+            ``permanent: true`` 或启动器必需插件），普通插件与 Mod 不动。
+        push_status: 可选状态回调 ``(task, text)``，启动流程用它更新进度。
+
+    Returns:
+        set[tuple[str, str]]: 本次成功处理的 ``(kind, 目录名)``。
+    """
+    from functions.extension.mod.mod_utils import ModManager
+    from functions.pages.app.app_web import AppApi, _find_local_dep
+    from functions.web_update.web_trigger import WebTrigger
+    import time as _time
+
+    def _notify_status(task, text):
+        if push_status is None:
+            return
+        try:
+            push_status(task, text)
+        except Exception:
+            pass
+
+    def _notify_refresh():
+        """强制刷新过云端目录时，让下载中心/资源页重新取一次列表。"""
+        if not force_refresh:
+            return
+        for _kind in ('addon', 'mod'):
+            try:
+                notify = getattr(resource_api, '_notify_res_changed', None)
+                if notify is not None:
+                    notify(_kind)
+            except Exception:
+                pass
+
+    updated = set()
+    with _cloud_sync_lock:
+        try:
+            wt = WebTrigger()
+            has_cache = (_cloud_sync_cache.get('addon') is not None
+                         and (permanent_only
+                              or _cloud_sync_cache.get('mod') is not None))
+            if force_refresh or not has_cache:
+                print("[PluginSync] 强制刷新下载中心云端缓存..." if force_refresh
+                      else "[PluginSync] 正在获取云端列表...")
+                cloud_addons = []
+                cloud_mods = []
+                try:
+                    cloud_addons = wt.fetch_all_addon_info(
+                        allow_refresh=force_refresh) or []
+                except Exception as e:
+                    print(f"[PluginSync] 获取插件列表失败: {e}")
+                if not permanent_only:
+                    try:
+                        cloud_mods = wt.fetch_all_mod_info(
+                            allow_refresh=force_refresh) or []
+                    except Exception as e:
+                        print(f"[PluginSync] 获取 Mod 列表失败: {e}")
+                # 拉取失败时保留上一次可用列表，别把下载中心清空。
+                if cloud_addons or _cloud_sync_cache.get('addon') is None:
+                    _cloud_sync_cache['addon'] = cloud_addons
+                if not permanent_only and (
+                        cloud_mods or _cloud_sync_cache.get('mod') is None):
+                    _cloud_sync_cache['mod'] = cloud_mods
+                _cloud_sync_cache['ts'] = _time.time()
+                print(f"[PluginSync] 云端列表: {len(cloud_addons)} 插件 / "
+                      f"{len(cloud_mods)} Mod")
+            else:
+                print(f"[PluginSync] 使用内存缓存云端列表 "
+                      f"({len(_cloud_sync_cache.get('addon') or [])} 插件 / "
+                      f"{len(_cloud_sync_cache.get('mod') or [])} Mod), 跳过数据库爬取")
+
+            cloud_addons = _cloud_sync_cache.get('addon') or []
+            cloud_mods = [] if permanent_only else (_cloud_sync_cache.get('mod') or [])
+            core = getattr(obj, 'core', None)
+            resource_api = getattr(obj, 'resource_api', None)
+            if resource_api is None:
+                resource_api = (obj if hasattr(obj, '_install_cloud_archive')
+                                else AppApi(core, {}, start_services=False))
+
+            local_addons = {}
+            try:
+                for addon in core.addon_manager.get_all_addons():
+                    directory = addon['name']
+                    info = addon['info']
+                    name = str(info.get('name') or directory).strip()
+                    local_addons[name] = (directory, info.get('version'))
+                    local_addons.setdefault(directory, local_addons[name])
+            except Exception:
+                pass
+            local_mods = {}
+            try:
+                manager = ModManager()
+                for mod in manager.get_all_mods():
+                    directory = mod['name']
+                    info = manager.get_mod_info(directory)
+                    name = str(info.get('name') or directory).strip()
+                    local_mods[name] = (directory, info.get('version'))
+                    local_mods.setdefault(directory, local_mods[name])
+            except Exception:
+                pass
+
+            permanent_names = set()
+            try:
+                from functions.extension.addon.required_addons import required_names
+                permanent_names.update(required_names())
+            except Exception:
+                pass
+            for item in resource_api._iter_cloud_addons(cloud_addons):
+                if item.get('permanent'):
+                    name = str(item.get('name') or '').strip()
+                    if name:
+                        permanent_names.add(name)
+            try:
+                for addon in core.addon_manager.get_all_addons():
+                    info = addon.get('info') or {}
+                    if info.get('permanent'):
+                        name = str(info.get('name') or addon.get('name') or '').strip()
+                        if name:
+                            permanent_names.add(name)
+            except Exception:
+                pass
+
+            jobs = []
+            for kind, pages, local in (
+                    ('addon', cloud_addons, local_addons),
+                    ('mod', cloud_mods, local_mods)):
+                if permanent_only and kind != 'addon':
+                    continue
+                for item in resource_api._iter_cloud_addons(pages):
+                    name = str(item.get('name') or '').strip()
+                    if not name:
+                        continue
+                    # 永久依赖不看云端 disabled：它是启动器/其它插件的底座，
+                    # 下架或临时禁用时仍要保持可用，否则依赖方会一起坏掉。
+                    if item.get('disabled') and name not in permanent_names:
+                        continue
+                    url = resource_api._resource_download_url(item)
+                    if not url:
+                        continue
+                    if name in local:
+                        directory, version = local[name]
+                        if permanent_only and name not in permanent_names:
+                            continue
+                        if _cloud_version_key(item.get('version')) > _cloud_version_key(version):
+                            jobs.append((kind, name, url, directory, False))
+                    elif kind == 'addon' and name in permanent_names:
+                        jobs.append((kind, name, url, None, True))
+
+            if not jobs:
+                print("插件与 Mod 均为最新版本" if not permanent_only
+                      else "永久依赖插件均为最新版本")
+                return updated
+
+            print(f"正在对比云端插件与 Mod 版本... 共 {len(jobs)} 项待更新"
+                  if not permanent_only else
+                  f"正在检查永久依赖插件... 共 {len(jobs)} 项待处理")
+
+            for kind, name, url, directory, missing in jobs:
+                if not permanent_only and is_cancel_requested():
+                    break
+                key = (kind, directory or name)
+                if key in updated:
+                    continue
+                label = '插件' if kind == 'addon' else 'Mod'
+                _notify_status(name, f'正在更新 {label} {name} ...')
+                print(f"检测到 {label} {name} 有{'缺失或' if missing else ''}新版本, 正在更新...")
+                try:
+                    if missing and kind == 'addon':
+                        ok = bool(resource_api._install_addon_sync(
+                            name, url, cloud_addons, log=print))
+                    else:
+                        ok = resource_api._install_cloud_archive(
+                            kind, name, url, directory, None, print,
+                            reload_addons=False,
+                            cancel=None if permanent_only else is_cancel_requested)
+                    print(f"{label} {name} 更新完成" if ok else f"{label} {name} 更新失败")
+                    if ok:
+                        updated.add(key)
+
+                        def _report_auto_download(kind=kind, name=name):
+                            """上报一次自动下载计数。"""
+                            try:
+                                if kind == 'addon':
+                                    wt.add_download_number_addon(name)
+                                else:
+                                    wt.add_download_number_mod(name)
+                            except Exception as exc:
+                                print(f"[PluginSync] 下载次数上报失败 {kind}:{name}: {exc}")
+                        from threading import Thread
+                        Thread(target=_report_auto_download, daemon=True).start()
+                except Exception as e:
+                    print(f"更新 {label} {name} 失败: {e}")
+
+            try:
+                if core is not None:
+                    manager = core.addon_manager
+                    for kind, directory in updated:
+                        if kind != 'addon':
+                            continue
+                        found = _find_local_dep(directory, 'addon')
+                        target = (found or {}).get('dir') or directory
+                        try:
+                            manager.reload_addon(target)
+                        except Exception as exc:
+                            print(f"重载更新后的插件 {target} 失败: {exc}")
+                    from functions.pages.app.app_web import notify_translate_source_changed
+                    notify_translate_source_changed()
+            except Exception:
+                pass
+        except Exception as e:
+            print(f"同步云端插件/Mod 失败: {e}")
+        finally:
+            try:
+                _notify_refresh()
+            except Exception:
+                pass
+    return updated
+
+
 def download_and_launch(obj=None, need_run_game=False, manual=False):
     """下载andlaunch相关处理。"""
     from functions.base.game_launcher import GameLauncher
@@ -947,136 +1192,6 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
                     _push('status', {'task': task, 'text': text})
             except Exception:
                 pass
-
-        def _sync_cloud_items():
-            """内部同步cloud条目。"""
-            try:
-                from functions.web_update.web_trigger import WebTrigger
-                from functions.extension.mod.mod_utils import ModManager
-                from functions.pages.app.app_web import AppApi
-                import re as _re
-                import time as _time
-
-                def _ver(v):
-                    """内部ver相关处理。"""
-                    try:
-                        return [int(x) for x in _re.findall(r'\d+', str(v) or '0')[:3]] or [0]
-                    except Exception:
-                        return [0]
-
-                wt = WebTrigger()
-                if _cloud_sync_cache['addon'] is not None and _cloud_sync_cache['mod'] is not None:
-                    cloud_addons = _cloud_sync_cache['addon']
-                    cloud_mods = _cloud_sync_cache['mod']
-                    print(f"[PluginSync] 使用内存缓存云端列表 ({len(cloud_addons)} 插件 / {len(cloud_mods)} Mod), 跳过数据库爬取")
-                else:
-                    print("[PluginSync] 正在获取云端列表...")
-                    cloud_addons = []
-                    cloud_mods = []
-                    try:
-                        cloud_addons = wt.fetch_all_addon_info() or []
-                    except Exception as e:
-                        print(f"[PluginSync] 获取插件列表失败: {e}")
-                    try:
-                        cloud_mods = wt.fetch_all_mod_info() or []
-                    except Exception as e:
-                        print(f"[PluginSync] 获取 Mod 列表失败: {e}")
-                    _cloud_sync_cache['addon'] = cloud_addons
-                    _cloud_sync_cache['mod'] = cloud_mods
-                    _cloud_sync_cache['ts'] = _time.time()
-                    print(f"[PluginSync] 云端列表: {len(cloud_addons)} 插件 / {len(cloud_mods)} Mod")
-
-                core = getattr(obj, 'core', None)
-                resource_api = (getattr(obj, 'resource_api', None)
-                                or AppApi(core, {}, start_services=False))
-                local_addons = {}
-                try:
-                    for addon in core.addon_manager.get_all_addons():
-                        directory = addon['name']
-                        info = addon['info']
-                        name = str(info.get('name') or directory).strip()
-                        local_addons[name] = (directory, info.get('version'))
-                        local_addons.setdefault(directory, local_addons[name])
-                except Exception:
-                    pass
-                local_mods = {}
-                try:
-                    manager = ModManager()
-                    for mod in manager.get_all_mods():
-                        directory = mod['name']
-                        info = manager.get_mod_info(directory)
-                        name = str(info.get('name') or directory).strip()
-                        local_mods[name] = (directory, info.get('version'))
-                        local_mods.setdefault(directory, local_mods[name])
-                except Exception:
-                    pass
-
-                jobs = []
-                for kind, pages, local in (
-                        ('addon', cloud_addons, local_addons), ('mod', cloud_mods, local_mods)):
-                    for item in resource_api._iter_cloud_addons(pages):
-                        name = str(item.get('name') or '').strip()
-                        if name not in local or item.get('disabled'):
-                            continue
-                        url = resource_api._resource_download_url(item)
-                        directory, version = local[name]
-                        if url and _ver(item.get('version')) > _ver(version):
-                            jobs.append((kind, name, url, directory))
-
-                if not jobs:
-                    print("插件与 Mod 均为最新版本")
-                    return
-
-                print(f"正在对比云端插件与 Mod 版本... 共 {len(jobs)} 项待更新")
-
-                updated = set()
-                for kind, name, url, directory in jobs:
-                    if is_cancel_requested():
-                        break
-                    if (kind, directory) in updated:
-                        continue
-                    label = '插件' if kind == 'addon' else 'Mod'
-                    _push_status(name, f'正在更新 {label} {name} ...')
-                    print(f"检测到 {label} {name} 有新版本, 正在更新...")
-                    try:
-                        ok = resource_api._install_cloud_archive(
-                            kind, name, url, directory, None, print, reload_addons=False,
-                            cancel=is_cancel_requested)
-                        print(f"{label} {name} 更新完成" if ok else f"{label} {name} 更新失败")
-                        if ok:
-                            updated.add((kind, directory))
-                            # 自动更新不经过前端下载抽屉，这里补记下载次数；
-                            # 后台执行，避免上报接口拖慢后续资源更新。
-                            def _report_auto_download(kind=kind, name=name):
-                                """内部上报auto下载。"""
-                                try:
-                                    if kind == 'addon':
-                                        wt.add_download_number_addon(name)
-                                    else:
-                                        wt.add_download_number_mod(name)
-                                except Exception as exc:
-                                    print(f"[PluginSync] 下载次数上报失败 {kind}:{name}: {exc}")
-                            from threading import Thread
-                            Thread(target=_report_auto_download, daemon=True).start()
-                    except Exception as e:
-                        print(f"更新 {label} {name} 失败: {e}")
-                try:
-                    if obj is not None and obj.core is not None:
-                        manager = obj.core.addon_manager
-                        # 只重载本次更新过的插件；reload_addon 会连带重载依赖它的插件。
-                        for kind, directory in updated:
-                            if kind != 'addon':
-                                continue
-                            try:
-                                manager.reload_addon(directory)
-                            except Exception as exc:
-                                print(f"重载更新后的插件 {directory} 失败: {exc}")
-                        from functions.pages.app.app_web import notify_translate_source_changed
-                        notify_translate_source_changed()
-                except Exception:
-                    pass
-            except Exception as e:
-                print(f"同步云端插件/Mod 失败: {e}")
 
         from functions.base.settings_manager import get_settings_manager as _gsm
         try:
@@ -1208,7 +1323,7 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
 
         if need_run_game or obj is not None:
             _push_step('mods')
-            _sync_cloud_items()
+            sync_cloud_resources(obj, force_refresh=True, push_status=_push_status)
             if is_cancel_requested():
                 raise _PipelineAborted()
 

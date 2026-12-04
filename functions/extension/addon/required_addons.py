@@ -103,6 +103,23 @@ def check_all(root: Optional[str] = None) -> List[Dict[str, Any]]:
     return [check(key, root=root) for key in REQUIRED_ADDONS]
 
 
+def required_names() -> List[str]:
+    """返回声明表里出现的插件名（去重，保持声明顺序）。
+
+    永久依赖的自动维护流程会把这些插件和清单里 ``permanent: true`` 的
+    插件合并处理；这里只负责给出声明表中的名字，不读取远端。
+
+    Returns:
+        插件目录名列表。
+    """
+    names: List[str] = []
+    for spec in REQUIRED_ADDONS.values():
+        name = str((spec or {}).get('addon') or '').strip()
+        if name and name not in names:
+            names.append(name)
+    return names
+
+
 def ensure(
     key: str,
     installer: Optional[Callable[[str], bool]] = None,

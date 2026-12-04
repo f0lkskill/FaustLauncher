@@ -290,10 +290,16 @@ class ResourceInstallTest(unittest.TestCase):
 
     def test_auto_update_uses_actual_local_directory(self):
         source = ROOT / 'functions/pages/app/page_loader.py'
-        download_and_launch = next(node for node in ast.parse(source.read_bytes()).body
-                                   if getattr(node, 'name', '') == 'download_and_launch')
-        fn = next(node for node in ast.walk(download_and_launch)
-                  if getattr(node, 'name', '') == '_sync_cloud_items')
+        nodes = ast.parse(source.read_bytes()).body
+        wanted = {'is_cancel_requested', '_cloud_version_key', 'sync_cloud_resources'}
+        selected = [
+            node for node in nodes
+            if getattr(node, 'name', None) in wanted
+            or (isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id in {
+                    '_cloud_sync_cache', '_cloud_sync_lock', '_cancel_requested'}
+                for target in node.targets))
+        ]
         self.packages['ok'] = {
             'addon_info.json': '{"name":"CloudName","version":"2"}', 'scr.py': 'new code',
         }
@@ -302,24 +308,90 @@ class ResourceInstallTest(unittest.TestCase):
         manager.get_all_addons = lambda: [{
             'name': 'Local', 'info': {'name': 'CloudName', 'version': '1'},
         }]
-        manager.reload_all_addons = lambda: None
-        context = dict(
-            print=lambda *args: None,
-            obj=SimpleNamespace(core=self.api.core, resource_api=self.api),
-            _cloud_sync_cache={'addon': [{'items': [{'name': 'CloudName', 'version': '2',
-                                                     'download_url': 'ok'}]}], 'mod': []},
-            _push_status=lambda *args: None, is_cancel_requested=lambda: False,
-        )
+        manager.reload_addon = lambda *args: None
         modules = {
-            'functions.pages.app.app_web': SimpleNamespace(AppApi=type(self.api)),
+            'functions.pages.app.app_web': SimpleNamespace(
+                AppApi=object, _find_local_dep=self.env['_find_local_dep'],
+                notify_translate_source_changed=lambda: None),
+            'functions.extension.addon.required_addons': SimpleNamespace(
+                required_names=lambda: []),
             'functions.web_update.web_trigger': SimpleNamespace(
-                WebTrigger=lambda: SimpleNamespace(add_download_number_addon=lambda *_args: None)),
+                WebTrigger=lambda: SimpleNamespace(
+                    fetch_all_addon_info=lambda **_kwargs: [],
+                    fetch_all_mod_info=lambda **_kwargs: [],
+                    add_download_number_addon=lambda *_args: None,
+                    add_download_number_mod=lambda *_args: None)),
+        }
+        context = dict(self.env)
+        context.update(threading=threading, print=lambda *args: None)
+        exec(compile(ast.Module(body=selected, type_ignores=[]), str(source), 'exec'), context)
+        context['_cloud_sync_cache'] = {
+            'addon': [{'items': [{'name': 'CloudName', 'version': '2',
+                                  'download_url': 'ok'}]}],
+            'mod': [], 'ts': 0,
         }
         with patch.dict(sys.modules, modules):
-            exec(compile(ast.Module(body=[fn], type_ignores=[]), str(source), 'exec'), context)
-            context['_sync_cloud_items']()
+            context['sync_cloud_resources'](
+                obj=SimpleNamespace(core=self.api.core, resource_api=self.api))
         self.assertEqual((Path('addons/Local') / 'scr.py').read_text(), 'new code')
         self.assertFalse(Path('addons/CloudName').exists())
+
+    def test_permanent_dependency_forces_cloud_refresh_and_install(self):
+        source = ROOT / 'functions/pages/app/page_loader.py'
+        nodes = ast.parse(source.read_bytes()).body
+        wanted = {'is_cancel_requested', '_cloud_version_key', 'sync_cloud_resources'}
+        selected = [
+            node for node in nodes
+            if getattr(node, 'name', None) in wanted
+            or (isinstance(node, ast.Assign) and any(
+                isinstance(target, ast.Name) and target.id in {
+                    '_cloud_sync_cache', '_cloud_sync_lock', '_cancel_requested'}
+                for target in node.targets))
+        ]
+        self.packages['ok'] = {
+            'addon_info.json': '{"name":"WarpHook","version":"1.0.0"}',
+            'scr.py': 'permanent code',
+        }
+        manager = self.api.core.addon_manager
+        manager.get_all_addons = lambda: []
+        manager.reload_addon = lambda *args: None
+        fetch_calls = []
+
+        def fetch_addons(**kwargs):
+            fetch_calls.append(kwargs)
+            return [{'items': [{
+                'name': 'WarpHook', 'version': '1.0.0',
+                'download_url': 'ok', 'permanent': True,
+            }, {
+                'name': 'Ordinary', 'version': '9.9.9',
+                'download_url': 'missing',
+            }]}]
+
+        modules = {
+            'functions.pages.app.app_web': SimpleNamespace(
+                AppApi=object, _find_local_dep=self.env['_find_local_dep'],
+                notify_translate_source_changed=lambda: None),
+            'functions.extension.addon.required_addons': SimpleNamespace(
+                required_names=lambda: []),
+            'functions.web_update.web_trigger': SimpleNamespace(
+                WebTrigger=lambda: SimpleNamespace(
+                    fetch_all_addon_info=fetch_addons,
+                    fetch_all_mod_info=lambda **_kwargs: [],
+                    add_download_number_addon=lambda *_args: None,
+                    add_download_number_mod=lambda *_args: None)),
+        }
+        context = dict(self.env)
+        context.update(threading=threading, print=lambda *args: None)
+        exec(compile(ast.Module(body=selected, type_ignores=[]), str(source), 'exec'), context)
+        context['_cloud_sync_cache'] = {'addon': None, 'mod': None, 'ts': 0}
+        with patch.dict(sys.modules, modules):
+            context['sync_cloud_resources'](
+                obj=SimpleNamespace(core=self.api.core, resource_api=self.api),
+                force_refresh=True, permanent_only=True)
+        self.assertTrue(fetch_calls)
+        self.assertTrue(fetch_calls[0].get('allow_refresh'))
+        self.assertEqual((Path('addons/WarpHook') / 'scr.py').read_text(), 'permanent code')
+        self.assertFalse(Path('addons/Ordinary').exists())
 
     def test_old_nested_mod_deployment_uses_backup_manifest(self):
         source = ROOT / 'functions/extension/mod/mod_utils.py'
