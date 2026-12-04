@@ -140,8 +140,22 @@ def compress_7z(folder, archive, log=None):
     shutil.rmtree(stage_root, ignore_errors=True)
     os.makedirs(stage_root, exist_ok=True)
     stage = os.path.join(stage_root, "FaustLauncher")
-    os.rename(folder, stage)
+    os.makedirs(stage, exist_ok=True)
     try:
+        # 不重命名构建目录：构建产物可能被杀毒/索引短暂占用，改名会直接
+        # WinError 5。这里用硬链接搭一个只读的 FaustLauncher 视图（同盘
+        # 瞬间完成，不支持硬链接时退回复制），压缩完直接丢掉视图。
+        for root, _dirs, files in os.walk(folder):
+            rel = os.path.relpath(root, folder)
+            dst_root = stage if rel == os.curdir else os.path.join(stage, rel)
+            os.makedirs(dst_root, exist_ok=True)
+            for name in files:
+                src = os.path.join(root, name)
+                dst = os.path.join(dst_root, name)
+                try:
+                    os.link(src, dst)
+                except OSError:
+                    shutil.copy2(src, dst)
         proc = subprocess.run(
             [seven, "a", "-t7z", "-mx=9", "-y",
              os.path.abspath(archive), "FaustLauncher"],
@@ -153,7 +167,6 @@ def compress_7z(folder, archive, log=None):
             raise RuntimeError(f"7z 压缩失败（{proc.returncode}）：{detail[-800:]}")
         log(f"· 7z 压缩完成：{archive}\n")
     finally:
-        os.rename(stage, folder)
         shutil.rmtree(stage_root, ignore_errors=True)
 
 
