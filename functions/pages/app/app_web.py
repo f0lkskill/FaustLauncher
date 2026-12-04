@@ -2661,16 +2661,6 @@ class AppApi:
         if not isinstance(info, dict):
             raise ValueError('mod_info.json 必须是 JSON 对象')
 
-        # 只挡路径穿越/绝对路径，历史清单里的点号、空格、中文目录名都放行。
-        files = info.get('file_names') or []
-        if not isinstance(files, list):
-            raise ValueError('mod_info.json 的 file_names 必须是数组')
-        for name in files:
-            if not isinstance(name, str):
-                continue
-            parts = name.replace('\\', '/').split('/')
-            if any(part in ('', '.', '..') or ':' in part for part in parts):
-                raise ValueError(f'mod_info.json 的 file_names 含非法路径: {name}')
         return os.path.basename(directory)
 
     @staticmethod
