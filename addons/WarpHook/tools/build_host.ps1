@@ -27,7 +27,7 @@ $MhSrc = Join-Path $MhRoot 'src'
 
 $cc = 'D:\env\mingw64\bin\x86_64-w64-mingw32-gcc.exe'
 $cxx = 'D:\env\mingw64\bin\x86_64-w64-mingw32-g++.exe'
-$opt = if ($O2) { @('-O2', '-DNDEBUG') } else { @('-O1', '-DNDEBUG') }
+$opt = if ($O2) { @('-O2') } else { @('-O1') }
 
 # 发布版不把构建机的绝对路径写进 __FILE__（ImGui 断言会原样弹出来）。
 # GCC 同时接受 Windows 和正斜杠形式，两个都映射，源文件从哪个前缀进来都能命中。

@@ -129,6 +129,7 @@ void load_default_font() {
         log_overlay("外绘：已加载项目默认中文字体");
     } else {
         io.Fonts->AddFontDefault();
+        io.FontDefault = io.Fonts->Fonts[0];
         log_overlay("外绘：中文字体加载失败，回退默认字体");
     }
 }
@@ -721,9 +722,13 @@ bool init_overlay() {
     style.WindowRounding = 8.0f;
     style.FrameRounding = 4.0f;
 
+    // 字体必须在 D3D11 后端 Init 之前装好：后端 Init 会一次性构建字体
+    // 纹理。先 Init 再 AddFontFromFileTTF，io.FontDefault 指向的字体没有
+    // 对应纹理，渲染时可能访问空字体指针。1.0.2 的崩溃点就在 ImGui 内部
+    // 读字体大小的指令上。
+    load_default_font();
     if (!ImGui_ImplWin32_Init(g_overlay)) return false;
     if (!ImGui_ImplDX11_Init(g_dev, g_ctx)) return false;
-    load_default_font();
     load_logo_texture();
 
     g_imgui_ready = true;
