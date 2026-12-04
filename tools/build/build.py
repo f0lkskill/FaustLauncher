@@ -4,7 +4,7 @@
 本文件只做两件事：
 
 1. **搬运构建步骤**（与旧 Tk 版逐条一致：PyInstaller → 清理 → 目录 → 运行环境 → 资产 →
-   字体 → 配置 → 资源 → 文档 → exe → 压缩 zip），每步的状态/日志/进度推给前端；
+   字体 → 配置 → 资源 → 文档 → exe → 压缩 7z），每步的状态/日志/进度推给前端；
 2. **暴露 JS API**（``BuildApi``）：前端每 150ms 轮询 ``poll()`` 取事件队列。
 
 与原 Tk 版的差异（按需求）：
@@ -64,7 +64,7 @@ BUILD_STEPS = [
     ("docs", "复制文档文件"),
     ("exe", "复制可执行文件"),
     ("sign", "签名可执行文件"),
-    ("compress", "压缩打包 zip"),
+    ("compress", "压缩打包 7z"),
 ]
 
 
@@ -101,6 +101,60 @@ def upload_version_info(version, download_url: str = "", log=None) -> bool:
     except Exception as exc:  # noqa: BLE001
         log(f"⚠ 上传版本信息失败（不影响构建结果）：{exc}\n", LEVEL_BAD)
         return False
+
+
+def _seven_zip_path():
+    """返回可用的 7z.exe 路径（优先随包分发的 resources/7-zip）。"""
+    candidates = [
+        os.path.join(_ROOT, "resources", "7-zip", "7z.exe"),
+        shutil.which("7z"),
+        shutil.which("7za"),
+    ]
+    for path in candidates:
+        if path and os.path.isfile(path):
+            return path
+    raise FileNotFoundError("未找到 7z.exe（resources/7-zip/7z.exe 或 PATH）")
+
+
+def compress_7z(folder, archive, log=None):
+    """把构建目录压成 7z，归档根目录固定为 ``FaustLauncher``。
+
+    7z 命令行会把传入的目录名原样写进归档；发布包需要解压后得到
+    ``FaustLauncher/``（与原 zip 一致），所以先把目录临时改名成
+    ``FaustLauncher`` 再压缩，结束后改回 ``build_<version>``。
+
+    Args:
+        folder: 构建目录（如 ``build_V0.9.9-release.fix.1.h1``）。
+        archive: 输出 7z 路径。
+        log: 可选日志回调。
+
+    Raises:
+        FileNotFoundError: 构建目录或 7z.exe 不存在。
+        RuntimeError: 7z 返回非零退出码。
+    """
+    log = log or (lambda *_a, **_k: None)
+    if not os.path.isdir(folder):
+        raise FileNotFoundError(f"{folder} 不存在，无法打包")
+    seven = _seven_zip_path()
+    stage_root = os.path.join(_ROOT, "temp", "7z_stage")
+    shutil.rmtree(stage_root, ignore_errors=True)
+    os.makedirs(stage_root, exist_ok=True)
+    stage = os.path.join(stage_root, "FaustLauncher")
+    os.rename(folder, stage)
+    try:
+        proc = subprocess.run(
+            [seven, "a", "-t7z", "-mx=9", "-y",
+             os.path.abspath(archive), "FaustLauncher"],
+            cwd=stage_root, capture_output=True, text=True,
+            encoding="utf-8", errors="replace",
+        )
+        if proc.returncode != 0:
+            detail = ((proc.stdout or "") + (proc.stderr or "")).strip()
+            raise RuntimeError(f"7z 压缩失败（{proc.returncode}）：{detail[-800:]}")
+        log(f"· 7z 压缩完成：{archive}\n")
+    finally:
+        os.rename(stage, folder)
+        shutil.rmtree(stage_root, ignore_errors=True)
 
 
 # --------------------------------------------------------------------------- JS API
@@ -457,7 +511,7 @@ class BuildApi(WindowChromeBridge):
 
         # ---- 10. 代码签名（Authenticode） ----
         # 证书与配置在 tools/build/signing/（私钥不入库，见那里的 README）。
-        # 放在「复制 exe」之后、「压缩 zip」之前 —— zip 里装的必须是签好的 exe。
+        # 放在「复制 exe」之后、「压缩 7z」之前 —— 归档里装的必须是签好的 exe。
         # 没配证书只是跳过，其它机器 clone 下来照样能跑完整构建。
         self._step(10, "running")
         self._status("签名可执行文件…")
@@ -482,36 +536,21 @@ class BuildApi(WindowChromeBridge):
         self._step(10, "done")
         self._progress(94)
 
-        # ---- 11. 压缩打包 zip ----
+        # ---- 11. 压缩打包 7z ----
         self._step(11, "running")
-        self._status("压缩打包 zip…")
+        self._status("压缩打包 7z…")
         try:
-            import zipfile
             folder = f"build_{vi}"
-            zip_path = "FaustLauncher-" + str(vi).lstrip("V") + ".zip"
-            if os.path.exists(zip_path):
-                os.remove(zip_path)
-            files: list[str] = []
-            dirs: list[str] = []
-            for root, _dirs, fs in os.walk(folder):
-                files.extend(os.path.join(root, f) for f in fs)
-                dirs.extend(os.path.join(root, d) for d in _dirs)
-            if not files and not dirs:
-                raise FileNotFoundError(f"{folder} 为空，无法打包")
-            with zipfile.ZipFile(zip_path, "w", zipfile.ZIP_DEFLATED) as zf:
-                for d in sorted(dirs):     # 目录条目（含空目录）保证解压后结构完整
-                    arc = os.path.join("FaustLauncher",
-                                       os.path.relpath(d, folder)).replace("\\", "/") + "/"
-                    zf.writestr(arc, "")
-                for i, full in enumerate(files):
-                    arc = os.path.join("FaustLauncher",
-                                       os.path.relpath(full, folder)).replace("\\", "/")
-                    zf.write(full, arc)
-                    if (i + 1) % 200 == 0:
-                        self._progress(94 + int((i + 1) / len(files) * 6))
-            size_mb = os.path.getsize(zip_path) / 1024.0 / 1024.0
-            self._log(f"✔ 压缩完成：{zip_path}（{size_mb:.1f} MB）\n", LEVEL_OK)
-            self._zip_path = zip_path
+            archive = "FaustLauncher-" + str(vi).lstrip("V") + ".7z"
+            if os.path.exists(archive):
+                os.remove(archive)
+            if not os.path.isdir(folder):
+                raise FileNotFoundError(f"{folder} 不存在，无法打包")
+            self._progress(95)
+            compress_7z(folder, archive, log=self._log)
+            size_mb = os.path.getsize(archive) / 1024.0 / 1024.0
+            self._log(f"✔ 压缩完成：{archive}（{size_mb:.1f} MB）\n", LEVEL_OK)
+            self._zip_path = archive
         except Exception as exc:  # noqa: BLE001
             self._fail(11, f"压缩打包失败：{exc}")
             self._building = False
@@ -526,7 +565,7 @@ class BuildApi(WindowChromeBridge):
 
     # ---- 上传发布（**真实进度**来自蓝奏云 UploadFile 的 progress_callback） ----
     def _publish_release(self) -> None:
-        zip_path = self._zip_path or ("FaustLauncher-" + str(self.version_info).lstrip("V") + ".zip")
+        zip_path = self._zip_path or ("FaustLauncher-" + str(self.version_info).lstrip("V") + ".7z")
         if not os.path.isfile(zip_path):
             self._upload(0, "未找到压缩包")
             self._log(f"✕ 未找到压缩包：{zip_path}\n", LEVEL_BAD)
