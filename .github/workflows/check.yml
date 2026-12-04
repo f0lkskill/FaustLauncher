@@ -51,6 +51,13 @@ jobs:
       # 版本判断统一交给 UpdatePackage.py (唯一持有持久状态的一方):
       # 它比对零协会最新 release 与笔记里的 llc_version, 需要更新或镜像该刷新时才
       # 下载 / 上传 / 写笔记, 都没有变化时直接返回。
+      - name: 校验发布凭据（不打印明文）
+        env:
+          NOTE_WRITE_TOKEN: ${{ secrets.NOTE_WRITE_TOKEN }}
+          NOTE_WRITE_URL: ${{ secrets.NOTE_WRITE_URL }}
+        run: |
+          python -c "import os; t=os.environ.get('NOTE_WRITE_TOKEN',''); u=os.environ.get('NOTE_WRITE_URL',''); print('NOTE_WRITE_TOKEN set:', bool(t), 'length:', len(t)); print('NOTE_WRITE_URL set:', bool(u))"
+
       - name: 执行更新检查
         env:
           ADDRESS: ${{ secrets.WEBNOTE_ADDRESS }}
