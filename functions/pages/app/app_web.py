@@ -2289,11 +2289,10 @@ class AppApi:
                         'settings': info.get('settings', {}),
                         'tags': cloud_tags or local_tags,
                         'reinstall_available': cloud_item is not None,
-                        # 只有启用中的插件才会真正走载入流程，禁用插件不产生“导入错误”。
-                        'load_error': '' if not is_enabled else (
-                            (addon_manager.dep_skipped.get(name) if addon_manager is not None else '')
-                            or ('' if os.path.isfile(os.path.join(base, name, 'scr.py'))
-                                else '缺少 scr.py')
+                        # 只有载入流程实际报错才提示；没有 scr.py 不算配置错误。
+                        'load_error': (
+                            addon_manager.dep_skipped.get(name)
+                            if addon_manager is not None and is_enabled else ''
                         ),
                     })
         except Exception as e:

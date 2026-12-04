@@ -226,6 +226,17 @@ class ResourceInstallTest(unittest.TestCase):
         # 新包的 mod_info.json 原样使用，不再把旧 settings 合并进来。
         self.assertNotIn('settings', read_json(mod / 'mod_info.json'))
 
+    def test_addon_without_scr_is_installable(self):
+        self.packages['ok'] = {
+            'addon_info.json': '{"name":"NoScr","version":"1"}',
+            'assets/data.txt': 'resource only',
+        }
+        self.assertTrue(self.api._install_addon_sync('NoScr', 'ok', []))
+        installed = Path('addons/NoScr')
+        self.assertTrue((installed / 'addon_info.json').is_file())
+        self.assertTrue((installed / 'assets/data.txt').is_file())
+        self.assertFalse((installed / 'scr.py').exists())
+
     def test_mod_install_cleans_asset_info_files(self):
         self.packages['ok'] = {
             'mod_info.json': '{"name":"Mod"}',
@@ -335,7 +346,8 @@ class ResourceInstallTest(unittest.TestCase):
         def show_dialog(_parent, *, auto_start, download_func):
             outcomes.append(download_func(SimpleNamespace(is_downloading=True), ''))
 
-        self.packages['bad'] = {'addon_info.json': '{"name":"CloudName"}'}
+        # 缺 scr.py 现在允许安装；用损坏的 addon_info.json 验证安装前仍会拒绝。
+        self.packages['bad'] = {'addon_info.json': '{bad json'}
         prior = self.fixture('addons/Renamed', {
             'addon_info.json': '{"name":"CloudName"}', 'scr.py': 'old code',
         })

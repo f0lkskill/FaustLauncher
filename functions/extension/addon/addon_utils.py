@@ -1,8 +1,8 @@
 """插件管理器：扫描/载入/卸载插件，并维护它们注册的回调与命名空间。
 
-插件就是一个目录，目录里必须有 ``addon_info.json`` 和 ``scr.py``；管理器把
-``scr.py`` 当作脚本 ``exec``，通过 ``ADDON_ARG`` 把自身、目录名、命名空间
-容器等交给插件。所有插件共享同一个命名空间代理，启动器本身不针对任何具体
+插件就是一个目录，安装时只要求有可解析的 ``addon_info.json``；``scr.py``
+是脚本入口，管理器会把它 ``exec`` 并通过 ``ADDON_ARG`` 把自身、目录名、
+命名空间容器等交给插件。只做成就/资源、不需要脚本的插件可以没有 ``scr.py``。所有插件共享同一个命名空间代理，启动器本身不针对任何具体
 插件写死逻辑。
 
 这里的“卸载”分两种：:meth:`AddonManager.unload_addon` 只执行回调并从内存
@@ -69,11 +69,10 @@ def is_valid_addon_dir_name(name: str) -> bool:
 def validate_addon_dir(addon_path: str) -> tuple[str, str]:
     """校验一个目录是不是可安装的插件，返回 ``(插件名, 错误说明)``。
 
-    判定标准与运行时载入保持一致：必须有可解析的 ``addon_info.json``，
-    ``name`` 是非空字符串且能安全用作目录名，``scr.py`` 必须存在（载入器
-    就是 ``exec`` 这个文件，缺了它插件永远不会起来）。合格时返回
-    ``(name, '')``；不合格返回 ``('', 原因)``，调用方据此丢弃暂存目录，
-    不把半成品放进 ``addons/``，也不触发重载。
+    只校验信息配置文件：必须有可解析的 ``addon_info.json``，``name`` 是
+    非空字符串且能安全用作目录名。插件可以没有 ``scr.py``（例如只提供
+    成就模块或资源的插件），安装阶段不再据此拒绝。合格时返回
+    ``(name, '')``；不合格返回 ``('', 原因)``。
 
     Args:
         addon_path: 待检查的插件目录（通常是压缩包解压后的暂存目录）。
@@ -96,8 +95,6 @@ def validate_addon_dir(addon_path: str) -> tuple[str, str]:
         return '', 'addon_info.json 缺少 name'
     if not is_valid_addon_dir_name(name):
         return '', f'插件名不能用作目录名: {name}'
-    if not os.path.isfile(os.path.join(addon_path, 'scr.py')):
-        return '', '缺少 scr.py'
     return name, ''
 
 
@@ -637,9 +634,9 @@ class AddonManager:
 
         scr_path = os.path.join(addon_path, 'scr.py')
         if not os.path.exists(scr_path):
-            reason = '缺少 scr.py'
-            self.dep_skipped[addon_name] = reason
-            print(f"插件 {addon_name} 跳过载入（{reason}）")
+            # 没有 scr.py 不是安装错误：成就/资源类插件可能只由其它模块消费。
+            if '--debug' in sys.argv:
+                print(f"插件 {addon_name} 没有 scr.py，跳过插件脚本载入")
             return False
 
         self._copy_extra_files(addon_name)
