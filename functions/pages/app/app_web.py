@@ -1002,6 +1002,20 @@ def _normalize_requires(raw):
     return [str(x).strip() for x in (raw or []) if str(x).strip()]
 
 
+def _is_sharing_violation(exc):
+    """Windows 文件被占用/拒绝访问（目录里有打开的文件）。
+
+    Args:
+        exc: 捕获到的 ``OSError``。
+
+    Returns:
+        True 表示属于“文件正在使用”类错误。
+    """
+    if getattr(exc, 'winerror', None) in (5, 32):
+        return True
+    return getattr(exc, 'errno', None) in (13, 32)
+
+
 def _safe_resource_dir_name(name, kind):
     """校验资源目录名：只挡路径穿越/绝对路径，Mod 不套插件的命名规则。"""
     name = str(name or '')
@@ -2789,18 +2803,32 @@ class AppApi:
                         else:
                             self._reload_addons_async(notify=False)
                     return False
-                os.replace(dest, backup)
+                merged = False
                 try:
-                    os.replace(target, dest)
-                except OSError:
+                    os.replace(dest, backup)
+                except OSError as exc:
+                    if kind == 'addon' and _is_sharing_violation(exc):
+                        # 旧目录里的 DLL 正被游戏加载，整目录换不掉。新版本
+                        # DLL 使用新文件名，可以逐文件落盘；旧 DLL 保留到
+                        # 游戏退出后的下一次注入前清理。
+                        print(f'插件 {local_dir} 的目录被占用，改为增量更新'
+                              f'（重启游戏后生效）')
+                        self._merge_staged_into_existing(dest, target)
+                        merged = True
+                    else:
+                        raise
+                if not merged:
                     try:
-                        os.replace(backup, dest)
-                    except OSError as restore_error:
-                        # 回滚也失败时保留备份目录，不要删掉用户唯一的原资源副本。
-                        raise OSError(
-                            f'替换新资源失败且回滚失败，原文件仍保存在 {backup}: '
-                            f'{restore_error}') from restore_error
-                    raise
+                        os.replace(target, dest)
+                    except OSError:
+                        try:
+                            os.replace(backup, dest)
+                        except OSError as restore_error:
+                            # 回滚也失败时保留备份目录，不要删掉用户唯一的原资源副本。
+                            raise OSError(
+                                f'替换新资源失败且回滚失败，原文件仍保存在 {backup}: '
+                                f'{restore_error}') from restore_error
+                        raise
             except Exception:
                 if addon_stopped:
                     reload_one = getattr(self, '_reload_addon_async', None)
@@ -2817,6 +2845,34 @@ class AppApi:
             if kind == 'mod':
                 self._cleanup_asset_info(dest)
             return True
+
+    @staticmethod
+    def _merge_staged_into_existing(dest, staged):
+        """整目录替换被占用时，逐文件覆盖；锁住的文件保留旧版本。
+
+        典型场景是 WarpHook 的旧 DLL 正在游戏进程里运行：目录不能重命名，
+        但新版本 DLL 换用了新文件名，可以正常复制进去。Python 文件与
+        ``addon_info.json`` 也会更新；旧 DLL 留到游戏退出后的注入前清理。
+        """
+        import shutil
+
+        failed = []
+        for root, _dirs, files in os.walk(staged):
+            rel = os.path.relpath(root, staged)
+            dst_root = dest if rel == '.' else os.path.join(dest, rel)
+            os.makedirs(dst_root, exist_ok=True)
+            for name in files:
+                src = os.path.join(root, name)
+                dst = os.path.join(dst_root, name)
+                try:
+                    shutil.copy2(src, dst)
+                except OSError:
+                    failed.append(os.path.relpath(dst, dest))
+        if any(os.path.basename(item) == 'addon_info.json' for item in failed):
+            raise OSError(f'增量更新失败，插件清单无法写入：{failed}')
+        if failed:
+            print(f'插件增量更新：{len(failed)} 个被占用文件保留旧版本'
+                  f'（{", ".join(failed[:3])}）')
 
     def _merge_resource_settings(self, kind, existing, staged):
         """只保留旧包里的用户独有文件，不重写新包的清单。
@@ -4581,11 +4637,15 @@ def _process_module_names(pid):
 def _game_loaded_module_names():
     """本机游戏进程已加载的模块名（小写去重）。
 
-    自动更新用它判断插件目录里的 DLL 是否正在游戏里使用：已加载的 DLL
-    锁着旧文件，整个插件目录换不掉；这时应跳过更新，等游戏退出后再做。
+    这里不经过游戏路径校验：自动更新只需要知道“某个 LimbusCompany.exe 正
+    加载着插件 DLL”，即使设置里的游戏路径和实际运行副本不一致，也不能
+    误判成没占用、然后把目录换掉。
     """
     names = set()
-    for pid in _game_process_pids():
+    own_pid = os.getpid()
+    for pid in _find_process_pids("LimbusCompany.exe"):
+        if pid == own_pid:
+            continue
         names.update(str(name).lower() for name in _process_module_names(pid))
     return names
 
