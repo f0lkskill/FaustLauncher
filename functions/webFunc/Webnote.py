@@ -85,8 +85,20 @@ def get_note_bases():
         bases = []
     return bases or list(DEFAULT_BASES)
 
+_PUBLISH_ROUTE_ENV = {
+    "note_write": "NOTE_WRITE_ROUTE",
+    "version_add": "VERSION_ADD_ROUTE",
+    "notice_publish": "NOTICE_PUBLISH_ROUTE",
+}
+
+
 def _publish_route(name):
-    """从私有配置读取业务发布路由，源码里不再硬编码这些路径。"""
+    """从私有配置或 CI 环境变量读取业务发布路由，源码里不硬编码路径。"""
+    env_key = _PUBLISH_ROUTE_ENV.get(name)
+    if env_key:
+        from_env = os.environ.get(env_key, "").strip()
+        if from_env.startswith("/"):
+            return from_env
     try:
         from functions.base.web_config import get_web_config
         routes = (get_web_config() or {}).get("publish_routes")
@@ -100,7 +112,10 @@ def _publish_route(name):
 
 
 def get_update_url():
-    """写笔记 URL 由 api_base + 私有配置里的 note_write 路由拼出。"""
+    """写笔记 URL：CI 可用 NOTE_WRITE_URL 全量覆盖，否则本地配置拼接。"""
+    from_env = os.environ.get("NOTE_WRITE_URL", "").strip()
+    if from_env.startswith(("http://", "https://")):
+        return from_env.rstrip("/")
     try:
         from functions.base.web_config import get_api_base
         path = _publish_route("note_write")

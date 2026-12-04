@@ -122,7 +122,10 @@ def get_webnote(key: str) -> tuple[str, str]:
     return ('', '')
 
 def get_api_base() -> str:
-    """取站点根地址：优先 api_base，否则从第一个 webnote_bases 里截取。"""
+    """取站点根地址：环境变量 FAUST_API_BASE → 配置 api_base → webnote_bases。"""
+    env_base = os.environ.get('FAUST_API_BASE', '').strip()
+    if env_base.startswith(('http://', 'https://')):
+        return env_base.rstrip('/')
     data = get_web_config()
     base = data.get('api_base')
     if isinstance(base, str) and base.strip():

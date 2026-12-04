@@ -60,4 +60,9 @@ jobs:
           LANZOU_YLOGIN: ${{ secrets.LANZOU_YLOGIN }}
           LANZOU_YLOGINS: ${{ secrets.LANZOU_YLOGINS }}
           LANZOU_PHPDISK_INFO: ${{ secrets.LANZOU_PHPDISK_INFO }}
+          # GitHub Secrets 不会自动变成环境变量，必须在这里显式映射。
+          # NOTE_WRITE_TOKEN 是发布令牌；NOTE_WRITE_URL 是站点写笔记路由全地址，
+          # 避免把路径写回公开源码（CI 里也没有 gitignored 的 web_config.json）。
+          NOTE_WRITE_TOKEN: ${{ secrets.NOTE_WRITE_TOKEN }}
+          NOTE_WRITE_URL: ${{ secrets.NOTE_WRITE_URL }}
         run: python .github/UpdatePackage.py
