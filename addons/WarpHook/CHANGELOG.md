@@ -1,3 +1,10 @@
+## 1.0.2 - 修复发布 DLL 的开发机路径（2026-12-04）
+
+- 发布版 DLL 不再把构建机的绝对源码路径写进 `__FILE__`。此前 ImGui 断言会把 `D:\projects\...\imgui.cpp` 原样弹给用户，看起来像客户端使用了别人的本机路径；现在统一映射成 `/addons/...` 相对路径。
+- Release 构建加入 `-DNDEBUG`，ImGui 的 `IM_ASSERT` 不再在用户机器上弹 Visual C++ 断言框。
+- 只重新编译宿主 DLL，协议保持 v26；文件名随版本变为 `WarpHost_1.0.2.dll`。
+- `tools/build_host.ps1` 增加 `-ffile-prefix-map` / `-fmacro-prefix-map`，后续构建不会再泄露构建路径。
+
 ## 1.0.1 - 宿主 DLL 版本化与注入安全（2026-12-04）
 
 - 宿主 DLL 改为版本化命名 `WarpHost_<addon_info.version>.dll`。Windows 对同名 DLL 的再次 `LoadLibrary` 只增加引用计数、不会重读文件；新版本用新文件名落盘，游戏重启后自然会加载新文件，不再出现「磁盘已是新版、进程里还是旧版」。
