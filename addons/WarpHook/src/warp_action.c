@@ -962,9 +962,26 @@ int warp_emits_post(const WARP_HOOK *h)
     return h && (h->when == WARP_WHEN_POST || h->ret_kind != WARP_RET_VOID);
 }
 
+static int warp_on_event_impl(int hook_index, void *self, int argc,
+                              void *a1, void *a2, void *a3,
+                              void *a4, void *a5, void *a6);
+
 int warp_on_event(int hook_index, void *self, int argc,
                   void *a1, void *a2, void *a3,
                   void *a4, void *a5, void *a6)
+{
+    if (g_reinstalling)
+        return 0;
+    InterlockedIncrement((LONG *)&g_active_calls);
+    int act = warp_on_event_impl(hook_index, self, argc,
+                                 a1, a2, a3, a4, a5, a6);
+    InterlockedDecrement((LONG *)&g_active_calls);
+    return act;
+}
+
+static int warp_on_event_impl(int hook_index, void *self, int argc,
+                              void *a1, void *a2, void *a3,
+                              void *a4, void *a5, void *a6)
 {
     warp_pump_commands();
     WARP_HOOK *h;
@@ -1087,9 +1104,25 @@ int warp_on_event(int hook_index, void *self, int argc,
  * 由 thunk 在调完 original 之后调用，参数是 thunk 自己保住的形参（C 语义
  * 保证调用别人之后这些变量还活着）。ret 是原函数返回值的位模式——
  * ret_kind==FLOAT 时 thunk 已把 XMM0 的位模式拷进 int。 */
+static void warp_on_event_post_impl(int hook_index, WARP_HOOK *h, void *self,
+                                    int argc, void *a1, void *a2, void *a3,
+                                    void *a4, void *a5, void *a6, int ret);
+
 void warp_on_event_post(int hook_index, WARP_HOOK *h, void *self, int argc,
                         void *a1, void *a2, void *a3,
                         void *a4, void *a5, void *a6, int ret)
+{
+    if (g_reinstalling)
+        return;
+    InterlockedIncrement((LONG *)&g_active_calls);
+    warp_on_event_post_impl(hook_index, h, self, argc,
+                            a1, a2, a3, a4, a5, a6, ret);
+    InterlockedDecrement((LONG *)&g_active_calls);
+}
+
+static void warp_on_event_post_impl(int hook_index, WARP_HOOK *h, void *self,
+                                    int argc, void *a1, void *a2, void *a3,
+                                    void *a4, void *a5, void *a6, int ret)
 {
     if (!h || !g_hdr)
         return;

@@ -40,6 +40,8 @@ const char *g_export_names[WARP_EXPORT_COUNT] = {
 /* ------------------------------------------------------------------ */
 
 HINSTANCE     g_hinst;
+volatile LONG g_reinstalling = 0;
+volatile LONG g_active_calls = 0;
 HANDLE        g_map = NULL;
 LONG        g_hit_count[WARP_MAX_HOOKS];  /* 每个钩子自己被命中多少次 */
 ULONGLONG   g_last_fire[WARP_MAX_HOOKS];  /* 每个钩子上次执行动作的时刻 */

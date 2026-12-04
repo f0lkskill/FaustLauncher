@@ -1117,7 +1117,19 @@ class Host:
                          f"本次不挂钩子 —— 关掉游戏重启（旧进程里跑的还是旧 DLL）")
         else:
             self._protocol_mismatch = False
-        self._write_config(self._block)
+        # 游戏在启动器关闭后会把宿主切到 standalone 并继续跑旧钩子。
+        # 重新打开启动器时如果还按新配置写共享内存，DLL 会判定钩子表变化
+        # 并重装，和游戏线程里的旧 thunk 撞车。这里进入只读复用：保留游戏
+        # 内已有配置，等游戏重启后再应用启动器里的新设置。
+        try:
+            if int(self._block.cfg.standalone) == 1:
+                if not getattr(self, "_standalone_readonly", False):
+                    self._standalone_readonly = True
+                    self.log("检测到游戏内 WarpHook 独立运行：只读复用，不重写钩子表")
+        except Exception:
+            pass
+        if not getattr(self, "_standalone_readonly", False):
+            self._write_config(self._block)
         return self._block
 
     def _write_config(self, block):
@@ -1126,6 +1138,9 @@ class Host:
         v0.9.2 分段协议：只碰本实例 _owners 涉及的段（主段/辅段），别人的段
         一个字节都不动——成就观测子进程与主进程插件各自 push 互不覆盖。
         """
+        if getattr(self, '_standalone_readonly', False):
+            # 游戏内宿主已独立运行：不写配置，避免触发运行时重装钩子。
+            return
         base = block.address
         hdr = block.cfg
         if getattr(self, '_protocol_mismatch', False):
@@ -1493,6 +1508,17 @@ class Host:
             if entry is not None:
                 entry["on"] = bool(enabled)
             self.enabled = bool(enabled)
+        # standalone：游戏里跑的是启动器关闭前那一份配置，不能在这里重写。
+        # 用户新改的设置先留在 Python 侧，重启游戏后随新进程生效。
+        try:
+            if (not getattr(self, "_standalone_readonly", False)
+                    and int(block.cfg.standalone) == 1):
+                self._standalone_readonly = True
+                self.log("检测到游戏内 WarpHook 独立运行：只读复用，不重写钩子表")
+        except Exception:
+            pass
+        if getattr(self, "_standalone_readonly", False):
+            return "游戏内宿主独立运行，配置未重写（重启游戏后应用）"
         self._write_config(block)
         if getattr(self, '_protocol_mismatch', False):
             return "宿主 DLL 协议过旧，请关闭游戏后更新 WarpHook 并重启"

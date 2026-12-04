@@ -303,7 +303,7 @@
 
 /* 外绘标题显示的宿主版本，必须与 addon_info.json 的 version 一致；
  * test_protocol_layout.py 会做回归校验。 */
-#define WARP_HOOK_VERSION_TEXT   "1.0.0"
+#define WARP_HOOK_VERSION_TEXT   "1.0.5"
 #define WARP_OVERLAY_MAX_PANELS  8
 #define WARP_OVERLAY_MAX_ROWS    128
 #define WARP_OVERLAY_TITLE_LEN   64

@@ -71,6 +71,12 @@ DWORD WINAPI warp_thread(LPVOID param)
                 g_sig_pending = now2;
             } else if (now2 - g_sig_pending > 400) {
                 warp_log("hook table changed, reinstalling", 0);
+                /* 先让 thunk 直接放行原函数，等正在执行的钩子退出，再
+                 * DisableHook。否则游戏线程可能还停在旧分发链里，重装
+                 * 期间会访问被清空的链/半更新的钩子表。 */
+                g_reinstalling = 1;
+                for (int wait = 0; wait < 50 && g_active_calls > 0; ++wait)
+                    Sleep(10);
                 warp_uninstall();
                 g_sig_pending = 0;
             }
@@ -105,6 +111,7 @@ DWORD WINAPI warp_thread(LPVOID param)
             continue;
 
         warp_install_hooks();
+        g_reinstalling = 0;
     }
 
     /* 进程退出时直接收工：MinHook 的 DisableHook 要挂起游戏里所有其它线程

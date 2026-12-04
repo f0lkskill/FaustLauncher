@@ -50,6 +50,10 @@ typedef struct {
 
 /* ---- 全局状态 ---- */
 extern HINSTANCE     g_hinst;
+/* 运行时重装的安全窗口：重装期间 thunk 直接放行原函数，并等待在途调用
+ * 退出后再 DisableHook，避免游戏线程还停在旧分发链/trampoline 里。 */
+extern volatile LONG  g_reinstalling;
+extern volatile LONG  g_active_calls;
 extern HANDLE        g_map;
 extern LONG          g_hit_count[WARP_MAX_HOOKS];
 extern ULONGLONG     g_last_fire[WARP_MAX_HOOKS];

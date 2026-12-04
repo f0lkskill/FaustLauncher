@@ -1,3 +1,11 @@
+## 1.0.5 - 防运行时重装与启动器重开撞车（2026-12-04）
+
+- 启动器关闭后 WarpHook 会进入 standalone 继续跑旧钩子；重新打开启动器时，`Host` 现在检测 `cfg.standalone` 并进入只读复用，不再重写共享内存钩子表。启动器里的新设置保留到下一次游戏重启后生效，避免触发运行时重装。
+- `Host._write_config()` 也加了只读保护，即使插件在退出回调里直接调用 `set_enabled()`/`clear_hooks()` 也不会改写 standalone 宿主的配置。
+- DLL 运行时重装增加安全窗口：`g_reinstalling` 期间 thunk 直接放行原函数，并等待 `g_active_calls` 归零后再 `warp_uninstall()`；重新装配完成才清除标志。避免游戏线程还停在旧分发链/thunk 里时被重装打断。
+- `warp_on_event` / `warp_on_event_post` 都纳入在途调用计数。
+- 协议保持 v26，文件名变为 `WarpHost_1.0.5.dll`。
+
 ## 1.0.4 - 修复版本化 DLL 改名后的模块路径（2026-12-04）
 
 - `module_dir()` 之前写死 `GetModuleHandleW(L"warp_host.dll")`。DLL 从 1.0.1 起改名为 `WarpHost_<version>.dll` 后这里永远找不到模块，回退到游戏 exe 目录，字体路径变成游戏目录下的 `..\..\assets\...`，实际不存在。
