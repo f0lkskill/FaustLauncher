@@ -211,7 +211,10 @@ def main():
     current_data['llc_version'] = new_version
     current_data['llc_mirror_update_time'] = now
     if need_update:
-        current_data['llc_last_update_time'] = now
+        # 用上游 release 的发布时间，而不是 workflow 第一次看到它的时间：
+        # 本地缓存/重复运行会让"首次发现时间"与版本实际发布日期相差好几天。
+        release_time = str(getattr(release, 'published_at', '') or '').strip()
+        current_data['llc_last_update_time'] = release_time or now
 
     lanzou = upload_lanzou(zip_asset, seven_asset)
     if lanzou:
