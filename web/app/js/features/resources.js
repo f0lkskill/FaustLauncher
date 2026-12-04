@@ -24,6 +24,7 @@ let resPage = 1;                // 当前页
 const RES_PAGE_SIZE = 5;        // 每页最多 5 个
 let resSearch = '';             // 资源管理搜索词
 let resAddons = [];             // 插件列表
+const seenAddonLoadErrors = new Map();   // 已提示过的插件载入错误，避免每次刷新重复弹
 let resMods = [];               // Mod 列表
 let resAddonTagsStyle = {};     // 云端插件目录 tags_style
 let resModTagsStyle = {};       // 云端 Mod 目录 tags_style
@@ -138,6 +139,33 @@ let resRefreshing = null;
 let resRefreshedAt = 0;
 const RES_REFRESH_GAP = 400;   // ms, 同一次操作的重复刷新合并窗口
 
+// 插件载入失败用 toast 提示，不要把异常文字塞进资源卡片的说明行。
+function notifyAddonLoadErrors() {
+  const current = new Map();
+  const fresh = [];
+  resAddons.forEach(item => {
+    const key = item.dir || item.name || '';
+    const error = String(item.load_error || '');
+    if (!error) return;
+    current.set(key, error);
+    if (seenAddonLoadErrors.get(key) === error) return;
+    seenAddonLoadErrors.set(key, error);
+    fresh.push({
+      name: item.name || key,
+      error: error.length > 120 ? error.slice(0, 117) + '...' : error,
+    });
+  });
+  for (const key of Array.from(seenAddonLoadErrors.keys())) {
+    if (!current.has(key)) seenAddonLoadErrors.delete(key);
+  }
+  if (!fresh.length || typeof toast !== 'function') return;
+  const text = fresh.length === 1
+    ? '插件 ' + fresh[0].name + ' 载入失败：' + fresh[0].error
+    : fresh.length + ' 个插件载入失败：' + fresh.map(x => x.name).join('、') +
+      '（' + fresh[0].error + '）';
+  toast(text, 'error', 7000);
+}
+
 // ---- 数据: 拉取本地插件/Mod 列表 (带重复刷新合并窗口, 避免一次操作触发多次请求) ----
 async function refreshMods(keepPage) {
   if (!api) { toast('浏览器预览模式', 'warn'); return; }
@@ -148,6 +176,7 @@ async function refreshMods(keepPage) {
       const d = await api.get_mods_data();
       resAddons = d.addons || [];
       resMods = d.dir_mods || [];
+      notifyAddonLoadErrors();
       resAddonTagsStyle = normalizeTagsStyle(d.addon_tags_style);
       resModTagsStyle = normalizeTagsStyle(d.mod_tags_style);
       if (!keepPage) resPage = 1;
@@ -488,7 +517,6 @@ function buildResCard(item) {
           (ver ? '<span class="res-ver-inline">v' + esc(ver) + '</span>' : '') +
         '</div>' +
         '<div class="res-desc">' + esc(desc) + '</div>' +
-        (item.load_error ? '<div class="res-load-error">' + esc(item.load_error) + '</div>' : '') +
         (authorLinksHtml(item.author_links) ? '<div class="res-desc res-authors">' + authorLinksHtml(item.author_links) + '</div>' : '') +
       '</div>' +
     '</div>' +

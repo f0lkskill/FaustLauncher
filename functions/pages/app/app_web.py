@@ -2260,6 +2260,8 @@ class AppApi:
                         requires = [requires]
                     requires = [str(x).strip() for x in (requires or []) if str(x).strip()]
                     permanent = bool(info.get('permanent', False))
+                    is_enabled = True if permanent else bool(
+                        (info.get('settings') or {}).get('enable', True))
                     # 依赖是否已安装：目标目录下有 addon_info.json 才算装了
                     missing = [r for r in requires
                                if not os.path.isfile(os.path.join(base, r, 'addon_info.json'))]
@@ -2275,7 +2277,7 @@ class AppApi:
                         'author_links': _fmt_author_links(info.get('authors')),
                         'description': str(info.get('desc') or info.get('description', '')),
                         # 依赖库自身不产生行为，界面上一律显示为已启用且不可关闭
-                        'enabled': True if permanent else bool(info.get('settings', {}).get('enable', True)),
+                        'enabled': is_enabled,
                         'permanent': permanent,
                         # 只有载入时注册过运行入口的插件才显示 ▶ 按钮
                         'runnable': bool(addon_manager is not None
@@ -2287,7 +2289,8 @@ class AppApi:
                         'settings': info.get('settings', {}),
                         'tags': cloud_tags or local_tags,
                         'reinstall_available': cloud_item is not None,
-                        'load_error': (
+                        # 只有启用中的插件才会真正走载入流程，禁用插件不产生“导入错误”。
+                        'load_error': '' if not is_enabled else (
                             (addon_manager.dep_skipped.get(name) if addon_manager is not None else '')
                             or ('' if os.path.isfile(os.path.join(base, name, 'scr.py'))
                                 else '缺少 scr.py')
