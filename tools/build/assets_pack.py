@@ -10,6 +10,7 @@
 （皮肤包不在资源包里：它们改为云端按需下载，见 ``functions/base/skin_store.py``。）
 包内另带一份 ``.assets-pack/manifest.json``（逐文件 sha256 + 版本 + 生成时间），
 拉取时先校验它、再落盘；``status`` 也靠它判断本地缺了什么。
+本地校验用的清单缓存在 ``cache/artifacts/assets-pack/manifest.json``，不占仓库根目录。
 
 用法（也可用 ``tools/run/assets.bat``）::
 
@@ -48,7 +49,10 @@ PACK_GLOBS = (
     "assets/voices/**/*",
 )
 
+# zip 内的清单路径保持不变，保证资源包格式和解压合并方式兼容。
 MANIFEST_IN_PACK = ".assets-pack/manifest.json"
+# 本地清单只是构建缓存，统一收进 cache，不再占用仓库根的隐藏目录。
+LOCAL_MANIFEST = os.path.join(ROOT, "cache", "artifacts", "assets-pack", "manifest.json")
 DEFAULT_ZIP_NAME = "faust-assets.zip"
 # 资源包默认输出到统一的构建产物目录，避免在仓库根留下 zip。
 ARTIFACTS_DIR = os.path.join(ROOT, "cache", "artifacts", "packages")
@@ -112,11 +116,10 @@ def read_manifest_from_zip(zip_path: str) -> dict | None:
 
 
 def read_local_manifest() -> dict | None:
-    path = os.path.join(ROOT, MANIFEST_IN_PACK)
-    if not os.path.isfile(path):
+    if not os.path.isfile(LOCAL_MANIFEST):
         return None
     try:
-        with open(path, encoding="utf-8") as fh:
+        with open(LOCAL_MANIFEST, encoding="utf-8") as fh:
             return json.load(fh)
     except Exception:  # noqa: BLE001
         return None
@@ -146,10 +149,10 @@ def cmd_pack(args) -> int:
             zf.write(os.path.join(ROOT, rel), rel)
         zf.writestr(MANIFEST_IN_PACK, json.dumps(manifest, ensure_ascii=False, indent=1))
         # 同时刷新本地清单：pack 之后本地清单代表的应该是"我刚刚打进去的这一版"。
-        # 只写进 zip 会让 .assets-pack/manifest.json 一直停在 fetch 那次的快照上，
+        # 只写进 zip 会让缓存清单一直停在 fetch 那次的快照上，
         # 于是紧接着跑 status 会把刚打包上传的文件全报成"清单外(本地多出来)"。
-        os.makedirs(os.path.join(ROOT, ".assets-pack"), exist_ok=True)
-        with open(os.path.join(ROOT, MANIFEST_IN_PACK), "w", encoding="utf-8") as fh:
+        os.makedirs(os.path.dirname(LOCAL_MANIFEST), exist_ok=True)
+        with open(LOCAL_MANIFEST, "w", encoding="utf-8") as fh:
             fh.write(json.dumps(manifest, ensure_ascii=False, indent=1))
     size = os.path.getsize(out)
     print(f"已生成 {out}（{size / 1048576:.1f} MB，压缩率 {size / max(total, 1):.0%}）")
@@ -163,7 +166,7 @@ def cmd_pack(args) -> int:
 def cmd_status(args) -> int:
     manifest = read_local_manifest()
     if manifest is None:
-        print(f"本地没有 {MANIFEST_IN_PACK} —— 还没拉过资源包。")
+        print(f"本地没有 {os.path.relpath(LOCAL_MANIFEST, ROOT)} —— 还没拉过资源包。")
         print(f"拉取：python tools/build/assets_pack.py fetch")
         # 仍然报一下"文件在不在"，方便判断是不是压根不需要拉
         files = collect_files()
@@ -266,9 +269,9 @@ def cmd_fetch(args) -> int:
                 with zf.open(rel) as src_fh, open(full, "wb") as dst_fh:
                     shutil.copyfileobj(src_fh, dst_fh)
                 written += 1
-            os.makedirs(os.path.join(ROOT, ".assets-pack"), exist_ok=True)
+            os.makedirs(os.path.dirname(LOCAL_MANIFEST), exist_ok=True)
             with zf.open(MANIFEST_IN_PACK) as src_fh, \
-                    open(os.path.join(ROOT, MANIFEST_IN_PACK), "wb") as dst_fh:
+                    open(LOCAL_MANIFEST, "wb") as dst_fh:
                 shutil.copyfileobj(src_fh, dst_fh)
         print(f"已合并 {written} 个文件到仓库根（{ROOT}）")
         return 0
