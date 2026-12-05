@@ -146,6 +146,19 @@ def _game_pids() -> list:
         return []
 
 
+def game_running() -> bool:
+    """游戏进程当前是否在跑。
+
+    单独暴露成函数，是给「启动器进入无头模式」的判断用：只有游戏真的在跑，
+    才值得保持进程和插件线程不退出。
+
+    Returns:
+        bool: 是否存在 ``LimbusCompany.exe`` 进程。
+    """
+
+    return bool(_game_pids())
+
+
 _OWN_LOCK = {"handle": 0}
 """本进程自己持有的锁（0 表示没持有）。启动器活着的时候持锁，退出前放出。"""
 

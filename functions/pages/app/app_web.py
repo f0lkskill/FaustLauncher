@@ -133,6 +133,13 @@ def activate_existing_window(hwnd):
         _no_move_size = SWP_NOMOVE | SWP_NOSIZE | SWP_SHOWWINDOW
 
         if not user32.IsWindowVisible(hwnd):
+            # 隐藏到托盘时窗口会被淡到 alpha=0；直接 ShowWindow 会“显示”成
+            # 一个全透明窗口。重新打开启动器（单实例唤回）时先把 alpha 复位。
+            try:
+                _set_window_alpha(hwnd, 255)
+                _clear_layered(hwnd)
+            except Exception:
+                pass
             user32.ShowWindow(hwnd, SW_SHOWNORMAL)
         elif user32.IsIconic(hwnd):
             user32.ShowWindow(hwnd, SW_RESTORE)
@@ -155,9 +162,10 @@ def activate_existing_window(hwnd):
         return False
 
 def check_single_instance():
-    """检查singleinstance。"""
+    """检查singleinstance。已有进程时请求它恢复托盘/窗口，然后本进程退出。"""
     hwnd = _find_main_hwnd()
     if hwnd:
+        _request_show_existing()
         activate_existing_window(hwnd)
         return True
     return False
@@ -941,6 +949,239 @@ def _goodbye_to_console():
 _ADDON_HANDOFF = {"manager": None}
 """真正退出时要交接给独立宿主进程的插件管理器（由 run_web_ui 塞进来）。"""
 
+_RUNTIME = {
+    "window": None,
+    "core": None,
+    "tray": None,
+    "win32_show": None,
+    "headless": False,
+}
+"""启动器运行期对象。无头模式要靠它重新找回窗口/托盘，而不是重建进程。"""
+
+_HEADLESS_POLL = 2.0
+"""无头模式下检查游戏进程的间隔（秒）。"""
+
+
+def _show_request_path() -> str:
+    """「请把已有启动器唤回前台」的请求文件路径。"""
+
+    folder = os.path.join(_PROJECT_ROOT, "cache")
+    os.makedirs(folder, exist_ok=True)
+    return os.path.join(folder, "launcher.show")
+
+
+def _request_show_existing() -> bool:
+    """给已经在跑的启动器留一个唤回请求（无头模式下它靠这个恢复托盘/窗口）。"""
+
+    try:
+        with open(_show_request_path(), "w", encoding="utf-8") as handle:
+            handle.write(str(int(time.time())))
+        return True
+    except OSError:
+        return False
+
+
+def _hide_main_window() -> None:
+    """把主窗口淡出并隐藏；窗口对象保留，后续可以直接 Show。"""
+
+    window = _RUNTIME.get("window")
+    if window is None:
+        return
+    try:
+        hwnd = _win32_hwnd(window)
+        if hwnd:
+            _ensure_layered(hwnd)
+            _fade_window(hwnd, 255, 0)
+        _win32_show_window_impl(window, False)
+    except Exception:
+        pass
+
+
+def _show_main_window() -> None:
+    """把主窗口重新显示出来（alpha 先复位再淡入）。"""
+
+    window = _RUNTIME.get("window")
+    if window is None:
+        return
+    try:
+        hwnd = _win32_hwnd(window)
+        if hwnd:
+            _ensure_layered(hwnd)
+            _set_window_alpha(hwnd, 0)
+        _win32_show_window_impl(window, True)
+        if hwnd:
+            _fade_window(hwnd, 0, 255)
+            _clear_layered(hwnd)
+    except Exception:
+        pass
+
+
+def _stop_tray() -> None:
+    """移除托盘图标（无头模式要求“看起来就是没了”）。"""
+
+    tray = _RUNTIME.get("tray")
+    _RUNTIME["tray"] = None
+    if tray is not None:
+        try:
+            tray.stop()
+        except Exception:
+            pass
+
+
+def _start_tray_for_runtime():
+    """按当前运行期对象重新创建托盘（无头唤回时用）。"""
+
+    if _RUNTIME.get("tray") is not None:
+        return _RUNTIME.get("tray")
+    core = _RUNTIME.get("core")
+    window = _RUNTIME.get("window")
+    if core is None or window is None:
+        return None
+    show = _RUNTIME.get("win32_show")
+    if show is None:
+        show = lambda value=True: _win32_show_window_impl(window, value)
+    try:
+        tray = _start_tray(core, window, show)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Headless] 恢复托盘失败: {type(exc).__name__}: {exc}")
+        return None
+    _RUNTIME["tray"] = tray
+    return tray
+
+
+def _should_headless() -> bool:
+    """当前这次退出是否应该转成无头：只由「游戏是否在跑」决定。
+
+    关机/注销不算：那种情况必须真的退出，否则会卡住系统关机流程。
+    """
+
+    if _is_system_shutting_down():
+        return False
+    try:
+        from functions.extension.addon import addon_host
+
+        return bool(addon_host.game_running())
+    except Exception:
+        return False
+
+
+def _enter_headless() -> bool:
+    """进入无头：隐藏窗口、移除托盘、进程与插件原样保留。"""
+
+    if _RUNTIME.get("headless"):
+        return True
+    _RUNTIME["headless"] = True
+    _hide_main_window()
+    _stop_tray()
+    print("[Headless] 游戏运行中，启动器进入无头模式（窗口与托盘已隐藏）")
+    alive = any(
+        thread.name == "faust-headless-watch" and thread.is_alive()
+        for thread in threading.enumerate())
+    if not alive:
+        threading.Thread(target=_watch_game_headless, daemon=True,
+                         name="faust-headless-watch").start()
+    return True
+
+
+def _main_window_visible() -> bool:
+    """主窗口当前是否可见（用于判断无头期间用户是否已经重新打开了界面）。"""
+
+    try:
+        import ctypes
+
+        hwnd = _find_main_hwnd()
+        return bool(hwnd and ctypes.windll.user32.IsWindowVisible(hwnd))
+    except Exception:
+        return False
+
+
+def _watch_game_headless() -> None:
+    """无头期间盯游戏进程：游戏退出且仍是无头，就安全结束进程。"""
+
+    try:
+        from functions.extension.addon import addon_host
+    except Exception:
+        return
+    while True:
+        time.sleep(_HEADLESS_POLL)
+        if addon_host.game_running():
+            continue
+        if not _RUNTIME.get("headless"):
+            return
+        # 用户可能刚好在这个空档重开了启动器（窗口已被单实例逻辑显示出来）：
+        # 那就别退出，恢复托盘继续用。
+        if _main_window_visible():
+            _restore_from_headless()
+            return
+        _exit_headless()
+        return
+
+
+def _exit_headless() -> None:
+    """游戏已退出、仍处于无头：回收插件并结束进程。"""
+
+    print("[Headless] 游戏已退出，无头进程安全退出")
+    manager = _ADDON_HANDOFF.get("manager")
+    _ADDON_HANDOFF["manager"] = None
+    if manager is not None:
+        try:
+            manager.unload_all_addons()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Headless] 卸载插件时出错: {type(exc).__name__}: {exc}")
+    _goodbye_to_console()
+    os._exit(0)
+
+
+def _restore_from_headless() -> None:
+    """从无头唤回：恢复托盘、显示窗口。"""
+
+    headless = bool(_RUNTIME.get("headless"))
+    _RUNTIME["headless"] = False
+    if _RUNTIME.get("tray") is None:
+        _start_tray_for_runtime()
+    _show_main_window()
+    if headless:
+        print("[Headless] 已唤回界面，托盘已恢复")
+
+
+def _watch_show_requests() -> None:
+    """轮询唤回请求：另一个 exe 实例发现本进程后写文件，这里恢复界面。"""
+
+    path = _show_request_path()
+    while True:
+        time.sleep(0.4)
+        try:
+            if not os.path.exists(path):
+                continue
+            os.remove(path)
+        except OSError:
+            continue
+        # 只有无头模式才需要靠这个请求恢复托盘；普通重复打开由
+        # activate_existing_window 直接显示窗口即可。
+        if not _RUNTIME.get("headless"):
+            continue
+        try:
+            _restore_from_headless()
+        except Exception:
+            pass
+
+
+def _request_exit_or_headless() -> bool:
+    """退出前的统一判断：游戏在跑就转无头，否则返回 False 让调用方继续退出。
+
+    Returns:
+        bool: True 表示已经转成无头，调用方不要再结束进程。
+    """
+
+    # 系统关机/注销必须真的退出，无头进程不能拦着关机流程。
+    if _is_system_shutting_down():
+        return False
+    if _RUNTIME.get("headless"):
+        return True
+    if not _should_headless():
+        return False
+    return _enter_headless()
+
 
 def _handoff_addons():
     """退出前把插件交给独立宿主，避免「关掉启动器插件就全灭」。"""
@@ -957,7 +1198,14 @@ def _handoff_addons():
 
 
 def _terminate_now():
-    """内部结束now。"""
+    """内部结束now。游戏还在跑时改为转入无头，不结束进程。"""
+
+    if _request_exit_or_headless():
+        # 无头状态下可能从 webview 结束路径走到这里；主线程不能直接返回，
+        # 否则进程会自然退出。停在这里等游戏结束或界面被唤回。
+        while _RUNTIME.get("headless"):
+            time.sleep(1.0)
+        return
     _handoff_addons()
     _goodbye_to_console()
     try:
@@ -4886,7 +5134,7 @@ def _start_tray(core, window, win32_show):
         _tray_window_op(False)
 
     def when_exit(icon=None, item=None):
-        """whenexit相关处理。"""
+        """托盘退出：游戏在跑就进入无头，否则真正退出。"""
         def _quit():
             """内部quit相关处理。"""
             try:
@@ -4895,8 +5143,9 @@ def _start_tray(core, window, win32_show):
                     _ensure_layered(hwnd)
                     _fade_window(hwnd, 255, 0)
                 win32_show(False)
-            finally:
-                _terminate_now()
+            except Exception:
+                pass
+            _terminate_now()
         threading.Thread(target=_quit, daemon=True).start()
 
     menu = pystray.Menu(
@@ -4911,6 +5160,11 @@ def _start_tray(core, window, win32_show):
     core.addon_manager.app.tray = tray
     tray.on_activate = show_win   # type: ignore # 单击/双击托盘图标时显示窗口
     threading.Thread(target=tray.run, daemon=True).start()
+    # 无头模式要靠这些对象把窗口/托盘找回来，进程内不重建。
+    _RUNTIME["core"] = core
+    _RUNTIME["window"] = window
+    _RUNTIME["tray"] = tray
+    _RUNTIME["win32_show"] = win32_show
     return tray
 
 #: 由 run_web_ui 注入的前端推送器；页面还没起来时保持 None。
@@ -5159,13 +5413,21 @@ def run_web_ui(debug: bool = False):
         print(f"托盘初始化失败: {e}")
         tray = None
 
+    # 无头期间由另一个 exe 实例写请求文件唤回；这里常驻轮询。
+    threading.Thread(target=_watch_show_requests, daemon=True,
+                     name="faust-show-requests").start()
+
     def _on_closing():
-        """内部响应closing。"""
+        """内部响应closing。游戏在跑时任何关闭都转无头，不结束进程。"""
         try:
             if _is_system_shutting_down():
                 threading.Thread(target=_terminate_now, daemon=True).start()
                 return True
-            hide_to_tray = True
+            # 关闭窗口 / Alt+F4 都算退出事件：只要游戏还在跑，就进入完全
+            # 无头模式（窗口与托盘一起消失），插件线程和连接原样保留。
+            if _should_headless():
+                threading.Thread(target=_enter_headless, daemon=True).start()
+                return False
             try:
                 hide_to_tray = int(core.settings_manager.get_setting("after_gui_exit") or 0) == 0
             except Exception:
