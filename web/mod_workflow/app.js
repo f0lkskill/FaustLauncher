@@ -542,7 +542,11 @@
     invoke("import_package", mode).then(function (result) {
       if (!result || result.canceled) return;
       if (!result.ok) return toast(errorText(result), true);
-      var msg = "已导入" + (result.kind === "addon" ? "插件包" : "Mod 包") + ": " + result.name;
+      var msg = (result.replaced ? "已覆盖" : "已导入")
+        + (result.kind === "addon" ? "插件包" : "Mod 包") + ": " + result.name;
+      if (result.removed && result.removed.length) {
+        msg += "；清理旧副本 " + result.removed.length + " 个";
+      }
       var hasErr = !!(result.errors && result.errors.length);
       if (hasErr) msg += "；部分文件失败: " + result.errors.join("；");
       toast(msg, hasErr);

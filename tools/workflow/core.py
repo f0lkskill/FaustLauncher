@@ -365,6 +365,29 @@ def package_dir(name) -> Path:
     return WORKSHOP_DIR / safe_package_name(name)
 
 
+def _init_package_dir(path: Path, name: str, kind: str) -> None:
+    """在 path 处初始化一个包目录（调用方保证目录不存在）。"""
+    path.mkdir(parents=True, exist_ok=False)
+    try:
+        _write_json(path / KIND_NAME, {"kind": kind})
+        if kind == "addon":
+            # 插件包根目录自带 scr.py，开发者在此基础上写加载逻辑
+            (path / "scr.py").write_text(ADDON_SCR_TEMPLATE, encoding="utf-8")
+            _write_json(path / INFO_ADDON_NAME, {
+                "name": name, "desc": "", "version": "0.0.1",
+                "authors": {}, "settings": {"enable": True}, "requires": [],
+            })
+        else:
+            # 创建 Mod 包即写入初始 mod_info.json（后续“信息”里再补全）
+            _write_json(path / INFO_MOD_NAME, {
+                "name": name, "desc": "", "version": "0.0.1",
+                "authors": {}, "settings": {"enable": True}, "requires": [],
+                "single_file": True, "file_names": [],
+            })
+    except OSError:
+        pass
+
+
 def create_package(name, kind="mod") -> dict:
     """新建包。kind: "mod"（需打包）或 "addon"（插件包，自带 scr.py，免打包）。"""
     ensure_dirs()
@@ -376,25 +399,7 @@ def create_package(name, kind="mod") -> dict:
         candidate = "%s (%d)" % (base, index)
         index += 1
     path = WORKSHOP_DIR / candidate
-    path.mkdir(parents=True, exist_ok=False)
-    try:
-        _write_json(path / KIND_NAME, {"kind": kind})
-        if kind == "addon":
-            # 插件包根目录自带 scr.py，开发者在此基础上写加载逻辑
-            (path / "scr.py").write_text(ADDON_SCR_TEMPLATE, encoding="utf-8")
-            _write_json(path / INFO_ADDON_NAME, {
-                "name": candidate, "desc": "", "version": "0.0.1",
-                "authors": {}, "settings": {"enable": True}, "requires": [],
-            })
-        else:
-            # 创建 Mod 包即写入初始 mod_info.json（后续“信息”里再补全）
-            _write_json(path / INFO_MOD_NAME, {
-                "name": candidate, "desc": "", "version": "0.0.1",
-                "authors": {}, "settings": {"enable": True}, "requires": [],
-                "single_file": True, "file_names": [],
-            })
-    except OSError:
-        pass
+    _init_package_dir(path, candidate, kind)
     return {"ok": True, "name": candidate, "kind": kind}
 
 
@@ -543,14 +548,53 @@ def _copy_import_tree(src: Path, dst: Path) -> list:
     return errors
 
 
+def _package_identity(folder: Path) -> str:
+    """读取包内声明的名字（addon_info / mod_info），用于识别重复导入。"""
+    for filename in (INFO_ADDON_NAME, INFO_MOD_NAME):
+        value = str(_read_json(folder / filename).get("name") or "").strip()
+        if value:
+            return value
+    return ""
+
+
+def _remove_import_variants(base: str, keep: Path, identity: str) -> list:
+    """删除同名导入遗留的 ``base (2)``、``base (3)`` 等旧包。"""
+    if not identity:
+        return []
+    pattern = re.compile(r"^%s \(\d+\)$" % re.escape(base))
+    removed = []
+    try:
+        children = list(WORKSHOP_DIR.iterdir())
+    except OSError:
+        return removed
+    for child in children:
+        if child == keep or not child.is_dir() or not pattern.match(child.name):
+            continue
+        if _package_identity(child).casefold() != identity.casefold():
+            continue
+        if read_job(child.name).get("status") == "running":
+            continue
+        try:
+            shutil.rmtree(child)
+            removed.append(child.name)
+        except OSError:
+            pass
+    return removed
+
+
 def import_package(src_path) -> dict:
-    """导入已包装好的包：文件夹或 .zip/.7z/.rar，自动识别 Mod/插件并完整复制。"""
+    """导入已包装好的包：文件夹或 .zip/.7z/.rar，自动识别 Mod/插件并完整复制。
+
+    同名包会先删除旧目录再写入原名字，不再生成 ``名字 (2)`` 之类的副本；
+    历史遗留的同名 ``(n)`` 目录也会在导入时一并清理。
+    """
     src = Path(str(src_path or "")).expanduser()
     if not src.exists():
         return {"ok": False, "error": "路径不存在"}
     temp = None
     try:
-        if src.is_file():
+        is_archive = src.is_file()
+        if is_archive:
             if src.suffix.lower() not in ARCHIVE_EXTS:
                 return {"ok": False, "error": "只支持导入文件夹或 .zip/.7z/.rar"}
             temp = Path(tempfile.mkdtemp(prefix="wf_import_"))
@@ -560,13 +604,40 @@ def import_package(src_path) -> dict:
             folder = src
         if not folder.is_dir():
             return {"ok": False, "error": "不是有效的包文件夹"}
+
+        # 多文件归档没有单一内容根时，用归档文件名，避免把临时目录名当成包名。
+        if is_archive and folder.resolve() == temp.resolve():
+            name = src.stem
+        else:
+            name = folder.name
+        name = safe_package_name(name)
+        target = WORKSHOP_DIR / name
+
+        try:
+            src_resolved = folder.resolve()
+            target_resolved = target.resolve()
+        except OSError as exc:
+            return {"ok": False, "error": str(exc)}
+        if src_resolved == target_resolved or target_resolved in src_resolved.parents:
+            return {"ok": False, "error": "不能导入工作区里的同名包"}
+
         kind = _detect_package_kind(folder)
-        created = create_package(folder.name, kind)
-        if not created.get("ok"):
-            return created
-        pkg = package_dir(created["name"])
-        errors = _copy_import_tree(folder, pkg)
-        return {"ok": True, "name": created["name"], "kind": kind, "errors": errors}
+        replaced = False
+        if target.exists():
+            if read_job(name).get("status") == "running":
+                return {"ok": False, "error": "同名包正在打包，不能覆盖"}
+            try:
+                shutil.rmtree(target)
+            except OSError as exc:
+                return {"ok": False, "error": "删除旧包失败：%s" % exc}
+            replaced = True
+
+        identity = _package_identity(folder)
+        _init_package_dir(target, name, kind)
+        errors = _copy_import_tree(folder, target)
+        removed = _remove_import_variants(name, target, identity)
+        return {"ok": True, "name": name, "kind": kind, "errors": errors,
+                "replaced": replaced, "removed": removed}
     except Exception as exc:
         return {"ok": False, "error": str(exc)}
     finally:
