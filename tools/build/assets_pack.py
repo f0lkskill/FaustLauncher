@@ -13,7 +13,7 @@
 
 用法（也可用 ``tools/run/assets.bat``）::
 
-    python tools/build/assets_pack.py pack                 # 生成 ./faust-assets.zip
+    python tools/build/assets_pack.py pack                 # 生成 cache/artifacts/packages/faust-assets.zip
     python tools/build/assets_pack.py status               # 本地 vs 资源包清单，缺什么/被改过
     python tools/build/assets_pack.py fetch                # 从固定地址下载并合并
     python tools/build/assets_pack.py fetch --from X.zip   # 从本地 zip / 任意 URL 合并（离线）
@@ -50,6 +50,9 @@ PACK_GLOBS = (
 
 MANIFEST_IN_PACK = ".assets-pack/manifest.json"
 DEFAULT_ZIP_NAME = "faust-assets.zip"
+# 资源包默认输出到统一的构建产物目录，避免在仓库根留下 zip。
+ARTIFACTS_DIR = os.path.join(ROOT, "cache", "artifacts", "packages")
+DEFAULT_ZIP_PATH = os.path.join(ARTIFACTS_DIR, DEFAULT_ZIP_NAME)
 # 固定分发地址：主仓库上 tag=assets 的 Release 资产。换仓库/tag 只改这两行（或命令行覆盖）
 DEFAULT_REPO = "f0lkskill/FaustLauncher"
 DEFAULT_TAG = "assets"
@@ -133,7 +136,7 @@ def cmd_pack(args) -> int:
         return 1
     version = args.version or time.strftime("%Y-%m-%d")
     manifest = build_manifest(files, version)
-    out = os.path.abspath(args.out or os.path.join(ROOT, DEFAULT_ZIP_NAME))
+    out = os.path.abspath(args.out or DEFAULT_ZIP_PATH)
     total = sum(item["size"] for item in manifest["files"].values())
     print(f"资源包版本 {version}（git {manifest['git_head'] or '?'}）")
     print(f"待打包 {len(files)} 个文件，原始 {total / 1048576:.1f} MB")
@@ -282,7 +285,7 @@ def gh_run(gh: str, argv: list[str]):
 
 
 def cmd_upload(args) -> int:
-    zip_path = os.path.abspath(args.out or os.path.join(ROOT, DEFAULT_ZIP_NAME))
+    zip_path = os.path.abspath(args.out or DEFAULT_ZIP_PATH)
     if not os.path.isfile(zip_path):
         print(f"没有 {zip_path} —— 先跑 pack")
         return 1
@@ -326,7 +329,7 @@ def build_parser() -> argparse.ArgumentParser:
     sub = parser.add_subparsers(dest="command", required=True)
 
     p = sub.add_parser("pack", help="生成资源包 zip")
-    p.add_argument("--out", default="", help=f"输出路径（默认仓库根 {DEFAULT_ZIP_NAME}）")
+    p.add_argument("--out", default="", help=f"输出路径（默认 {DEFAULT_ZIP_PATH}）")
     p.add_argument("--version", default="", help="包版本（默认今天日期）")
     p.set_defaults(func=cmd_pack)
 
@@ -340,7 +343,7 @@ def build_parser() -> argparse.ArgumentParser:
     p.set_defaults(func=cmd_fetch)
 
     p = sub.add_parser("upload", help="用 gh 把 zip 传成 Release 资产")
-    p.add_argument("--out", default="", help=f"要上传的 zip（默认 {DEFAULT_ZIP_NAME}）")
+    p.add_argument("--out", default="", help=f"要上传的 zip（默认 {DEFAULT_ZIP_PATH}）")
     p.set_defaults(func=cmd_upload)
     return parser
 

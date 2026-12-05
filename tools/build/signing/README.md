@@ -1,8 +1,8 @@
 # 代码签名证书（本机私有，不入库）
 
-构建流程在「复制 exe」之后、「压缩 zip」之前调用
-[`tools/build/code_sign.py`](../code_sign.py) 给 `build_<版本>/FaustLauncher.exe`
-打 Authenticode 签名，保证 zip 里装的是签好的 exe。
+构建流程在「复制 exe」之后、「压缩 7z」之前调用
+[`tools/build/code_sign.py`](../code_sign.py) 给 `cache/artifacts/build_<版本>/FaustLauncher.exe`
+打 Authenticode 签名，保证发布包里装的是签好的 exe。
 
 ```
 signing/
@@ -55,10 +55,10 @@ winget install Microsoft.VisualStudio.2022.BuildTools
 python tools\build\code_sign.py --show-config
 
 # 手动签一个文件（构建之外的场景）
-python tools\build\code_sign.py build_V0.9.2\FaustLauncher.exe
+python tools\build\code_sign.py cache\artifacts\build_V0.9.2\FaustLauncher.exe
 
 # 校验已有签名
-python tools\build\code_sign.py --verify build_V0.9.2\FaustLauncher.exe
+python tools\build\code_sign.py --verify cache\artifacts\build_V0.9.2\FaustLauncher.exe
 ```
 
 ## 换一张证书（证书过期 / 换机器 / 换成 CA 签发的）

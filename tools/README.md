@@ -22,7 +22,7 @@
 
 | 文件 | 用法 | 说明 |
 |---|---|---|
-| `build.py` | `python tools/build/build.py` | 可视化构建工具（pywebview）：PyInstaller → 复制运行环境/资产/配置 → 压缩 zip → 可选发布。**素材没拉时第一步就报错**并提示去跑 `assets.bat fetch` |
+| `build.py` | `python tools/build/build.py` | 可视化构建工具（pywebview）：PyInstaller → 复制运行环境/资产/配置 → 压缩 7z → 可选发布。产物统一落在 `cache/artifacts/`。**素材没拉时第一步就报错**并提示去跑 `assets.bat fetch` |
 | `FaustLauncher.spec` | `python -m PyInstaller tools/build/FaustLauncher.spec` | PyInstaller 配方。源路径全部锚定仓库根（`SPECPATH` 现在是 `tools/build/`，不能直接拿来拼 `web/`、`config/`），所以不依赖当前工作目录 |
 | `assets_pack.py` | `python tools/build/assets_pack.py pack\|status\|fetch\|upload` | 素材资源包：制作 / 校验 / 拉取 / 发布。素材（`assets/images`、`assets/voices`、皮肤图片）不入库，靠它分发；包是"**解压到仓库根即合并**"的覆盖包，内含逐文件 sha256 清单 |
 
@@ -40,8 +40,8 @@
 
 > 这个目录里其它的 `addons/ lang/ mods/ _internal/` 是历史构建产物（不入库、也没有任何代码引用），可以随时删。
 
-> 打包产物固定落在**仓库根**的 `build/`（PyInstaller workpath + 内嵌 `web_config_data`）与 `dist/`；
-> `.gitignore` 里因此把 `build/` 锚定成 `/build/`，只忽略根目录那份。
+> 打包产物统一落在 `cache/artifacts/`：`build/`（PyInstaller workpath + 内嵌 `web_config_data`）、
+> `dist/`、`build_<版本>/`（最终发布目录）、`packages/`（7z 与资源包）。仓库根只留源码和运行期目录。
 
 ## dev/
 
@@ -103,8 +103,8 @@
 
 | 快捷方式 | 等价命令 | 说明 |
 |---|---|---|
-| `assets.bat` | `python tools/build/assets_pack.py <动作>` | 素材资源包：`pack`（生成 zip）/ `status`（本地 vs 包）/ `fetch`（下载合并）/ `upload`（gh 发布）。**不带参数＝pack**。clone 之后先跑 `assets.bat fetch` |
-| `upload_assets.bat` | `pack` + `upload` 两步 | **素材改动后的一键发布**：先查关键素材在不在 → `pack`（覆盖 `faust-assets.zip`）→ `upload`（覆盖 Release `tag=assets` 的资产）。可选参数传版本号（默认今天日期）。任何一步失败就中止，不会拿旧 zip 去传。改完素材、想让别人 `fetch` 到新版就跑它 |
+| `assets.bat` | `python tools/build/assets_pack.py <动作>` | 素材资源包：`pack`（生成 `cache/artifacts/packages/faust-assets.zip`）/ `status`（本地 vs 包）/ `fetch`（下载合并）/ `upload`（gh 发布）。**不带参数＝pack**。clone 之后先跑 `assets.bat fetch` |
+| `upload_assets.bat` | `pack` + `upload` 两步 | **素材改动后的一键发布**：先查关键素材在不在 → `pack`（覆盖 `cache/artifacts/packages/faust-assets.zip`）→ `upload`（覆盖 Release `tag=assets` 的资产）。可选参数传版本号（默认今天日期）。任何一步失败就中止，不会拿旧 zip 去传。改完素材、想让别人 `fetch` 到新版就跑它 |
 | `debug.bat` | `python main.py --debug` | 调试模式启动启动器（`--debug` 不重定向 stdout，控制台能直接看到输出） |
 | `yisang_workflow.bat` | `python tools/workflow/main.py` | 打开 YisangMirrorFlow 合并前端（打包工作流 + 扩展工具） |
 | `yisang_workflow_dev.bat` | `python tools/workflow/main.py --debug` | 开发调试启动（pywebview 调试/devtools） |

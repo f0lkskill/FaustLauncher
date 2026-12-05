@@ -5,8 +5,9 @@
 
   构建或发布之后跑一次，脚本会：
 
-  1. 找到待申诉的产物（默认取最近的 ``build_<版本>/`` 目录，或命令行的 zip/exe 路径）；
-  2. 算 **发布 zip 的 SHA256**（用户在浏览器里下载的正是它）与 **exe 的 SHA256**；
+  1. 找到待申诉的产物（默认取 ``cache/artifacts/`` 下最近的 ``build_<版本>/`` 目录，
+     或命令行的 zip/7z/exe 路径）；
+  2. 算 **发布包的 SHA256**（用户在浏览器里下载的正是它）与 **exe 的 SHA256**；
   3. 写成 ``<产物目录>/defender-appeal.txt``，内容按微软「提交误报分析」表单逐项排好，
      直接复制粘贴即可，不必再回来翻哈希。
 
@@ -21,6 +22,8 @@ import os
 import sys
 
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+_ARTIFACTS = os.path.join(_ROOT, "cache", "artifacts")
+_PACKAGES = os.path.join(_ARTIFACTS, "packages")
 
 
 def read_project_version() -> str:
@@ -56,8 +59,10 @@ def sha256_of(path: str) -> str:
 
 def newest_build_dir() -> str:
     candidates = []
-    for name in os.listdir(_ROOT):
-        full = os.path.join(_ROOT, name)
+    if not os.path.isdir(_ARTIFACTS):
+        return ""
+    for name in os.listdir(_ARTIFACTS):
+        full = os.path.join(_ARTIFACTS, name)
         if name.startswith("build_") and os.path.isdir(full):
             candidates.append(full)
     if not candidates:
@@ -76,9 +81,11 @@ def pick_targets(argv) -> dict:
 
     version = read_project_version().lstrip("vV")
     if version:
-        guess = os.path.join(_ROOT, "FaustLauncher-" + version + ".zip")
-        if os.path.isfile(guess):
-            result["zip"] = guess
+        for ext in (".7z", ".zip"):
+            guess = os.path.join(_PACKAGES, "FaustLauncher-" + version + ext)
+            if os.path.isfile(guess):
+                result["zip"] = guess
+                break
 
     build_dir = newest_build_dir()
     if build_dir:
@@ -86,7 +93,7 @@ def pick_targets(argv) -> dict:
         if os.path.isfile(exe):
             result["exe"] = exe
         for name in os.listdir(build_dir):
-            if name.lower().endswith(".zip"):
+            if name.lower().endswith((".zip", ".7z")):
                 result["zip"] = result["zip"] or os.path.join(build_dir, name)
     return result
 

@@ -98,7 +98,7 @@ _web_binaries += _py_binaries
 
 # 云端配置 (web_config.json) 内嵌进 PYZ: 构建时读取 config/web_config.json,
 # 生成 web_config_data 模块 (含 EMBEDDED_CONFIG), 编入可执行文件, 不以独立文件分发
-_web_data_dir = _os.path.join(_ROOT, 'build', 'web_config_data')
+_web_data_dir = _os.path.join(_ROOT, 'cache', 'artifacts', 'build', 'web_config_data')
 _web_config_src = _os.path.join(_ROOT, 'config', 'web_config.json')
 _web_embedded = None
 try:

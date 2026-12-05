@@ -28,13 +28,24 @@ import time
 # ⚠ 本文件挪进 tools/build/ 之后**不能**再拿"自己所在目录"当仓库根，否则两处会直接炸：
 #   1) 下面 `from functions.base.web_config import ...` 靠 sys.path[0]（= 脚本所在目录）
 #      找到 functions 包 —— 不补仓库根就是 ModuleNotFoundError，构建工具根本起不来；
-#   2) venv/ 、dist/ 、build/web_config_data 、web/build_ui 会全部指到 tools/build 下面。
+#   2) venv/ 、cache/artifacts/dist 、cache/artifacts/build/web_config_data 、web/build_ui
+#      会全部指到 tools/build 下面。
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 if _ROOT not in sys.path:
     sys.path.insert(0, _ROOT)
 # spec 与 build.py 同目录；调用 PyInstaller 时用绝对路径，不依赖当前工作目录
 _TOOLS_BUILD_DIR = os.path.dirname(os.path.abspath(__file__))
 _SPEC_PATH = os.path.join(_TOOLS_BUILD_DIR, "FaustLauncher.spec")
+# 所有构建产物统一收进 cache/artifacts/，根目录只留源码与运行期目录：
+#   build/    PyInstaller workpath（含 web_config_data）
+#   dist/     PyInstaller distpath
+#   build_<版本>/ 最终发布目录
+#   packages/     7z / 资源包等归档
+#   temp/         压缩用的临时视图
+_ARTIFACTS_DIR = os.path.join(_ROOT, "cache", "artifacts")
+_BUILD_WORK_DIR = os.path.join(_ARTIFACTS_DIR, "build")
+_DIST_DIR = os.path.join(_ARTIFACTS_DIR, "dist")
+_PACKAGES_DIR = os.path.join(_ARTIFACTS_DIR, "packages")
 # 签名助手（code_sign.py）与本文件同目录：以 `python tools/build/build.py` 运行时
 # sys.path[0] 本来就是这里，但被别处 import 时就不是了，所以显式补一条。
 if _TOOLS_BUILD_DIR not in sys.path:
@@ -136,7 +147,7 @@ def compress_7z(folder, archive, log=None):
     if not os.path.isdir(folder):
         raise FileNotFoundError(f"{folder} 不存在，无法打包")
     seven = _seven_zip_path()
-    stage_root = os.path.join(_ROOT, "temp", "7z_stage")
+    stage_root = os.path.join(_ARTIFACTS_DIR, "temp", "7z_stage")
     shutil.rmtree(stage_root, ignore_errors=True)
     os.makedirs(stage_root, exist_ok=True)
     stage = os.path.join(stage_root, "FaustLauncher")
@@ -256,7 +267,7 @@ class BuildApi(WindowChromeBridge):
         return {"ok": True}
 
     def open_build_dir(self) -> dict:
-        target = f"build_{self.version_info}"
+        target = os.path.join(_ARTIFACTS_DIR, f"build_{self.version_info}")
         try:
             os.startfile(target)               # noqa: S606（Windows 专用）
             return {"ok": True}
@@ -282,7 +293,10 @@ class BuildApi(WindowChromeBridge):
         else:
             self._log(f"· 未找到项目 venv，使用当前解释器：{sys.executable}\n", LEVEL_WARN)
         proc = subprocess.Popen(
-            [py, "-m", "PyInstaller", "--noconfirm", _SPEC_PATH],
+            [py, "-m", "PyInstaller", "--noconfirm",
+             "--workpath", _BUILD_WORK_DIR,
+             "--distpath", _DIST_DIR,
+             _SPEC_PATH],
             stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
             text=True, encoding="utf-8", errors="replace",
         )
@@ -315,6 +329,7 @@ class BuildApi(WindowChromeBridge):
 
     def _run_all_steps(self) -> None:
         vi = self.version_info
+        build_dir = os.path.join(_ARTIFACTS_DIR, f"build_{vi}")
 
         problem = self._check_assets()
         if problem:
@@ -342,14 +357,14 @@ class BuildApi(WindowChromeBridge):
         # ---- 1. 清理旧构建 ----
         self._step(1, "running")
         self._status("清理旧版本文件夹…")
-        shutil.rmtree(f"build_{vi}", ignore_errors=True)
+        shutil.rmtree(build_dir, ignore_errors=True)
         self._step(1, "done")
         self._progress(20)
 
         # ---- 2. 创建版本目录 ----
         self._step(2, "running")
         self._status("创建版本目录…")
-        os.makedirs(f"build_{vi}", exist_ok=True)
+        os.makedirs(build_dir, exist_ok=True)
         self._step(2, "done")
         self._progress(30)
 
@@ -357,24 +372,27 @@ class BuildApi(WindowChromeBridge):
         self._step(3, "running")
         self._status("复制运行环境（来自 dist）…")
         try:
-            if not os.path.isdir("dist/FaustLauncher/_internal"):
-                raise FileNotFoundError("未找到 dist/FaustLauncher/_internal")
-            shutil.copytree("dist/FaustLauncher/_internal", f"build_{vi}/_internal",
+            pyi_dist = os.path.join(_DIST_DIR, "FaustLauncher")
+            pyi_internal = os.path.join(pyi_dist, "_internal")
+            if not os.path.isdir(pyi_internal):
+                raise FileNotFoundError(f"未找到 {pyi_internal}")
+            shutil.copytree(pyi_internal, os.path.join(build_dir, "_internal"),
                             dirs_exist_ok=True)
             for d in ("addons", "mods"):
-                os.makedirs(f"build_{vi}/{d}", exist_ok=True)
+                os.makedirs(os.path.join(build_dir, d), exist_ok=True)
             from functions.web_update.translation_source import get_translation_dir
-            os.makedirs(f"build_{vi}/{get_translation_dir()}", exist_ok=True)
+            os.makedirs(os.path.join(build_dir, get_translation_dir()), exist_ok=True)
             # 版本更新器源码在 tools/build_temp/ 下（跟本文件一样属于"工具"而非根目录）
             updater_vbs = os.path.join(_ROOT, "tools", "build_temp", "updater.vbs")
             if not os.path.isfile(updater_vbs):
                 raise FileNotFoundError(
                     f"未找到 {updater_vbs}（版本更新器必备）")
-            shutil.copy(updater_vbs, f"build_{vi}/updater.vbs")
+            shutil.copy(updater_vbs, os.path.join(build_dir, "updater.vbs"))
             if os.path.isdir("functions/webFunc"):
-                shutil.copytree("functions/webFunc", f"build_{vi}/_internal/webFunc",
+                shutil.copytree("functions/webFunc",
+                                os.path.join(build_dir, "_internal", "webFunc"),
                                 dirs_exist_ok=True)
-            pyz_toc = os.path.join("build", "FaustLauncher", "PYZ-00.toc")
+            pyz_toc = os.path.join(_BUILD_WORK_DIR, "FaustLauncher", "PYZ-00.toc")
             pyz_txt = ""
             try:
                 with open(pyz_toc, encoding="utf-8", errors="replace") as fh:
@@ -387,13 +405,12 @@ class BuildApi(WindowChromeBridge):
                 if f"'{module}'" not in pyz_txt:
                     raise FileNotFoundError(
                         f"PyInstaller 未收集 {module}（{tip}），请用项目 venv 运行本构建工具")
-            pr_dll = os.path.join("dist", "FaustLauncher", "_internal", "pythonnet",
+            pr_dll = os.path.join(pyi_internal, "pythonnet",
                                   "runtime", "Python.Runtime.dll")
             if not os.path.isfile(pr_dll):
                 raise FileNotFoundError(
                     "PyInstaller 未收集 pythonnet runtime（Python.Runtime.dll），Web 界面无法启动")
-            web_index = os.path.join("dist", "FaustLauncher", "_internal", "web", "app",
-                                     "index.html")
+            web_index = os.path.join(pyi_internal, "web", "app", "index.html")
             if not os.path.isfile(web_index):
                 raise FileNotFoundError(
                     "PyInstaller 未把 web/ 收进 _internal/web（Web 界面无法启动）；"
@@ -401,7 +418,7 @@ class BuildApi(WindowChromeBridge):
             # 皮肤不随包分发 (spec 已排除 web/app_skins), 但**目录本身必须留着**:
             # 玩家点选皮肤时下载解压的落点就是它, 目录缺失会退回 exe 同级目录, 少数
             # 安装位置 (Program Files) 写不进去, 表现为"新构建的包找不到皮肤"。
-            skins_dir = os.path.join("dist", "FaustLauncher", "_internal", "web", "app_skins")
+            skins_dir = os.path.join(pyi_internal, "web", "app_skins")
             if os.path.isdir(skins_dir):
                 shutil.rmtree(skins_dir, ignore_errors=True)
             os.makedirs(skins_dir, exist_ok=True)
@@ -419,8 +436,8 @@ class BuildApi(WindowChromeBridge):
         # 但目录本身必须存在: skin_store.builtin_root() 按目录是否存在定位皮肤根,
         # 找不到就只能退回 exe 同级目录 —— 装在 Program Files 时那里是只读的,
         # 结果就是"皮肤下载不下来 / 构建出来的包认不到皮肤"。
-        skins_dir = f"build_{vi}/_internal/web/app_skins"
-        for folder in (skins_dir, f"build_{vi}/web/app_skins"):
+        skins_dir = os.path.join(build_dir, "_internal", "web", "app_skins")
+        for folder in (skins_dir, os.path.join(build_dir, "web", "app_skins")):
             if not os.path.isdir(folder):
                 continue
             for name in os.listdir(folder):
@@ -439,7 +456,7 @@ class BuildApi(WindowChromeBridge):
         self._step(4, "running")
         self._status("复制资产文件…")
         try:
-            shutil.copytree("assets", f"build_{vi}/assets", dirs_exist_ok=True)
+            shutil.copytree("assets", os.path.join(build_dir, "assets"), dirs_exist_ok=True)
         except Exception as exc:  # noqa: BLE001
             self._fail(4, f"复制 assets 失败：{exc}")
             self._building = False
@@ -450,8 +467,8 @@ class BuildApi(WindowChromeBridge):
         # ---- 5. 重置字体 ----
         self._step(5, "running")
         self._status("重置字体目录…")
-        shutil.rmtree(f"build_{vi}/assets/Font", ignore_errors=True)
-        os.makedirs(f"build_{vi}/assets/Font", exist_ok=True)
+        shutil.rmtree(os.path.join(build_dir, "assets", "Font"), ignore_errors=True)
+        os.makedirs(os.path.join(build_dir, "assets", "Font"), exist_ok=True)
         self._step(5, "done")
         self._progress(54)
 
@@ -465,7 +482,7 @@ class BuildApi(WindowChromeBridge):
         except Exception:  # noqa: BLE001
             pass
         try:
-            shutil.copytree("config", f"build_{vi}/config", dirs_exist_ok=True,
+            shutil.copytree("config", os.path.join(build_dir, "config"), dirs_exist_ok=True,
                             ignore=shutil.ignore_patterns(
                                 "web_config.json", "*.key", "*.env", ".env"))
         except Exception as exc:  # noqa: BLE001
@@ -483,9 +500,10 @@ class BuildApi(WindowChromeBridge):
         self._step(7, "running")
         self._status("复制资源文件…")
         try:
-            os.makedirs(f"build_{vi}/resources/7-zip", exist_ok=True)
+            os.makedirs(os.path.join(build_dir, "resources", "7-zip"), exist_ok=True)
             if os.path.isdir("resources/7-zip"):
-                shutil.copytree("resources/7-zip", f"build_{vi}/resources/7-zip",
+                shutil.copytree("resources/7-zip",
+                                os.path.join(build_dir, "resources", "7-zip"),
                                 dirs_exist_ok=True)
         except Exception as exc:  # noqa: BLE001
             self._fail(7, f"复制 resources 失败：{exc}")
@@ -499,7 +517,7 @@ class BuildApi(WindowChromeBridge):
         self._status("复制文档…")
         for name in ("LICENSE", "README.md"):
             try:
-                shutil.copy(name, f"build_{vi}/{name}")
+                shutil.copy(name, os.path.join(build_dir, name))
             except Exception:  # noqa: BLE001
                 pass
         self._step(8, "done")
@@ -508,13 +526,13 @@ class BuildApi(WindowChromeBridge):
         # ---- 9. 复制 exe ----
         self._step(9, "running")
         self._status("复制可执行文件…")
-        src = "dist/FaustLauncher/FaustLauncher.exe"
+        src = os.path.join(_DIST_DIR, "FaustLauncher", "FaustLauncher.exe")
         if not os.path.exists(src):
             self._fail(9, f"未找到 {src}")
             self._building = False
             return
         try:
-            shutil.copy(src, f"build_{vi}/FaustLauncher.exe")
+            shutil.copy(src, os.path.join(build_dir, "FaustLauncher.exe"))
         except Exception as exc:  # noqa: BLE001
             self._fail(9, f"复制 exe 失败：{exc}")
             self._building = False
@@ -535,7 +553,7 @@ class BuildApi(WindowChromeBridge):
                 self._log("⚠ 未找到代码签名证书（tools/build/signing/），本次跳过签名\n",
                           LEVEL_WARN)
             else:
-                ok, message = sign_file(f"build_{vi}/FaustLauncher.exe", cfg, log=self._log)
+                ok, message = sign_file(os.path.join(build_dir, "FaustLauncher.exe"), cfg, log=self._log)
                 if not ok:
                     if cfg.get("required"):
                         self._fail(10, message)
@@ -553,8 +571,11 @@ class BuildApi(WindowChromeBridge):
         self._step(11, "running")
         self._status("压缩打包 7z…")
         try:
-            folder = f"build_{vi}"
-            archive = "FaustLauncher-" + str(vi).lstrip("V") + ".7z"
+            folder = build_dir
+            archive = os.path.join(
+                _PACKAGES_DIR,
+                "FaustLauncher-" + str(vi).lstrip("V") + ".7z")
+            os.makedirs(_PACKAGES_DIR, exist_ok=True)
             if os.path.exists(archive):
                 os.remove(archive)
             if not os.path.isdir(folder):
@@ -571,14 +592,16 @@ class BuildApi(WindowChromeBridge):
         self._step(11, "done")
         self._progress(100, "ok")
         self._status(f"构建完成！v{vi}", LEVEL_OK)
-        self._log(f"\n✔ 构建完成：build_{vi}\n", LEVEL_OK)
+        self._log(f"\n✔ 构建完成：{build_dir}\n", LEVEL_OK)
         self._log(f"已生成压缩包：{self._zip_path}\n", LEVEL_OK)
         self._emit(type="done", ok=True)
         self._building = False
 
     # ---- 上传发布（**真实进度**来自蓝奏云 UploadFile 的 progress_callback） ----
     def _publish_release(self) -> None:
-        zip_path = self._zip_path or ("FaustLauncher-" + str(self.version_info).lstrip("V") + ".7z")
+        zip_path = self._zip_path or os.path.join(
+            _PACKAGES_DIR,
+            "FaustLauncher-" + str(self.version_info).lstrip("V") + ".7z")
         if not os.path.isfile(zip_path):
             self._upload(0, "未找到压缩包")
             self._log(f"✕ 未找到压缩包：{zip_path}\n", LEVEL_BAD)
@@ -626,7 +649,7 @@ class BuildApi(WindowChromeBridge):
 
 # 入口
 def main() -> int:
-    # 相对路径（dist/、build/、build_<版本>/）都按仓库根算
+    # 源码用相对路径（按仓库根算）；构建产物统一走 cache/artifacts/ 的绝对路径
     os.chdir(_ROOT)
     try:
         from functions.base.settings_manager import get_settings_manager

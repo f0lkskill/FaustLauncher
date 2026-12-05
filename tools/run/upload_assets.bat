@@ -1,7 +1,7 @@
 @echo off
 rem FaustLauncher - asset pack quick release: pack THEN upload (asset pack only, NOT an app version)
 rem Usage: upload_assets.bat [version]        no argument = today's date
-rem Steps: precheck local assets -> pack (overwrites faust-assets.zip) -> upload to Release tag=assets
+rem Steps: precheck local assets -> pack (overwrites cache\artifacts\packages\faust-assets.zip) -> upload to Release tag=assets
 rem This file lives in tools/run/, so cd back to the repo root first.
 rem NOTE: keep every line ASCII-only. This is a UTF-8 file and cmd's parser breaks on
 rem       non-ASCII text once chcp switches the codepage (truncated commands). Chinese in

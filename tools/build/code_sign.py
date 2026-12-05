@@ -2,9 +2,9 @@
 
 被 ``tools/build/build.py`` 的「签名可执行文件」步骤调用；也可以单独在命令行用：
 
-    python tools/build/code_sign.py build_V0.9.2/FaustLauncher.exe
+    python tools/build/code_sign.py cache/artifacts/build_V0.9.2/FaustLauncher.exe
     python tools/build/code_sign.py --show-config
-    python tools/build/code_sign.py --verify build_V0.9.2/FaustLauncher.exe
+    python tools/build/code_sign.py --verify cache/artifacts/build_V0.9.2/FaustLauncher.exe
 
 设计要点
 --------
