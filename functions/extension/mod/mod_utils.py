@@ -443,6 +443,30 @@ def _write_bat_state(mod_path: str, state: Dict[str, Any]) -> None:
         print(f"写入 bat 安装记录失败 {path}: {e}", flush=True)
 
 
+DEPLOY_STATE_NAME = ".launcher_deploy_state.json"
+
+
+def _read_state_file(path: str):
+    """读取 Mod 目录里的状态记录（JSON 对象）；不存在或损坏时返回 None。"""
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _write_state_file(path: str, state: Dict[str, Any]) -> None:
+    """原子写入 Mod 目录里的状态记录。"""
+    tmp = path + ".tmp"
+    try:
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(state, fh, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except OSError as e:
+        print(f"写入状态记录失败 {path}: {e}", flush=True)
+
+
 def _invalidate_loader_manifest() -> None:
     """bat 缓存真正变化后删除 loader 的单文件记录，强制它走完整加载流程。
 
@@ -574,6 +598,8 @@ class ModManager:
             return loaded_mods
         # 仍然存在的 Mod 前缀：它们的旧包不应被当成「陈旧包」误删
         alive_prefixes = {os.path.basename(p) + '_' for p in all_mod_paths}
+        # 本轮投放内容是否相对上次应用发生了变化（只有变化才需要 loader 重新应用）
+        changed = False
 
         for mod_path in all_mod_paths:
             
@@ -635,6 +661,22 @@ class ModManager:
                         shutil.copy2(source_file, target_file)
                         print(f"复制 Mod 文件: {source_file} -> {target_file}")
 
+                    # 记录 Mod 源文件的状态（大小 + 修改时间）：loader 只改投放目录，不改源文件
+                    sources = {}
+                    for name in file_names:
+                        if not isinstance(name, str) or not name:
+                            continue
+                        key = _stat_key(os.path.join(mod_path, name))
+                        if key is not None:
+                            sources[name] = key
+                    state_path = os.path.join(mod_path, DEPLOY_STATE_NAME)
+                    previous = _read_state_file(state_path)
+                    if previous is None or not previous.get("enabled") \
+                            or previous.get("sources") != sources:
+                        changed = True
+                        print(f"Mod {mod_name} 的内容有变化，需要重新应用", flush=True)
+                    _write_state_file(state_path, {"enabled": True, "sources": sources})
+
                     self.load_language(mod_name, self.mod_dir)
                     
                     loaded_mods.append(mod_name)
@@ -642,7 +684,12 @@ class ModManager:
                 else:
                     # 禁用状态：确保它之前投放的包不残留
                     print(f"跳过Mod {mod_name}: 没有启用")
+                    state_path = os.path.join(mod_path, DEPLOY_STATE_NAME)
+                    previous = _read_state_file(state_path)
+                    if previous and previous.get("enabled"):
+                        changed = True
                     self.unload_mod(mod_name)
+                    _write_state_file(state_path, {"enabled": False, "sources": {}})
 
             except Exception as e:
                 print(f"处理Mod {mod_name} 失败: {e}")
@@ -655,12 +702,15 @@ class ModManager:
                      and not any(n.startswith(p) for p in alive_prefixes)]
             
             if stale:
+                changed = True
                 _remove_stale_packages(target_root, stale)
             _write_manifest(target_root, {"package": new_pkg_names,
                                           "manual": old_manifest.get("manual") or []})
         except Exception as e:
             print(f"同步 mod 清单失败: {e}", flush=True)
 
+        if changed:
+            _invalidate_loader_manifest()
         return loaded_mods
         
     def _sync_bat_install(self, mod_path: str, mod_name: str) -> None:
