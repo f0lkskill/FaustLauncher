@@ -566,6 +566,8 @@ class ModManager:
 
         manifest_root = self.get_mod_directory()
         old_manifest = _read_manifest(manifest_root)
+        old_sources = old_manifest.get("sources") or {}
+        new_sources: Dict[str, list] = {}
         new_pkg_names: List[str] = []
 
         all_mod_paths = self.get_mod_path()
@@ -606,6 +608,8 @@ class ModManager:
                         target_name = f"{mod_name}_{file_name}"
                         target_file = os.path.join(target_dir, target_name)
                         new_pkg_names.append(target_name)
+                        source_key = _stat_key(source_file)
+                        new_sources[target_name] = source_key
 
                         if file_name.lower().endswith('.bank'):
                             # .bank 除了本体，还要维护同名 .rebank 差分与 .src 标记
@@ -630,6 +634,11 @@ class ModManager:
                             print(f"复制 Mod 文件: {source_file} -> {target_file}")
                             continue
 
+                        # 源文件指纹未变且投放文件仍在：无需再复制
+                        if old_sources.get(target_name) == source_key and os.path.isfile(target_file):
+                            print(f"跳过 {file_name}: 投放内容未变化")
+                            continue
+
                         os.makedirs(os.path.dirname(target_file), exist_ok=True)
 
                         shutil.copy2(source_file, target_file)
@@ -648,6 +657,7 @@ class ModManager:
                 print(f"处理Mod {mod_name} 失败: {e}")
         
         # 清理陈旧包：不在本轮投放列表、且所属 Mod 已不存在的旧包
+        changed = new_sources != old_sources
         try:
             target_root = self.get_mod_directory()
             stale = [n for n in (old_manifest.get("package") or [])
@@ -655,12 +665,18 @@ class ModManager:
                      and not any(n.startswith(p) for p in alive_prefixes)]
             
             if stale:
+                changed = True
                 _remove_stale_packages(target_root, stale)
             _write_manifest(target_root, {"package": new_pkg_names,
-                                          "manual": old_manifest.get("manual") or []})
+                                          "manual": old_manifest.get("manual") or [],
+                                          "sources": new_sources})
         except Exception as e:
             print(f"同步 mod 清单失败: {e}", flush=True)
 
+        # 投放内容相对上次应用有变化：删除 loader 的记录，让它重新应用
+        if changed:
+            print("Mod 投放内容有变化，通知 loader 重新应用", flush=True)
+            _invalidate_loader_manifest()
         return loaded_mods
         
     def _sync_bat_install(self, mod_path: str, mod_name: str) -> None:
