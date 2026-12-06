@@ -34,8 +34,7 @@
     logCount: $("ml-log-count"),
     log: $("ml-log"),
     footStatus: $("ml-foot-status"),
-    footHint: $("ml-foot-hint"),
-    close: $("ml-close")
+    footHint: $("ml-foot-hint")
   };
 
   // ---- 已渲染状态 (用于 diff) ----
@@ -48,7 +47,6 @@
     threadNodes: {},  // name -> {node, note, stage}
     logs: [],         // [{text, level}] 上一帧的原始数据
     iconShown: false,
-    closeShown: false,
     busy: false
   };
 
@@ -88,7 +86,7 @@
   function hintInfo(state) {
     if (isPackageMode(state)) {
       if (state.error) return state.error;
-      if (state.done) return "打包完成后可关闭窗口";
+      if (state.done) return "打包完成后窗口会自动关闭";
       return "仅处理 zip → carra2 / bank → rebank，不修改游戏目录";
     }
     if (state.error) return state.error;
@@ -338,12 +336,6 @@
     var s = ((state.elapsed_ms || 0) / 1000).toFixed(1);
     var text = "已运行 " + s + "s";
     if (ui.footStatus.textContent !== text) ui.footStatus.textContent = text;
-
-    var show = !!(state.error || state.done);
-    if (show !== cache.closeShown) {
-      cache.closeShown = show;
-      ui.close.hidden = !show;
-    }
   }
 
   function apply(state) {
@@ -373,12 +365,6 @@
       console.warn("[Mod加载器] get_state 失败:", err);
     });
   }
-
-  // ---- 交互 ----
-  ui.close.addEventListener("click", function () {
-    var api = window.pywebview && window.pywebview.api;
-    if (api && api.close) api.close();
-  });
 
   // 首帧: 立刻渲染一次, 之后固定节奏轮询 (setTimeout 链, 慢机器上不堆积)
   function loop() {
