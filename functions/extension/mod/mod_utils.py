@@ -342,6 +342,119 @@ def _run_mod_bat(mod_path, bat_name, mod_name, timeout=None):
         print(f"执行 {mod_name} {bat_name} 失败: {e}", flush=True)
 
 
+BAT_STATE_NAME = ".launcher_bat_state.json"
+
+
+def _bat_cache_root() -> str:
+    """Limbus 的 Unity 资源缓存目录，与 Installer.bat 的 `%localappdata%\\..\\LocalLow` 一致。"""
+    base = os.getenv("LOCALAPPDATA") or ""
+    return os.path.normpath(os.path.join(base, "..", "LocalLow", "Unity", "ProjectMoon_LimbusCompany"))
+
+
+def _bat_source_files(mod_path: str, folder: str) -> Dict[str, int]:
+    """列出 `Assets/<folder>` 下的文件及大小。
+
+    Args:
+        mod_path: Mod 目录。
+        folder: `Installation` 或 `Uninstallation`。
+
+    Returns:
+        `{相对路径(用 / 分隔): 文件大小}`；目录不存在时返回空字典。
+    """
+    root = os.path.join(mod_path, "Assets", folder)
+    files: Dict[str, int] = {}
+    if not os.path.isdir(root):
+        return files
+    for dirpath, _dirs, names in os.walk(root):
+        for name in names:
+            full = os.path.join(dirpath, name)
+            rel = os.path.relpath(full, root).replace(os.sep, "/")
+            files[rel] = os.path.getsize(full)
+    return files
+
+
+def _bat_fingerprint(mod_path: str) -> str:
+    """Mod 的 bat 与资源清单指纹；任一变化即视为「Mod 内容已更新」。"""
+    digest = hashlib.sha1()
+    for name in ("Installer.bat", "Uninstaller.bat"):
+        path = os.path.join(mod_path, name)
+        if os.path.isfile(path):
+            with open(path, "rb") as fh:
+                digest.update(fh.read())
+    for folder in ("Installation", "Uninstallation"):
+        for rel, size in sorted(_bat_source_files(mod_path, folder).items()):
+            digest.update(f"{folder}/{rel}:{size}\n".encode("utf-8"))
+    return digest.hexdigest()
+
+
+def _stat_key(path: str):
+    """文件的 `[大小, 修改时间]`，不存在时返回 None。"""
+    try:
+        st = os.stat(path)
+    except OSError:
+        return None
+    return [st.st_size, st.st_mtime_ns]
+
+
+def _bat_targets(mod_path: str) -> Dict[str, list]:
+    """Installation 落到缓存里的文件状态：`{相对路径: [大小, 修改时间]}`。"""
+    root = _bat_cache_root()
+    targets = {}
+    for rel in _bat_source_files(mod_path, "Installation"):
+        key = _stat_key(os.path.join(root, *rel.split("/")))
+        if key is not None:
+            targets[rel] = key
+    return targets
+
+
+def _targets_intact(state: Dict[str, Any]) -> bool:
+    """记录中的每个缓存文件是否仍与安装时一致（被游戏/他人改写则返回 False）。"""
+    targets = state.get("targets") or {}
+    if not targets:
+        return False
+    root = _bat_cache_root()
+    for rel, key in targets.items():
+        if _stat_key(os.path.join(root, *rel.split("/"))) != key:
+            return False
+    return True
+
+
+def _read_bat_state(mod_path: str):
+    """读取 Mod 目录里的 bat 安装记录；没有记录（老版本安装或从未安装）时返回 None。"""
+    try:
+        with open(os.path.join(mod_path, BAT_STATE_NAME), "r", encoding="utf-8") as fh:
+            data = json.load(fh)
+        return data if isinstance(data, dict) else None
+    except (OSError, ValueError):
+        return None
+
+
+def _write_bat_state(mod_path: str, state: Dict[str, Any]) -> None:
+    """原子写入 Mod 目录里的 bat 安装记录。"""
+    path = os.path.join(mod_path, BAT_STATE_NAME)
+    tmp = path + ".tmp"
+    try:
+        payload = dict(state)
+        payload["written"] = datetime.datetime.now().isoformat(timespec="seconds")
+        with open(tmp, "w", encoding="utf-8") as fh:
+            json.dump(payload, fh, ensure_ascii=False, indent=2)
+        os.replace(tmp, path)
+    except OSError as e:
+        print(f"写入 bat 安装记录失败 {path}: {e}", flush=True)
+
+
+def _invalidate_loader_manifest() -> None:
+    """bat 缓存真正变化后删除 loader 的单文件记录，强制它走完整加载流程。
+
+    loader 在 no_clean 模式下只要清单未变就跳过补丁；bat 改动了同一份缓存后，
+    这个假设已经不成立，必须让它重新应用。
+    """
+    try:
+        os.remove(os.path.join(get_mod_root_dir(create=False), "single_mods.json"))
+    except OSError:
+        pass
+
+
 class ModManager:
     """Mod 的加载器 / 卸载器。
 
@@ -472,7 +585,7 @@ class ModManager:
                     
                 mod_info = self.get_mod_info(mod_name)
                 if mod_info.get('settings', {}).get('enable', False) and has_installer:
-                    _run_mod_bat(mod_path, 'Installer.bat', mod_name, timeout=300)
+                    self._sync_bat_install(mod_path, mod_name)
                     print(f"成功加载Mod贴图资源: {mod_name}")
             
                 # 重新读取：Installer.bat 有可能改写了 mod_info.json
@@ -550,6 +663,57 @@ class ModManager:
 
         return loaded_mods
         
+    def _sync_bat_install(self, mod_path: str, mod_name: str) -> None:
+        """让 bat 类 Mod 的缓存状态与「应当安装」保持一致（只在需要时运行脚本）。
+
+        - 记录完整且 Mod 内容未变：什么都不做；
+        - Mod 内容已更新：先按旧记录还原，再安装新内容；
+        - 缓存被外部改写（游戏自修复、其他工具）：直接重新安装；
+        - 安装后逐文件校验缓存，全部一致才记为已安装，否则下次启动重试。
+        """
+        installer = os.path.join(mod_path, 'Installer.bat')
+        if not os.path.isfile(installer):
+            return
+        fingerprint = _bat_fingerprint(mod_path)
+        state = _read_bat_state(mod_path)
+        if state and state.get("installed"):
+            if state.get("fingerprint") == fingerprint and _targets_intact(state):
+                print(f"[{mod_name}] 安装记录完整且缓存未变化，跳过 Installer.bat", flush=True)
+                return
+            if state.get("fingerprint") != fingerprint:
+                print(f"[{mod_name}] Mod 内容已更新，先还原旧版本再安装", flush=True)
+                self._restore_bat(mod_path, mod_name)
+            else:
+                print(f"[{mod_name}] 缓存已被外部改写，重新安装", flush=True)
+
+        _run_mod_bat(mod_path, 'Installer.bat', mod_name, timeout=300)
+
+        source = _bat_source_files(mod_path, "Installation")
+        targets = _bat_targets(mod_path)
+        installed = bool(source) and all(
+            rel in targets and targets[rel][0] == size for rel, size in source.items())
+        _write_bat_state(mod_path, {
+            "installed": installed,
+            "fingerprint": fingerprint,
+            "targets": targets if installed else {},
+        })
+        _invalidate_loader_manifest()
+        if installed:
+            print(f"[{mod_name}] bat 安装完成，已校验 {len(targets)} 个缓存文件", flush=True)
+        else:
+            print(f"[{mod_name}] bat 安装未完整生效（缓存文件缺失或大小不符），下次启动重试", flush=True)
+
+    def _restore_bat(self, mod_path: str, mod_name: str) -> None:
+        """执行 Uninstaller.bat 还原缓存，并把记录改为「未安装」。"""
+        if os.path.isfile(os.path.join(mod_path, 'Uninstaller.bat')):
+            _run_mod_bat(mod_path, 'Uninstaller.bat', mod_name, timeout=30)
+        _write_bat_state(mod_path, {
+            "installed": False,
+            "fingerprint": _bat_fingerprint(mod_path),
+            "targets": {},
+        })
+        _invalidate_loader_manifest()
+
     @staticmethod
     def _file_md5(path: str, chunk: int = 1 << 20) -> str:
         """分块计算文件的 MD5。
@@ -702,14 +866,19 @@ class ModManager:
                 # 投放目录（单文件 Mod 目录）
                 target_dir = self.get_mod_directory()
 
-                # 先跑 Mod 自带卸载脚本：它可能删掉本模块不认识的附属文件
+                # 先跑 Mod 自带卸载脚本：它可能删掉本模块不认识的附属文件。
+                # 只有记录显示已安装才执行；无记录（老版本安装）时迁移执行一次。
                 if run_bat and os.path.exists(
                     os.path.join(mod_path, 'Uninstaller.bat')):
-                    try:
-                        _run_mod_bat(mod_path, 'Uninstaller.bat', mod_name, timeout=30)
-                        print(f"{mod_name} Mod 资源缓存成功清理", flush=True)
-                    except Exception as e:
-                        print(f"执行 {mod_name} Uninstaller.bat 失败(超时或异常): {e}", flush=True)
+                    state = _read_bat_state(mod_path)
+                    if state is None or state.get("installed"):
+                        try:
+                            self._restore_bat(mod_path, mod_name)
+                            print(f"{mod_name} Mod 资源缓存成功清理", flush=True)
+                        except Exception as e:
+                            print(f"执行 {mod_name} Uninstaller.bat 失败(超时或异常): {e}", flush=True)
+                    else:
+                        print(f"{mod_name} 未记录为已安装，跳过 Uninstaller.bat", flush=True)
 
                 kept = self._names_claimed_by_other_enabled(mod_name)
 
