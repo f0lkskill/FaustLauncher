@@ -1,5 +1,6 @@
 """Mod 加载入口。"""
 
+import glob
 import subprocess
 import os
 import threading
@@ -34,6 +35,38 @@ def _has_loader_mods():
     except OSError:
         pass
     return False
+
+
+def _has_game_residue() -> bool:
+    """游戏缓存里是否还留着上一轮 loader 打的补丁（存在 `__original` 备份）。
+
+    loader 打补丁时会把原版 bundle 备份为 `__original`，只有退出时还原才会删除。
+    `no_clean` 模式下它会一直留到下次启动；若此时已经没有需要加载的 Mod，
+    必须先交给 loader 的 `--only-clean` 还原，否则游戏会带着旧补丁运行。
+    路径与 loader 的 bundle_data_paths 保持一致（APPDATA/../LocalLow）。
+    """
+    appdata = os.getenv("APPDATA", "")
+    if not appdata:
+        return False
+    pattern = os.path.join(appdata, "..", "LocalLow", "Unity", "ProjectMoon_LimbusCompany",
+                           "*", "*", "__original")
+    try:
+        return bool(glob.glob(pattern))
+    except OSError:
+        return False
+
+
+def _forget_loader_manifest():
+    """仅清理前删除 loader 的单文件记录（single_mods.json）。
+
+    仅清理会把游戏恢复成原版，但 loader 的记录仍停留在上一次应用的文件表。
+    若之后启用的恰好是同一套 Mod，清单「未变化」会在 no_clean 下被跳过、补丁不再写入。
+    删除记录后 loader 会把它视为已变化、走完整加载流程；新旧 loader 都兼容。
+    """
+    try:
+        os.remove(os.path.join(_MOD_FOLDER, "single_mods.json"))
+    except OSError:
+        pass
 
 
 def _game_exe_path() -> str:
@@ -90,8 +123,8 @@ def launch_game_process():
     launcher_mode = is_launcher_mode()
 
     if not _settings.get_setting("enable_mods"):
-        if _has_loader_mods():
-            print("启动器设置项禁用了 mod 加载功能, 但检测到已安装 Mod, "
+        if _has_loader_mods() or _has_game_residue():
+            print("启动器设置项禁用了 mod 加载功能, 但检测到已安装 Mod 或上次残留的补丁, "
                   "先清理资源再进入游戏...\n (如有需要, 请在设置项启用 mod 加载功能)")
             return _start_with_mod_loader(launcher_mode, only_clean=True)
         print("启动器设置项禁用了 mod 加载功能, 直接启动游戏...\n (如有需要, 请在设置项启用 mod 加载功能)")
@@ -101,6 +134,9 @@ def launch_game_process():
     ModManager().load_all_mods()
 
     if not _has_loader_mods():
+        if _has_game_residue():
+            print("没有需要加载的 mod, 但游戏资源仍残留上次的补丁, 先还原再进入游戏...")
+            return _start_with_mod_loader(launcher_mode, only_clean=True)
         print("没有检测到需要加载的 mod, 直接启动游戏...")
         return _start_game(launcher_mode)
 
@@ -111,6 +147,8 @@ def launch_game_process():
 
 def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False):
     """内部启动withModloader。"""
+    if only_clean:
+        _forget_loader_manifest()
     game_path = _settings.get_setting('game_path') or ''
     extra_mod_loader = _settings.get_setting('extra_mod_loader') or ''
     game_exe = os.path.join(game_path, GAME_EXE)

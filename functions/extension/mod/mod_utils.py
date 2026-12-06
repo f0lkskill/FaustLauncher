@@ -221,6 +221,30 @@ def _target_belongs_to(target_name: str, prefix: str) -> bool:
     return stem == prefix
 
 
+def _deploy_names(mod_name: str, file_names) -> set:
+    """列出某个 Mod 会投放到投放目录的全部文件名（与 load_all_mods 的命名一致）。
+
+    `.bank` 还会派生 `.rebank` 与 `.rebank.src` 两个附属文件，这里一并列出。
+
+    Args:
+        mod_name: Mod 目录名（投放前缀）。
+        file_names: `mod_info.json` 里的 `file_names` 列表。
+
+    Returns:
+        该 Mod 会产生的投放文件名集合。
+    """
+    names = set()
+    for file_name in file_names or []:
+        if not isinstance(file_name, str) or not file_name:
+            continue
+        names.add(f"{mod_name}_{file_name}")
+        if file_name.lower().endswith('.bank'):
+            rebank = f"{mod_name}_{os.path.splitext(file_name)[0]}.rebank"
+            names.add(rebank)
+            names.add(rebank + STAMP_SUFFIX)
+    return names
+
+
 def _remove_stale_packages(target_dir: str, stale_names: List[str]) -> None:
     """把不再被任何 Mod 引用的陈旧包直接删除。
 
@@ -613,6 +637,32 @@ class ModManager:
         
         return unloaded_mods
 
+    def _names_claimed_by_other_enabled(self, mod_name: str) -> set:
+        """其他**已启用**的 Mod 会精确投放的文件名集合（卸载时必须保护它们）。
+
+        投放名只靠 `{Mod名}_` 前缀区分，Mod 名本身带下划线时会出现
+        `A` + `B_x` 与 `A_B` + `x` 投放到同一个名字的情况。卸载其中一方时
+        若只按前缀删，就会把另一方仍在使用的文件删掉。
+
+        Args:
+            mod_name: 正在卸载的 Mod 目录名（排除在外）。
+
+        Returns:
+            其他启用 Mod 的投放文件名集合。
+        """
+        claimed = set()
+        for mod_path in self.get_mod_path():
+            other = os.path.basename(mod_path)
+            if other == mod_name:
+                continue
+            try:
+                info = self.get_mod_info(other)
+            except Exception:
+                continue
+            if info.get('settings', {}).get('enable', False):
+                claimed |= _deploy_names(other, info.get('file_names', []))
+        return claimed
+
     def unload_mod(self, mod_name: str, run_bat: bool = True, *, source_dir=None) -> str | None:
         """卸载单个 Mod：清掉它在投放目录里的所有包。
 
@@ -661,6 +711,8 @@ class ModManager:
                     except Exception as e:
                         print(f"执行 {mod_name} Uninstaller.bat 失败(超时或异常): {e}", flush=True)
 
+                kept = self._names_claimed_by_other_enabled(mod_name)
+
                 for file_name in file_names:
                     if not isinstance(file_name, str) or not file_name:
                         continue
@@ -681,6 +733,9 @@ class ModManager:
                         if not _target_belongs_to(target_name, prefix):
                             # 不属于
                             continue
+                        if target_name in kept:
+                            # 其他启用中的 Mod 也投放了这个文件，不能由本 Mod 删除
+                            continue
                         chosen_file = os.path.join(deployed, target_name)
 
                         try:
@@ -694,13 +749,16 @@ class ModManager:
                         if os.path.splitext(target_name)[1].lower() == ".bank":
                             cache = os.path.join(
                                 deployed, os.path.splitext(target_name)[0] + ".rebank")
+                            if os.path.basename(cache) in kept:
+                                continue
                             if os.path.isfile(cache):
                                 try:
                                     os.remove(cache)
                                     print(f"删除缓存: {cache}", flush=True)
                                 except OSError as e:
                                     print(f"删除缓存 {cache} 失败: {e}", flush=True)
-                            _remove_quietly(cache + STAMP_SUFFIX, "版本标记")
+                            if os.path.basename(cache + STAMP_SUFFIX) not in kept:
+                                _remove_quietly(cache + STAMP_SUFFIX, "版本标记")
 
                 if do_flag:
                     print(f"成功卸载Mod: {mod_name}")
