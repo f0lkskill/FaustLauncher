@@ -355,11 +355,14 @@ class FaustLauncherCore:
             else:
                 pass
 
-            print('发现新版本，创建版本详细介绍窗口。')
+            print('发现新版本，创建版本详细介绍窗口。' if has_update
+                  else '已是最新版本，创建版本详细介绍窗口。')
             notify_new_version(name, root=self.root, has_new_version=has_update, 
                             latest_info=latest_info, info='发现新版本' if has_update else '已是最新版本', must_show=True)
             mems['version_notify_flag'] = True
             self.settings_manager.set_setting('mems', mems)
+            # set_setting 只改内存，必须落盘；否则每次启动都会重弹介绍窗口。
+            self.settings_manager.save_settings()
         
         if not skip_auto_download and (len(sys.argv) > 1 or not os.path.exists(get_translation_dir())):
             from functions.pages.app.page_loader import download_and_launch
