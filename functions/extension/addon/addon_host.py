@@ -1,9 +1,14 @@
-"""独立插件宿主进程。
+"""独立插件宿主进程（已废弃）。
 
-所有插件的 Python 代码都跑在启动器进程里，而且是 daemon 线程 —— 启动器一关，
-插件就全没了。对「命中即动作」的插件无所谓（这类逻辑已经下沉进 DLL，见
-WarpHook 的 ``ACT_POPUP``），但像战斗 BGM 替换这种**判定逻辑必须在 Python 里
-跑**的插件，启动器关掉就只能停摆。
+.. deprecated::
+    启动器已全面改用无头模式：关窗时进程本身留在后台（见
+    ``app_web._enter_headless``），插件线程不需要交接。本模块只为兼容旧版本
+    遗留的宿主进程而暂时保留，不再被启动器拉起，也不再输出日志。
+
+原设计说明：所有插件的 Python 代码都跑在启动器进程里，而且是 daemon 线程
+—— 启动器一关，插件就全没了。对「命中即动作」的插件无所谓（这类逻辑已经
+下沉进 DLL，见 WarpHook 的 ``ACT_POPUP``），但像战斗 BGM 替换这种**判定
+逻辑必须在 Python 里跑**的插件，启动器关掉就只能停摆。
 
 本模块就是那个「不跟着退出的进程」::
 
@@ -276,19 +281,16 @@ def stop_host(timeout: float = 8.0, force: bool = True) -> bool:
     if not is_host_running():
         _clear(_stop_file())
         return True
-    print("[AddonHost] 检测到独立宿主在运行，先让它退场…")
     request_stop()
     deadline = time.time() + max(1.0, float(timeout))
     while time.time() < deadline:
         if not is_host_running():
             _clear(_stop_file())
-            print("[AddonHost] 宿主已退场")
             return True
         time.sleep(0.25)
     if not force:
         return False
     pid = host_pid()
-    print(f"[AddonHost] 宿主 {timeout:.0f}s 内没有退出，强制结束 (pid={pid})")
     if pid:
         try:
             subprocess.run(
@@ -328,8 +330,7 @@ def spawn_host() -> bool:
                            _CREATE_NO_WINDOW),
             close_fds=True,
         )
-    except Exception as exc:
-        print(f"[AddonHost] 拉起宿主失败: {type(exc).__name__}: {exc}")
+    except Exception:
         return False
     finally:
         if log is not subprocess.DEVNULL:
@@ -337,7 +338,6 @@ def spawn_host() -> bool:
                 log.close()  # type: ignore[union-attr]
             except Exception:
                 pass
-    print(f"[AddonHost] 已拉起独立宿主，日志: {_log_file()}")
     return True
 
 
@@ -359,18 +359,16 @@ def handoff(manager=None) -> bool:
     """
 
     if _system_shutting_down():
-        print("[AddonHost] 系统正在关机，不做交接")
         return False
     if not _game_pids():
         # 游戏没在跑：插件本来就没有服务对象，没必要留一个后台进程。
-        print("[AddonHost] 游戏未运行，不启动独立宿主")
         return False
     _clear(_stop_file())
     if manager is not None:
         try:
             manager.unload_all_addons()
-        except Exception as exc:
-            print(f"[AddonHost] 卸载插件时出错: {type(exc).__name__}: {exc}")
+        except Exception:
+            pass
     release_own()
     return spawn_host()
 
@@ -449,12 +447,9 @@ def _finish(pid) -> None:
     try:
         from functions.base import hang_probe
 
-        if hang_probe.terminate(pid):
-            print(f"[AddonHost] 游戏已卡死，结束进程 {pid}")
-        else:
-            print(f"[AddonHost] 结束进程 {pid} 失败，可能已经自己退了")
-    except Exception as exc:  # noqa: BLE001
-        print(f"[AddonHost] 结束卡死进程失败: {type(exc).__name__}: {exc}")
+        hang_probe.terminate(pid)
+    except Exception:  # noqa: BLE001
+        pass
 
 
 def _capture_hang(pids) -> None:
@@ -521,12 +516,11 @@ def _fire_gamestart(manager) -> None:
     funcs = list(getattr(manager, "gamestart_funcs", []) or [])
     if not funcs:
         return
-    print(f"[AddonHost] 补发启动通知 {len(funcs)} 个")
     for func in funcs:
         try:
             func()
-        except Exception as exc:  # noqa: BLE001
-            print(f"[AddonHost] 启动回调失败: {type(exc).__name__}: {exc}")
+        except Exception:  # noqa: BLE001
+            pass
 
 
 def _watch(manager) -> None:
@@ -536,17 +530,14 @@ def _watch(manager) -> None:
     begin = time.time()
     while True:
         if os.path.exists(_stop_file()):
-            print("[AddonHost] 收到停止信号，准备退场")
             return
         pids = _game_pids()
         if pids:
             started = True
             _capture_hang(pids)
         elif started:
-            print("[AddonHost] 游戏已退出，回收插件线程")
             return
         elif time.time() - begin > _IDLE_LIMIT:
-            print("[AddonHost] 一直没等到游戏启动，退场")
             return
         time.sleep(_POLL_SECONDS)
 
@@ -568,7 +559,7 @@ def _hide_console() -> None:
 
 
 def run_host(debug: bool = False) -> None:
-    """宿主进程入口（``--addon-host`` 分发到这里）。"""
+    """宿主进程入口（``--addon-host`` 分发到这里；已废弃，仅兼容旧进程）。"""
 
     if not debug:
         _hide_console()
@@ -583,11 +574,10 @@ def run_host(debug: bool = False) -> None:
         from functions.base.headless_ui import install as _install_headless
 
         _install_headless()
-    except Exception as exc:
-        print(f"[AddonHost] 静默模式安装失败(继续): {exc}")
+    except Exception:
+        pass
 
     if not take_over():
-        print("[AddonHost] 已有进程在跑插件，本进程退出")
         return
 
     _clear(_stop_file())
@@ -598,33 +588,26 @@ def run_host(debug: bool = False) -> None:
         pass
 
     game_pids = _game_pids()
-    print(f"[AddonHost] 启动 pid={os.getpid()} 游戏进程={game_pids or '未启动'}")
     manager = None
     try:
         if "--game-handoff" in sys.argv and not game_pids:
-            print("[AddonHost] 交接期间游戏已退出")
             return
         from functions.extension.addon.addon_utils import AddonManager
 
         manager = AddonManager([], app=None)
         manager.run_all_addon()
-        print(f"[AddonHost] 插件已载入 {len(manager.loaded_modules)} 个")
         _fire_gamestart(manager)
         _watch(manager)
     except KeyboardInterrupt:
-        print("[AddonHost] 收到中断")
-    except Exception as exc:
-        import traceback
-
-        print(f"[AddonHost] 宿主异常退出: {type(exc).__name__}: {exc}")
-        traceback.print_exc()
+        pass
+    except Exception:
+        pass
     finally:
         if manager is not None:
             try:
                 manager.unload_all_addons()
-            except Exception as exc:
-                print(f"[AddonHost] 卸载插件时出错: {type(exc).__name__}: {exc}")
+            except Exception:
+                pass
         _clear(_pid_file())
         _clear(_stop_file())
         release_own()
-        print("[AddonHost] 已退出")

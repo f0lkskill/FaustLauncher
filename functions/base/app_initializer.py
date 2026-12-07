@@ -99,10 +99,10 @@ def run_launcher_mode(debug=False):
 
 
 def run_addon_host(debug=False):
-    """--addon-host：不建窗口的独立插件宿主。
+    """``--addon-host``：不建窗口的独立插件宿主（已废弃）。
 
-    启动器退出后到这里接着跑插件，生命周期跟着游戏进程走：游戏一退出就
-    ``unload_all_addons()`` 收摊。实现都在
+    启动器已全面使用无头模式，不再拉起独立宿主；这里只为兼容旧版本遗留的
+    ``--addon-host`` 进程而保留，且不再输出日志。实现都在
     :mod:`functions.extension.addon.addon_host`。
     """
     from functions.extension.addon.addon_host import run_host

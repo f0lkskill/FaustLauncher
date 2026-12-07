@@ -22,7 +22,8 @@ except OSError as e:
 
 
 if __name__ == "__main__" and "--addon-host" in sys.argv:
-    # 独立插件宿主走这里，不走 launch_app：宿主要抢在启动器那一大串 import
+    # 已废弃：启动器全面使用无头模式，不再拉起独立宿主。
+    # 这里只为兼容旧版本遗留的宿主进程。
     from functions.extension.addon.addon_host import run_host
 
     run_host()

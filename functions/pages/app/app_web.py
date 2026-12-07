@@ -1184,17 +1184,12 @@ def _request_exit_or_headless() -> bool:
 
 
 def _handoff_addons():
-    """退出前把插件交给独立宿主，避免「关掉启动器插件就全灭」。"""
-    manager = _ADDON_HANDOFF.get("manager")
-    if manager is None:
-        return
-    _ADDON_HANDOFF["manager"] = None
-    try:
-        from functions.extension.addon import addon_host
+    """已废弃：插件生命周期跟随无头启动器进程，不再交接给独立宿主。
 
-        addon_host.handoff(manager)
-    except Exception as exc:  # noqa: BLE001
-        print(f"[AddonHost] 交接失败(忽略): {type(exc).__name__}: {exc}")
+    保留函数名只是为了兼容旧调用点；真正的续命逻辑是
+    :func:`_request_exit_or_headless` 进入的无头模式。
+    """
+    _ADDON_HANDOFF["manager"] = None
 
 
 def _terminate_now():
@@ -3514,8 +3509,8 @@ class AppApi:
         try:
             from functions.extension.addon import addon_host
             addon_host.stop_host(timeout=3.0, force=True)
-        except Exception as e:
-            print(f'[Addon] 停止插件宿主失败(忽略): {type(e).__name__}: {e}')
+        except Exception:
+            pass
         try:
             from functions.extension.addon.addon_processes import release_addon_dir
             killed = release_addon_dir(path)
@@ -5318,8 +5313,8 @@ def run_web_ui(debug: bool = False):
 
         addon_host.stop_host(5.0)
         addon_host.take_over()
-    except Exception as exc:  # noqa: BLE001
-        print(f"[AddonHost] 接管插件宿主锁失败(忽略): {type(exc).__name__}: {exc}")
+    except Exception:  # noqa: BLE001
+        pass
 
     core.addon_manager = AddonManager([], app=type("WebAppShim", (), {"core": core})())
     _ADDON_HANDOFF["manager"] = core.addon_manager # type: ignore
