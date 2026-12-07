@@ -47,8 +47,8 @@ LEGACY_MODS_DIR = WORKFLOW_DIR / "mods"
 SETTINGS_FILE = WORKFLOW_DIR / "settings.json"
 
 JOB_NAME = ".workflow_job.json"
-PROGRESS_NAME = "loader_progress.txt"
-THREADS_NAME = "loader_threads.txt"
+# loader 的实时状态（进度 + 线程）统一写在同一个 JSON 里
+STATE_NAME = "loader_state.json"
 LOG_NAME = "log.txt"
 WORKER_LOG_NAME = "workflow.log"
 MANIFEST_NAME = "launcher_manifest.json"
@@ -69,7 +69,7 @@ ADDON_SCR_TEMPLATE = (
 
 ALLOWED_EXTS = (".zip", ".7z", ".rar", ".bank", ".carra2", ".rebank", ".back")
 IGNORED_NAMES = {
-    JOB_NAME, PROGRESS_NAME, THREADS_NAME, LOG_NAME, WORKER_LOG_NAME,
+    JOB_NAME, STATE_NAME, LOG_NAME, WORKER_LOG_NAME,
     MANIFEST_NAME, KIND_NAME, PUBLISH_STATE_NAME,
 }
 STAGE_TOTAL = 4

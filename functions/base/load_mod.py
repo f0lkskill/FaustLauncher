@@ -57,14 +57,24 @@ def _has_game_residue() -> bool:
 
 
 def _forget_loader_manifest():
-    """仅清理前删除 loader 的单文件记录（single_mods.json）。
+    """仅清理前清除清单里的 loader 已应用状态（`__loader__`）。
 
     仅清理会把游戏恢复成原版，但 loader 的记录仍停留在上一次应用的文件表。
     若之后启用的恰好是同一套 Mod，清单「未变化」会在 no_clean 下被跳过、补丁不再写入。
-    删除记录后 loader 会把它视为已变化、走完整加载流程；新旧 loader 都兼容。
+    清除 `__loader__` 后 loader 会把它视为已变化、走完整加载流程。
     """
     try:
-        os.remove(os.path.join(_MOD_FOLDER, "single_mods.json"))
+        from functions.extension.mod.mod_utils import (
+            _is_reserved, _manifest_path, _purge_legacy_state_files,
+            _read_manifest, _write_manifest,
+        )
+        _purge_legacy_state_files(_MOD_FOLDER)
+        if not os.path.isfile(_manifest_path(_MOD_FOLDER)):
+            return
+        data = _read_manifest(_MOD_FOLDER)
+        entries = {name: info for name, info in data.items()
+                   if not _is_reserved(name) and isinstance(info, dict)}
+        _write_manifest(_MOD_FOLDER, entries, loader=None)
     except OSError:
         pass
 

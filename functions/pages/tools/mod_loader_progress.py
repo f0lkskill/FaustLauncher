@@ -25,8 +25,7 @@ from functions.base.color_scheme import SemanticColors as C
 from functions.base.window_utils import center_window
 from functions.base.common.path_utils import get_mod_root_dir
 
-PROGRESS_FILE = os.path.join(get_mod_root_dir(create=False), "loader_progress.txt")
-THREADS_FILE = os.path.join(get_mod_root_dir(create=False), "loader_threads.txt")
+STATE_FILE = os.path.join(get_mod_root_dir(create=False), "loader_state.json")
 LOG_FILE = os.path.join(get_mod_root_dir(create=False), "log.txt")
 
 ICON_FILE = os.path.join(_PROJECT_ROOT, "resources", "mod_loader", "_internal", "assets", "icon.png")
@@ -101,23 +100,23 @@ def _pid_alive(pid):
     except Exception:
         return True
 
+def _read_state():
+    """内部读取 loader 实时状态。"""
+    try:
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
 def _read_progress():
     """内部读取进度。"""
-    try:
-        with open(PROGRESS_FILE, "r", encoding="utf-8") as f:
-            lines = [line.strip() for line in f if line.strip()]
-        return lines[-1] if lines else ""
-    except OSError:
-        return ""
+    return str(_read_state().get("progress") or "").strip()
 
 def _read_threads():
     """内部读取threads。"""
-    try:
-        with open(THREADS_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data
-    except (OSError, ValueError):
-        return {}
+    data = _read_state().get("threads")
+    return data if isinstance(data, dict) else {}
 
 def _read_log_tail(max_lines=LOG_MAX_LINES, max_bytes=200000):
     """内部读取日志tail。"""

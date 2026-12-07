@@ -63,12 +63,32 @@ def _decode_output(data):
     return data.decode('utf-8', errors='replace')
 
 
-# 投放目录里的清单文件名：记录上一轮投放了哪些包，用于清理陈旧文件
+# 投放目录里的清单文件名：唯一记录投放文件、来源与指纹的状态文件
 MANIFEST_NAME = "launcher_manifest.json"
+# 清单结构版本：顶层文件名 -> 条目，另含 __meta__ / __loader__ 两个保留键
+MANIFEST_VERSION = 2
+META_KEY = "__meta__"
+LOADER_KEY = "__loader__"
+# loader 的实时运行状态（阶段进度 / 线程状态），与投放清单分开存放
+LOADER_STATE_NAME = "loader_state.json"
+# 旧版分散状态文件：内容不迁移，但每次加载都兜底删除，避免残留干扰
+LEGACY_STATE_FILES = ("single_mods.json", "loader_progress.txt", "loader_threads.txt")
 # 旧版「隔离备份」目录名：机制已移除，仅用于清理历史残留
 _ORPHAN_DIR_NAME = "_orphan"
 # 差分包版本标记的后缀：`<xxx>.rebank.src`，内容为源 bank 的 MD5
 STAMP_SUFFIX = ".src"
+
+
+def _is_reserved(name: str) -> bool:
+    """判断清单键是否为保留键（不是投放文件）。
+
+    Args:
+        name: 清单顶层的键名。
+
+    Returns:
+        `__meta__` / `__loader__` 返回 True。
+    """
+    return name in (META_KEY, LOADER_KEY)
 
 
 def _manifest_path(mod_root: str) -> str:
@@ -81,6 +101,22 @@ def _manifest_path(mod_root: str) -> str:
         清单文件路径，如 `.../LimbusCompanyMods/launcher_manifest.json`。
     """
     return os.path.join(mod_root, MANIFEST_NAME)
+
+
+def _purge_legacy_state_files(mod_root: str) -> None:
+    """兜底删除旧版的分散状态文件。
+
+    旧版把单文件记录、进度、线程状态分别写在三个文件里，新格式已统一进
+    `launcher_manifest.json` 与 `loader_state.json`。这里只删除、不读取、
+    不迁移内容，避免旧文件被误当成有效状态。
+
+    Args:
+        mod_root: 投放目录。
+    """
+    for name in LEGACY_STATE_FILES:
+        path = os.path.join(mod_root, name)
+        if os.path.isfile(path):
+            _remove_quietly(path, "旧状态文件")
 
 
 def _read_manifest(mod_root: str) -> Dict[str, Any]:
@@ -103,21 +139,30 @@ def _read_manifest(mod_root: str) -> Dict[str, Any]:
         return {}
 
 
-def _write_manifest(mod_root: str, data: Dict[str, Any]) -> None:
-    """写入投放清单（先写临时文件再原子替换）。
+def _write_manifest(mod_root: str, entries: Dict[str, Dict[str, Any]],
+                    loader: Dict[str, Any] | None = None) -> None:
+    """写入统一投放清单（先写临时文件再原子替换）。
 
-    写入时自动补上 `version` 与 `written` 两个字段，便于排查「清单是哪一轮
-    写的」。用 `os.replace` 而不是直接覆盖，避免写到一半崩溃留下半截 JSON。
+    顶层就是「文件名 -> 条目」的字典，另加 `__meta__`（版本/写入时间）和
+    可选的 `__loader__`（loader 上次应用状态）。用 `os.replace` 而不是直接
+    覆盖，避免写到一半崩溃留下半截 JSON。
 
     Args:
         mod_root: 投放目录。
-        data: 要写入的清单内容，通常包含 `package`（本轮的包名列表）与
-            `manual`（用户手动放置、不应被自动清理的包名列表）。
+        entries: 文件名到条目字典的映射；每个条目含 `kind`（`package` /
+            `manual`）、`source`（来源 Mod 名或 None）、`origin`（源文件名）、
+            `derived`（`rebank` / `stamp` / None）与 `fingerprint`。
+        loader: loader 已应用状态；None 表示清除该状态，强制下次重新应用。
     """
     try:
-        payload = dict(data)
-        payload["version"] = 1
-        payload["written"] = datetime.datetime.now().isoformat(timespec="seconds")
+        payload = {name: info for name, info in entries.items()
+                   if not _is_reserved(name)}
+        payload[META_KEY] = {
+            "version": MANIFEST_VERSION,
+            "written": datetime.datetime.now().isoformat(timespec="seconds"),
+        }
+        if loader is not None:
+            payload[LOADER_KEY] = loader
         tmp = _manifest_path(mod_root) + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)
@@ -267,7 +312,8 @@ def _remove_stale_packages(target_dir: str, stale_names: List[str]) -> None:
         path = os.path.join(target_dir, name)
         if not os.path.isfile(path):
             continue
-        if name.lower().endswith((".orig", ".disabled")) or name in (MANIFEST_NAME, "log.txt"):
+        if name.lower().endswith((".orig", ".disabled")) or name in (
+                MANIFEST_NAME, LOADER_STATE_NAME, "log.txt"):
             continue
         try:
             os.remove(path)
@@ -444,15 +490,18 @@ def _write_bat_state(mod_path: str, state: Dict[str, Any]) -> None:
 
 
 def _invalidate_loader_manifest() -> None:
-    """bat 缓存真正变化后删除 loader 的单文件记录，强制它走完整加载流程。
+    """清除清单里的 loader 已应用状态，强制它走完整加载流程。
 
-    loader 在 no_clean 模式下只要清单未变就跳过补丁；bat 改动了同一份缓存后，
-    这个假设已经不成立，必须让它重新应用。
+    loader 在 no_clean 模式下只要 `__loader__` 记录的文件表未变就跳过补丁；
+    bat 改动了同一份缓存后，这个假设已经不成立，必须让它重新应用。
     """
-    try:
-        os.remove(os.path.join(get_mod_root_dir(create=False), "single_mods.json"))
-    except OSError:
-        pass
+    root = get_mod_root_dir(create=False)
+    if not os.path.isfile(_manifest_path(root)):
+        return
+    data = _read_manifest(root)
+    entries = {name: info for name, info in data.items()
+               if not _is_reserved(name) and isinstance(info, dict)}
+    _write_manifest(root, entries, loader=None)
 
 
 class ModManager:
@@ -545,7 +594,7 @@ class ModManager:
 
         完整流程：
 
-        1. 读旧清单，算出本轮应存在的包名集合 `new_pkg_names`；
+        1. 读旧清单，按统一字典算出本轮应存在的文件条目 `new_entries`；
         2. 遍历每个 Mod 目录：
            - 若 `settings.enable` 为真且存在 `Installer.bat`，先执行安装脚本；
            - 若为启用状态，把 `file_names` 里的文件复制到投放目录，统一加
@@ -565,10 +614,11 @@ class ModManager:
         loaded_mods = []
 
         manifest_root = self.get_mod_directory()
+        _purge_legacy_state_files(manifest_root)
         old_manifest = _read_manifest(manifest_root)
-        old_sources = old_manifest.get("sources") or {}
-        new_sources: Dict[str, list] = {}
-        new_pkg_names: List[str] = []
+        old_entries = {name: info for name, info in old_manifest.items()
+                       if not _is_reserved(name) and isinstance(info, dict)}
+        new_entries: Dict[str, Dict[str, Any]] = {}
 
         all_mod_paths = self.get_mod_path()
         if not all_mod_paths:
@@ -607,18 +657,35 @@ class ModManager:
                         # 投放名统一加前缀，避免不同 Mod 的同名资源互相覆盖
                         target_name = f"{mod_name}_{file_name}"
                         target_file = os.path.join(target_dir, target_name)
-                        new_pkg_names.append(target_name)
                         source_key = _stat_key(source_file)
-                        new_sources[target_name] = source_key
+                        new_entries[target_name] = {
+                            "kind": "package",
+                            "source": mod_name,
+                            "origin": file_name,
+                            "derived": None,
+                            "fingerprint": source_key,
+                        }
 
                         if file_name.lower().endswith('.bank'):
-                            # .bank 除了本体，还要维护同名 .rebank 差分与 .src 标记
+                            # .bank 除了本体，还要登记同名 .rebank 差分与 .src 标记
                             stem = os.path.splitext(file_name)[0]
                             rebank_name = f"{mod_name}_{stem}.rebank"
                             rebank_path = os.path.join(target_dir, rebank_name)
                             stamp_path = rebank_path + STAMP_SUFFIX
-                            new_pkg_names.append(rebank_name)
-                            new_pkg_names.append(rebank_name + STAMP_SUFFIX)
+                            new_entries[rebank_name] = {
+                                "kind": "package",
+                                "source": mod_name,
+                                "origin": file_name,
+                                "derived": "rebank",
+                                "fingerprint": _stat_key(rebank_path),
+                            }
+                            new_entries[rebank_name + STAMP_SUFFIX] = {
+                                "kind": "package",
+                                "source": mod_name,
+                                "origin": file_name,
+                                "derived": "stamp",
+                                "fingerprint": _stat_key(stamp_path),
+                            }
                             src_md5 = self._file_md5(source_file)
 
                             # 源 bank 没变且差分已存在 -> 无需重建，直接跳过
@@ -635,7 +702,8 @@ class ModManager:
                             continue
 
                         # 源文件指纹未变且投放文件仍在：无需再复制
-                        if old_sources.get(target_name) == source_key and os.path.isfile(target_file):
+                        old_entry = old_entries.get(target_name) or {}
+                        if old_entry.get("fingerprint") == source_key and os.path.isfile(target_file):
                             print(f"跳过 {file_name}: 投放内容未变化")
                             continue
 
@@ -656,27 +724,53 @@ class ModManager:
             except Exception as e:
                 print(f"处理Mod {mod_name} 失败: {e}")
         
+        target_root = self.get_mod_directory()
+
+        # 人工文件（手动放进投放目录）不参与自动清理；.bank 的派生文件可能
+        # 还没生成，保留登记，等 loader 生成后下一轮再补指纹。
+        for name, info in old_entries.items():
+            if info.get("kind") != "manual":
+                continue
+            if info.get("derived"):
+                new_entries.setdefault(name, info)
+                continue
+            path = os.path.join(target_root, name)
+            if os.path.isfile(path):
+                entry = dict(info)
+                entry["fingerprint"] = _stat_key(path)
+                new_entries.setdefault(name, entry)
+
+        # 只比较「直接投放文件」：.rebank / .src 由 loader 生成，指纹变化
+        # 不代表 Mod 内容变化，不能因此触发整轮重新应用。
+        def _direct_signature(entries):
+            return {name: (info.get("kind"), info.get("source"),
+                           info.get("origin"), info.get("fingerprint"))
+                    for name, info in entries.items()
+                    if not info.get("derived")}
+
+        changed = _direct_signature(old_entries) != _direct_signature(new_entries)
+
         # 清理陈旧包：不在本轮投放列表、且所属 Mod 已不存在的旧包
-        changed = new_sources != old_sources
         try:
-            target_root = self.get_mod_directory()
-            stale = [n for n in (old_manifest.get("package") or [])
-                     if n not in set(new_pkg_names)
-                     and not any(n.startswith(p) for p in alive_prefixes)]
-            
+            stale = [name for name, info in old_entries.items()
+                     if name not in new_entries
+                     and info.get("kind") != "manual"
+                     and not any(name.startswith(p) for p in alive_prefixes)]
+
             if stale:
                 changed = True
                 _remove_stale_packages(target_root, stale)
-            _write_manifest(target_root, {"package": new_pkg_names,
-                                          "manual": old_manifest.get("manual") or [],
-                                          "sources": new_sources})
+            _write_manifest(
+                target_root,
+                new_entries,
+                loader=None if changed else (old_manifest.get(LOADER_KEY) or None),
+            )
         except Exception as e:
             print(f"同步 mod 清单失败: {e}", flush=True)
 
-        # 投放内容相对上次应用有变化：删除 loader 的记录，让它重新应用
+        # 投放内容相对上次应用有变化：清单里不保留 __loader__，让 loader 重新应用
         if changed:
             print("Mod 投放内容有变化，通知 loader 重新应用", flush=True)
-            _invalidate_loader_manifest()
         return loaded_mods
         
     def _sync_bat_install(self, mod_path: str, mod_name: str) -> None:
@@ -843,6 +937,24 @@ class ModManager:
                 claimed |= _deploy_names(other, info.get('file_names', []))
         return claimed
 
+    def _remove_manifest_entries(self, mod_name: str) -> None:
+        """从清单中移除某个 Mod 的投放条目，并清除 loader 已应用状态。
+
+        Args:
+            mod_name: 正在卸载的 Mod 目录名。
+        """
+        root = self.get_mod_directory()
+        if not os.path.isfile(_manifest_path(root)):
+            return
+        data = _read_manifest(root)
+        entries = {name: info for name, info in data.items()
+                   if not _is_reserved(name) and isinstance(info, dict)}
+        prefix = f"{mod_name}_"
+        kept = {name: info for name, info in entries.items()
+                if info.get("source") != mod_name and not name.startswith(prefix)}
+        if len(kept) != len(entries):
+            _write_manifest(root, kept, loader=None)
+
     def unload_mod(self, mod_name: str, run_bat: bool = True, *, source_dir=None) -> str | None:
         """卸载单个 Mod：清掉它在投放目录里的所有包。
 
@@ -946,6 +1058,7 @@ class ModManager:
                                 _remove_quietly(cache + STAMP_SUFFIX, "版本标记")
 
                 if do_flag:
+                    self._remove_manifest_entries(mod_name)
                     print(f"成功卸载Mod: {mod_name}")
                 return mod_name
             except Exception as e:

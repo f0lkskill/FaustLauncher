@@ -18,6 +18,7 @@ if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
 from functions.base.common.path_utils import get_mod_root_dir, get_web_root
+from functions.extension.mod import mod_utils as _mod_utils
 from functions.base.skin_theme import window_background
 from functions.base.window_chrome import (
     WindowChromeBridge,
@@ -42,31 +43,51 @@ def _get_mod_dir():
     return get_mod_root_dir()
 
 def _sync_manifest(add=(), remove=()):
-    """内部同步manifest。"""
+    """把人工添加 / 删除的文件同步进统一投放清单。
+
+    人工文件用 `kind=manual` 登记，不参与 Mod 自动清理；`.bank` 同时预登记
+    同名 `.rebank` 与 `.src`，等 loader 生成后下一轮再补指纹。
+    """
     try:
         mod_dir = _get_mod_dir()
-        path = os.path.join(mod_dir, MANIFEST_NAME)
-        data = {}
-        if os.path.isfile(path):
-            try:
-                with open(path, "r", encoding="utf-8") as f:
-                    data = json.load(f) or {}
-            except (OSError, ValueError):
-                data = {}
-        names = [str(n) for n in (data.get("manual") or [])]
+        _mod_utils._purge_legacy_state_files(mod_dir)
+        data = _mod_utils._read_manifest(mod_dir)
+        entries = {name: info for name, info in data.items()
+                   if not _mod_utils._is_reserved(name) and isinstance(info, dict)}
+
         for name in add:
-            if name not in names:
-                names.append(name)
+            name = str(name)
+            entries[name] = {
+                "kind": "manual",
+                "source": None,
+                "origin": name,
+                "derived": None,
+                "fingerprint": _mod_utils._stat_key(os.path.join(mod_dir, name)),
+            }
+            if name.lower().endswith(".bank"):
+                stem = os.path.splitext(name)[0]
+                rebank = stem + ".rebank"
+                stamp = rebank + _mod_utils.STAMP_SUFFIX
+                entries[rebank] = {
+                    "kind": "manual", "source": None, "origin": name,
+                    "derived": "rebank",
+                    "fingerprint": _mod_utils._stat_key(os.path.join(mod_dir, rebank)),
+                }
+                entries[stamp] = {
+                    "kind": "manual", "source": None, "origin": name,
+                    "derived": "stamp",
+                    "fingerprint": _mod_utils._stat_key(os.path.join(mod_dir, stamp)),
+                }
+
         for name in remove:
-            if name in names:
-                names.remove(name)
-        data["manual"] = names
-        data.setdefault("package", [])
-        data["version"] = 1
-        tmp = path + ".tmp"
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(data, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, path)
+            name = str(name)
+            entries.pop(name, None)
+            if name.lower().endswith(".bank"):
+                stem = os.path.splitext(name)[0]
+                entries.pop(stem + ".rebank", None)
+                entries.pop(stem + ".rebank" + _mod_utils.STAMP_SUFFIX, None)
+
+        _mod_utils._write_manifest(mod_dir, entries, loader=None)
     except OSError as e:
         print(f"[Mod管理器] 同步 mod 清单失败: {e}")
 

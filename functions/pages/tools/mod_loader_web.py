@@ -18,8 +18,7 @@ from functions.base.window_chrome import (
     window_icon_path,
 )
 
-PROGRESS_FILE = os.path.join(get_mod_root_dir(create=False), "loader_progress.txt")
-THREADS_FILE = os.path.join(get_mod_root_dir(create=False), "loader_threads.txt")
+STATE_FILE = os.path.join(get_mod_root_dir(create=False), "loader_state.json")
 LOG_FILE = os.path.join(get_mod_root_dir(create=False), "log.txt")
 
 ICON_FILE = titlebar_icon_path("yisang")
@@ -57,13 +56,18 @@ def _pid_alive(pid):
     except Exception:
         return True
 
+def _read_state():
+    """内部读取 loader 实时状态。"""
+    try:
+        with open(STATE_FILE, "r", encoding="utf-8") as f:
+            data = json.load(f)
+        return data if isinstance(data, dict) else {}
+    except (OSError, ValueError):
+        return {}
+
 def _read_progress_raw():
     """内部读取进度raw。"""
-    try:
-        with open(PROGRESS_FILE, "r", encoding="utf-8") as f:
-            return f.read().strip()
-    except OSError:
-        return ""
+    return str(_read_state().get("progress") or "").strip()
 
 def _parse_progress(raw: str):
     """内部解析进度。"""
@@ -83,11 +87,7 @@ def _parse_progress(raw: str):
 
 def _read_threads():
     """内部读取threads。"""
-    try:
-        with open(THREADS_FILE, "r", encoding="utf-8") as f:
-            data = json.load(f)
-    except (OSError, ValueError):
-        return []
+    data = _read_state().get("threads")
     if not isinstance(data, dict):
         return []
     out = []

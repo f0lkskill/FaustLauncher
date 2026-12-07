@@ -26,10 +26,14 @@ def _loader_paths() -> tuple:
 
 
 def _read_progress(pkg: Path) -> str:
+    """从 loader_state.json 读取进度字段；缺失或损坏时返回空串。"""
     try:
-        return (pkg / core.PROGRESS_NAME).read_text(encoding="utf-8").strip()
-    except OSError:
+        data = json.loads((pkg / core.STATE_NAME).read_text(encoding="utf-8"))
+    except (OSError, ValueError):
         return ""
+    if not isinstance(data, dict):
+        return ""
+    return str(data.get("progress") or "").strip()
 
 
 def _parse_progress(raw: str) -> tuple:
@@ -300,14 +304,13 @@ def run_worker(package_dir, debug: bool = False) -> int:
         core.append_worker_log(name, "已有 worker 在运行 (pid=%d), 退出" % current_pid)
         return 1
 
-    try:
-        (pkg / core.PROGRESS_NAME).unlink()
-    except OSError:
-        pass
-    try:
-        (pkg / core.THREADS_NAME).unlink()
-    except OSError:
-        pass
+    # 兜底清理旧版分散状态文件与本次运行的状态
+    for _name in (core.STATE_NAME, "loader_progress.txt", "loader_threads.txt",
+                  "single_mods.json"):
+        try:
+            (pkg / _name).unlink()
+        except OSError:
+            pass
 
     core.write_job(
         name,
