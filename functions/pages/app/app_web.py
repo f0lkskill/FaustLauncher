@@ -1073,7 +1073,7 @@ def _enter_headless() -> bool:
     _RUNTIME["headless"] = True
     _hide_main_window()
     _stop_tray()
-    print("[Headless] 游戏运行中，启动器进入无头模式（窗口与托盘已隐藏）")
+    print("[Headless] 游戏运行中，启动器进入无头模式。")
     alive = any(
         thread.name == "faust-headless-watch" and thread.is_alive()
         for thread in threading.enumerate())
@@ -1248,6 +1248,24 @@ def _normalize_requires(raw):
     if isinstance(raw, str):
         raw = [raw]
     return [str(x).strip() for x in (raw or []) if str(x).strip()]
+
+
+def _replace_with_retry(src, dst, attempts=6, delay=0.25):
+    """在 Windows 上重试目录替换，给插件线程/杀软释放句柄留一点时间。"""
+    last = None
+    for index in range(attempts):
+        try:
+            os.replace(src, dst)
+            return
+        except OSError as exc:
+            last = exc
+            if getattr(exc, 'winerror', None) not in (5, 32) \
+                    and getattr(exc, 'errno', None) not in (13, 32):
+                raise
+            if index + 1 < attempts:
+                time.sleep(delay)
+    if last is not None:
+        raise last
 
 
 def _is_sharing_violation(exc):
@@ -3035,6 +3053,15 @@ class AppApi:
                     manager = getattr(self.core, 'addon_manager', None)
                     if manager is not None and hasattr(manager, 'unload_addon'):
                         manager.unload_addon(local_dir)
+                        # 插件 on_unload 里可能还有线程在收尾；先等它退出，
+                        # 再停宿主/子进程，避免目录刚被替换又被旧实例重建。
+                        for _ in range(10):
+                            loaded = getattr(manager, 'loaded_modules', {}) or {}
+                            if local_dir not in loaded:
+                                break
+                            time.sleep(0.1)
+                        if local_dir in (getattr(manager, 'loaded_modules', {}) or {}):
+                            manager.unload_addon(local_dir)
                     self._release_addon_dir(local_dir)
                 if kind == 'mod':
                     # 卸载脚本必须在原目录里跑：它可能用 %~dp0/.. 或相对路径
@@ -3053,7 +3080,7 @@ class AppApi:
                     return False
                 merged = False
                 try:
-                    os.replace(dest, backup)
+                    _replace_with_retry(dest, backup)
                 except OSError as exc:
                     if kind == 'addon' and _is_sharing_violation(exc):
                         # 旧目录里的 DLL 正被游戏加载，整目录换不掉。新版本
@@ -3067,10 +3094,10 @@ class AppApi:
                         raise
                 if not merged:
                     try:
-                        os.replace(target, dest)
+                        _replace_with_retry(target, dest)
                     except OSError:
                         try:
-                            os.replace(backup, dest)
+                            _replace_with_retry(backup, dest)
                         except OSError as restore_error:
                             # 回滚也失败时保留备份目录，不要删掉用户唯一的原资源副本。
                             raise OSError(
