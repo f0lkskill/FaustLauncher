@@ -206,6 +206,31 @@ def _purge_rebank_stamps(target_dir: str) -> None:
             _remove_quietly(os.path.join(target_dir, name), "旧版本标记")
 
 
+def _prune_converted_bank_entries(entries: Dict[str, Dict[str, Any]],
+                                  target_dir: str) -> None:
+    """移除“已经被 loader 转成 `.rebank` 并删除”的 `.bank` 条目。
+
+    loader 转换成功后会删掉投放目录里的 `.bank`，清单不应该继续登记一个
+    不存在的文件。只有对应差分已成功构建（`built_from` 与源指纹一致）时才
+    移除，避免把“复制失败、文件丢失”误当成正常转换。
+
+    Args:
+        entries: 清单条目字典，会被原地修改。
+        target_dir: 投放目录。
+    """
+    for name in list(entries):
+        info = entries[name]
+        if (info.get("kind") == "manual" or info.get("derived")
+                or not name.lower().endswith(".bank")):
+            continue
+        if os.path.isfile(os.path.join(target_dir, name)):
+            continue
+        rebank = entries.get(os.path.splitext(name)[0] + ".rebank") or {}
+        if (rebank.get("result") in ("rebank", "same")
+                and rebank.get("built_from") == info.get("fingerprint")):
+            del entries[name]
+
+
 def _remove_quietly(path: str, label: str = "文件") -> None:
     """删除一个文件，失败只打日志、不抛异常。
 
@@ -765,6 +790,10 @@ class ModManager:
                 entry = dict(info)
                 entry["fingerprint"] = _stat_key(path)
                 new_entries.setdefault(name, entry)
+
+        # loader 转换成功后已删掉投放目录里的 .bank：清单不再登记这个不存在的文件
+        _prune_converted_bank_entries(old_entries, target_root)
+        _prune_converted_bank_entries(new_entries, target_root)
 
         # 旧版 .src 若没能迁移成功（源 bank 已变、差分缺失等），统一删除
         _purge_rebank_stamps(target_root)
