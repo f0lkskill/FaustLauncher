@@ -5191,9 +5191,7 @@ def run_web_ui(debug: bool = False):
     if not os.path.exists(HTML_PATH):
         _msgbox("FaustLauncher",
                 f"找不到页面文件:\n{HTML_PATH}\n\n"
-                "这通常说明安装不完整 —— 升级时前端文件没有复制全。\n"
-                "请重新下载完整的安装包, 解压到一个新目录后运行;\n"
-                "不要只替换 FaustLauncher.exe(前端在 _internal 目录里, 必须一起更新)。")
+                "请重新下载完整的安装包。")
         raise SystemExit(1)
 
     from functions.base.log_manager import init_logger

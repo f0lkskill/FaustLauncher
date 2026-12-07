@@ -81,7 +81,7 @@ def run_launcher_mode(debug=False):
     from functions.base.headless_ui import install as _install_headless_ui
     _install_headless_ui()
 
-    print("[LauncherMode] 以 Steam 启动器模式运行（不进入 UI）")
+    print("[LauncherMode] 以 Steam 启动器模式运行")
     try:
         from functions.base.log_manager import init_logger
         init_logger()
