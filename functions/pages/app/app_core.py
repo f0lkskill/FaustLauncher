@@ -8,7 +8,6 @@ from functions.base.settings_manager import get_settings_manager
 from functions.web_update.translation_source import get_translation_dir
 from functions.base.sound_utils import play_sound
 from functions.base.color_scheme import lighten_color as _lighten_color, darken_color as _darken_color
-from rich import print
 import tkinter as tk
 from functions.extension.addon.addon_utils import AddonManager
 from functions.extension.mod.mod_utils import ModManager

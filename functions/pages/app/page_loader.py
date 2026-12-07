@@ -5,7 +5,6 @@ from tkinter import ttk
 from typing import Dict, Callable, Optional, Any
 import traceback
 import threading
-from rich import print
 import os
 import webbrowser
 from functions.base.color_scheme import C, lighten_color
@@ -1020,6 +1019,7 @@ def sync_cloud_resources(obj=None, force_refresh=False, permanent_only=False,
 
             local_addons = {}
             try:
+                assert core is not None
                 for addon in core.addon_manager.get_all_addons():
                     directory = addon['name']
                     info = addon['info']
@@ -1046,12 +1046,14 @@ def sync_cloud_resources(obj=None, force_refresh=False, permanent_only=False,
                 permanent_names.update(required_names())
             except Exception:
                 pass
+            assert resource_api is not None
             for item in resource_api._iter_cloud_addons(cloud_addons):
                 if item.get('permanent'):
                     name = str(item.get('name') or '').strip()
                     if name:
                         permanent_names.add(name)
             try:
+                assert core is not None
                 for addon in core.addon_manager.get_all_addons():
                     info = addon.get('info') or {}
                     if info.get('permanent'):
@@ -1165,7 +1167,7 @@ def sync_cloud_resources(obj=None, force_refresh=False, permanent_only=False,
 
 
 def download_and_launch(obj=None, need_run_game=False, manual=False):
-    """下载andlaunch相关处理。"""
+    """下载和启动相关处理。"""
     from functions.base.game_launcher import GameLauncher
     from functions.web_update.zeroasso_download import main_gui as download_translation, DownloadGUI, download_and_extract_gui
     from functions.web_update.update_resource import check_resource_update

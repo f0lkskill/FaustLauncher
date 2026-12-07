@@ -375,7 +375,6 @@ class FaustLauncherUI:
                                         tags="background")
                 
             except Exception as e:
-                from rich import print
                 print(f"加载背景图片失败: {e}")
                 self.bg_canvas.configure(bg=self.core.bg_color)
         else:
