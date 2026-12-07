@@ -14,11 +14,12 @@
    由 :func:`get_mod_root_dir` 给出。投放时会做**重命名**，统一加上
    `{Mod名}_` 前缀，避免不同 Mod 的同名资源互相覆盖：
    - `<Mod名>_<文件名>`：原样复制的资源；
-   - `.bank` 额外生成一份同名的 `.rebank` 差分包，并用
-     `<名>.rebank.src` 记录源 `bank` 的 MD5（见 `STAMP_SUFFIX`），用于判断
-     「源 bank 没变就跳过重建差分」；
-   - 目录里的 `launcher_manifest.json` 记录「上一轮投放了哪些文件」，
-     下一轮据此找出不再被任何 Mod 引用的陈旧文件并直接删除。
+   - `.bank` 额外生成一份同名的 `.rebank` 差分包；差分包是否还能复用，
+     由清单条目里的 `built_from`（构建时源 bank 的指纹）判断，源 bank 没变
+     且差分仍在就跳过复制与重建；
+   - 目录里的 `launcher_manifest.json` 记录「上一轮投放了哪些文件」以及每个
+     `.rebank` 的来源与构建版本，下一轮据此找出不再被任何 Mod 引用的陈旧
+     文件并直接删除。
 
 本模块的关键约束：**所有清理动作都必须按 `{Mod名}_` 前缀严格匹配**，否则会
 误删别的 Mod 的包。:func:`_target_belongs_to` 就是这条规则的唯一实现。
@@ -75,7 +76,7 @@ LOADER_STATE_NAME = "loader_state.json"
 LEGACY_STATE_FILES = ("single_mods.json", "loader_progress.txt", "loader_threads.txt")
 # 旧版「隔离备份」目录名：机制已移除，仅用于清理历史残留
 _ORPHAN_DIR_NAME = "_orphan"
-# 差分包版本标记的后缀：`<xxx>.rebank.src`，内容为源 bank 的 MD5
+# 旧版差分包版本标记的后缀：`<xxx>.rebank.src`，仅为兼容读取，不再写入
 STAMP_SUFFIX = ".src"
 
 
@@ -151,7 +152,8 @@ def _write_manifest(mod_root: str, entries: Dict[str, Dict[str, Any]],
         mod_root: 投放目录。
         entries: 文件名到条目字典的映射；每个条目含 `kind`（`package` /
             `manual`）、`source`（来源 Mod 名或 None）、`origin`（源文件名）、
-            `derived`（`rebank` / `stamp` / None）与 `fingerprint`。
+            `derived`（`rebank` / None）与 `fingerprint`；`.rebank` 条目还含
+            `built_from`（构建时源 bank 指纹）与 `result`（`rebank` / `same`）。
         loader: loader 已应用状态；None 表示清除该状态，强制下次重新应用。
     """
     try:
@@ -172,7 +174,9 @@ def _write_manifest(mod_root: str, entries: Dict[str, Dict[str, Any]],
 
 
 def _read_stamp(path: str) -> str:
-    """读取差分包版本标记（源 bank 的 MD5）。
+    """读取旧版差分包版本标记（源 bank 的 MD5）。
+
+    仅用于把旧版 `.rebank.src` 迁移成清单里的 `built_from`，新版本不再写入。
 
     Args:
         path: 标记文件路径，形如 `<xxx>.rebank.src`。
@@ -188,18 +192,18 @@ def _read_stamp(path: str) -> str:
         return ""
 
 
-def _write_stamp(path: str, digest: str) -> None:
-    """写入差分包版本标记。
+def _purge_rebank_stamps(target_dir: str) -> None:
+    """删除投放目录里遗留的旧版 `.rebank.src` 版本标记。
+
+    新版本把「源 bank 版本」记录在清单条目的 `built_from` 里，不再需要这些
+    独立标记文件。迁移逻辑会先尝试读取并转换它们，剩下的在这里统一清掉。
 
     Args:
-        path: 标记文件路径（`<xxx>.rebank.src`）。
-        digest: 源 bank 的 MD5，下次加载时比对它来判断 Mod 是否更新。
+        target_dir: 投放目录。
     """
-    try:
-        with open(path, "w", encoding="utf-8") as f:
-            f.write(digest)
-    except OSError as e:
-        print(f"写入版本标记失败 {path}: {e}", flush=True)
+    for name in _listdir_safe(target_dir):
+        if name.lower().endswith(".rebank" + STAMP_SUFFIX):
+            _remove_quietly(os.path.join(target_dir, name), "旧版本标记")
 
 
 def _remove_quietly(path: str, label: str = "文件") -> None:
@@ -269,7 +273,8 @@ def _target_belongs_to(target_name: str, prefix: str) -> bool:
 def _deploy_names(mod_name: str, file_names) -> set:
     """列出某个 Mod 会投放到投放目录的全部文件名（与 load_all_mods 的命名一致）。
 
-    `.bank` 还会派生 `.rebank` 与 `.rebank.src` 两个附属文件，这里一并列出。
+    `.bank` 还会派生一个 `.rebank` 差分包，这里一并列出。旧版 `.rebank.src`
+    标记已废弃，只在卸载时按前缀顺带清理，不再视为本轮投放文件。
 
     Args:
         mod_name: Mod 目录名（投放前缀）。
@@ -286,7 +291,6 @@ def _deploy_names(mod_name: str, file_names) -> set:
         if file_name.lower().endswith('.bank'):
             rebank = f"{mod_name}_{os.path.splitext(file_name)[0]}.rebank"
             names.add(rebank)
-            names.add(rebank + STAMP_SUFFIX)
     return names
 
 
@@ -598,8 +602,9 @@ class ModManager:
         2. 遍历每个 Mod 目录：
            - 若 `settings.enable` 为真且存在 `Installer.bat`，先执行安装脚本；
            - 若为启用状态，把 `file_names` 里的文件复制到投放目录，统一加
-             `{Mod名}_` 前缀；`.bank` 额外生成 `.rebank` 差分包并用 `.src`
-             记录源 MD5（源没变则跳过重建，见 `STAMP_SUFFIX`）；
+             `{Mod名}_` 前缀；`.bank` 额外生成 `.rebank` 差分包，并在清单条目
+             里用 `built_from` 记录构建时的源 bank 指纹（源没变且差分仍在
+             则跳过重建）；
            - 复制该 Mod 的语言文件（:meth:`load_language`）；
            - 若为禁用状态，调用 :meth:`unload_mod` 清掉它投放的包；
         3. 用「旧清单 - 本轮包名 - 仍存在的 Mod 前缀」求出陈旧包并直接删除
@@ -667,37 +672,58 @@ class ModManager:
                         }
 
                         if file_name.lower().endswith('.bank'):
-                            # .bank 除了本体，还要登记同名 .rebank 差分与 .src 标记
+                            # .bank 本体 + 同名 .rebank 差分。差分包是否可复用，
+                            # 看清单里的 built_from（构建时源 bank 的指纹），
+                            # 不再额外写 .rebank.src 标记文件。
                             stem = os.path.splitext(file_name)[0]
                             rebank_name = f"{mod_name}_{stem}.rebank"
                             rebank_path = os.path.join(target_dir, rebank_name)
-                            stamp_path = rebank_path + STAMP_SUFFIX
+                            legacy_stamp = rebank_path + STAMP_SUFFIX
+                            old_rebank = old_entries.get(rebank_name) or {}
+                            built_from = old_rebank.get("built_from")
+                            result = old_rebank.get("result")
+
+                            # 旧版 .src：MD5 对得上就迁移成清单标记，然后删除
+                            if (os.path.isfile(legacy_stamp)
+                                    and os.path.isfile(rebank_path)
+                                    and _read_stamp(legacy_stamp)
+                                    == self._file_md5(source_file)):
+                                built_from = source_key
+                                result = "rebank"
+                            _remove_quietly(legacy_stamp, "旧版本标记")
+
+                            # 复用条件：源 bank 指纹一致，且差分与 result 相符
+                            reusable = built_from == source_key and (
+                                (result == "same" and not os.path.isfile(rebank_path))
+                                or (result != "same"
+                                    and os.path.isfile(rebank_path)))
+                            if reusable:
+                                new_entries[rebank_name] = {
+                                    "kind": "package",
+                                    "source": mod_name,
+                                    "origin": file_name,
+                                    "derived": "rebank",
+                                    "fingerprint": _stat_key(rebank_path),
+                                    "built_from": source_key,
+                                    "result": result,
+                                }
+                                print(f"跳过 {file_name}: 差分已是最新 (源 bank 未变化)")
+                                continue
+
+                            if os.path.isfile(rebank_path):
+                                print(f"检测到 mod 更新: {file_name} 已变化, 重新生成差分")
+                                _remove_quietly(rebank_path, "旧差分")
                             new_entries[rebank_name] = {
                                 "kind": "package",
                                 "source": mod_name,
                                 "origin": file_name,
                                 "derived": "rebank",
-                                "fingerprint": _stat_key(rebank_path),
+                                "fingerprint": None,
+                                "built_from": None,
+                                "result": None,
                             }
-                            new_entries[rebank_name + STAMP_SUFFIX] = {
-                                "kind": "package",
-                                "source": mod_name,
-                                "origin": file_name,
-                                "derived": "stamp",
-                                "fingerprint": _stat_key(stamp_path),
-                            }
-                            src_md5 = self._file_md5(source_file)
-
-                            # 源 bank 没变且差分已存在 -> 无需重建，直接跳过
-                            if os.path.isfile(rebank_path) and _read_stamp(stamp_path) == src_md5:
-                                print(f"跳过 {file_name}: 差分已是最新 (源 bank 未变化)")
-                                continue
-                            if os.path.isfile(rebank_path):
-                                print(f"检测到 mod 更新: {file_name} 已变化, 重新生成差分")
-                                _remove_quietly(rebank_path, "旧差分")
                             os.makedirs(os.path.dirname(target_file), exist_ok=True)
                             shutil.copy2(source_file, target_file)
-                            _write_stamp(stamp_path, src_md5)
                             print(f"复制 Mod 文件: {source_file} -> {target_file}")
                             continue
 
@@ -740,8 +766,11 @@ class ModManager:
                 entry["fingerprint"] = _stat_key(path)
                 new_entries.setdefault(name, entry)
 
-        # 只比较「直接投放文件」：.rebank / .src 由 loader 生成，指纹变化
-        # 不代表 Mod 内容变化，不能因此触发整轮重新应用。
+        # 旧版 .src 若没能迁移成功（源 bank 已变、差分缺失等），统一删除
+        _purge_rebank_stamps(target_root)
+
+        # 只比较「直接投放文件」：.rebank 由 loader 生成，指纹变化不代表
+        # Mod 内容变化，不能因此触发整轮重新应用。
         def _direct_signature(entries):
             return {name: (info.get("kind"), info.get("source"),
                            info.get("origin"), info.get("fingerprint"))
@@ -966,7 +995,7 @@ class ModManager:
            打日志，不阻断后续清理）；
         3. 对每个登记文件名，构造前缀 `{Mod名}_{文件名主干}`，遍历投放目录，
            用 :func:`_target_belongs_to` 找出属于它的文件并删除；
-        4. 删除 `.bank` 时顺带删除对应的 `.rebank` 差分与 `.rebank.src`
+        4. 删除 `.bank` 时顺带删除对应的 `.rebank` 差分与遗留 `.rebank.src`
            版本标记。
 
         注意：这里**不会**还原游戏本体被 Mod 改写的资源，也不会删除 Mod

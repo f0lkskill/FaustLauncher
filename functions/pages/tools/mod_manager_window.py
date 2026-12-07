@@ -46,7 +46,7 @@ def _sync_manifest(add=(), remove=()):
     """把人工添加 / 删除的文件同步进统一投放清单。
 
     人工文件用 `kind=manual` 登记，不参与 Mod 自动清理；`.bank` 同时预登记
-    同名 `.rebank` 与 `.src`，等 loader 生成后下一轮再补指纹。
+    同名 `.rebank`，等 loader 生成后把 `built_from` / `result` 写回去。
     """
     try:
         mod_dir = _get_mod_dir()
@@ -72,12 +72,11 @@ def _sync_manifest(add=(), remove=()):
                     "kind": "manual", "source": None, "origin": name,
                     "derived": "rebank",
                     "fingerprint": _mod_utils._stat_key(os.path.join(mod_dir, rebank)),
+                    "built_from": None,
+                    "result": None,
                 }
-                entries[stamp] = {
-                    "kind": "manual", "source": None, "origin": name,
-                    "derived": "stamp",
-                    "fingerprint": _mod_utils._stat_key(os.path.join(mod_dir, stamp)),
-                }
+                # 旧版标记文件由启动/清理逻辑兜底删除，清单里不再登记
+                entries.pop(stamp, None)
 
         for name in remove:
             name = str(name)
