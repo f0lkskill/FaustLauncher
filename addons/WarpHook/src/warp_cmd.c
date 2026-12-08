@@ -1743,6 +1743,75 @@ int warp_cmd_array_set_ref(int slot, const char *barrier_name)
     return WARP_CMD_RES_OK;
 }
 
+/* ---- v28：对象指针/类名校验 ---- */
+
+static int warp_readable_ptr(const void *p, size_t size)
+{
+    MEMORY_BASIC_INFORMATION mbi;
+    if (!p || size == 0)
+        return 0;
+    if (VirtualQuery(p, &mbi, sizeof(mbi)) != sizeof(mbi))
+        return 0;
+    if (mbi.State != MEM_COMMIT)
+        return 0;
+    if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))
+        return 0;
+    return 1;
+}
+
+int warp_cmd_object_valid(int slot, const char *expected_class)
+{
+    void *obj, *klass;
+    int valid = 0;
+    int depth;
+
+    if (!g_hdr || slot < 0 || slot >= WARP_OBJECT_COUNT)
+        return WARP_CMD_RES_BAD_SLOT;
+    obj = warp_slot_get(slot);
+    if (obj && warp_readable_ptr(obj, 8)) {
+        klass = *(void **)obj;
+        if (klass && warp_readable_ptr(klass, 0x20)) {
+            valid = 1;
+            if (expected_class && expected_class[0] && g_ic.class_get_name) {
+                valid = 0;
+                for (depth = 0; klass && depth < 32; depth++) {
+                    const char *name = g_ic.class_get_name(klass);
+                    if (name && strcmp(name, expected_class) == 0) {
+                        valid = 1;
+                        break;
+                    }
+                    if (!g_ic.class_get_parent)
+                        break;
+                    klass = g_ic.class_get_parent(klass);
+                }
+            }
+        }
+    }
+    g_hdr->vars[6] = valid;
+    warp_log("object_valid: checked", valid);
+    return WARP_CMD_RES_OK;
+}
+
+int warp_cmd_object_class(int slot)
+{
+    void *obj, *klass;
+    const char *name;
+
+    if (!g_hdr || slot < 0 || slot >= WARP_OBJECT_COUNT)
+        return WARP_CMD_RES_BAD_SLOT;
+    obj = warp_slot_get(slot);
+    if (!obj || !warp_readable_ptr(obj, 8))
+        return WARP_CMD_RES_FAIL;
+    klass = *(void **)obj;
+    if (!klass || !warp_readable_ptr(klass, 0x20) || !g_ic.class_get_name)
+        return WARP_CMD_RES_FAIL;
+    name = g_ic.class_get_name(klass);
+    if (!name)
+        return WARP_CMD_RES_FAIL;
+    lstrcpynA(g_hdr->cmd_text, name, WARP_CMD_TEXT_LEN);
+    return WARP_CMD_RES_OK;
+}
+
 /* ---- v28：通用 BATCH 执行器 ----
  * Python 写 batch.bin，宿主在主线程一次执行，减少命令往返。
  * 指令只包含字段/容器/字典/字符串等通用对象操作，不含场景语义。
@@ -3129,6 +3198,12 @@ void warp_pump_commands(void)
         break;
     case WARP_CMD_ARRAY_SET_REF:
         rc = warp_cmd_array_set_ref(WARP_CMD_SLOT(type), g_hdr->cmd_text);
+        break;
+    case WARP_CMD_OBJECT_VALID:
+        rc = warp_cmd_object_valid(WARP_CMD_SLOT(type), g_hdr->cmd_text);
+        break;
+    case WARP_CMD_OBJECT_CLASS:
+        rc = warp_cmd_object_class(WARP_CMD_SLOT(type));
         break;
     case WARP_CMD_MAKE:
     case WARP_CMD_CALL:

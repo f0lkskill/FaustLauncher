@@ -147,6 +147,8 @@ CMD_DICT_GET = 33        # Dictionary 字符串键取值
 CMD_BATCH = 34           # 主线程批量执行通用对象操作
 CMD_MAKE_ARRAY = 35      # 按元素类名+长度创建托管数组
 CMD_ARRAY_SET_REF = 36   # 写数组引用元素（带 GC 写屏障）
+CMD_OBJECT_VALID = 37    # 校验对象槽有效且类名匹配
+CMD_OBJECT_CLASS = 38    # 读对象运行时类名
 
 BATCH_OP_STRING = 1
 BATCH_OP_FIELD_GET = 2
@@ -2371,6 +2373,11 @@ class Host:
         if block is None:
             return "宿主未注入"
         hdr = block.cfg
+        # 上一局/上一次崩溃可能在 seq==ack 的情况下留下 BUSY 结果；
+        # 这不是在途请求，直接复位，否则所有后续命令都会被永久判忙。
+        if (int(hdr.cmd_seq) == int(hdr.cmd_ack)
+                and int(hdr.cmd_result) == CMD_RES_BUSY):
+            hdr.cmd_result = 0
         idle_deadline = time.monotonic() + float(timeout)
         while (int(hdr.cmd_seq) != int(hdr.cmd_ack) or
                int(hdr.cmd_result) == CMD_RES_BUSY):
@@ -2797,6 +2804,26 @@ class Host:
         return self._command(CMD_ARRAY_SET_REF, barrier, timeout,
                              slot=array_slot,
                              args=(int(index), int(value_slot)))
+
+    def object_valid(self, slot, expected_class="", timeout=3.0):
+        """校验对象槽指针可读且类名（含基类链）匹配；失败返回 False。"""
+        result = self._command(CMD_OBJECT_VALID, str(expected_class), timeout,
+                               slot=slot)
+        if result != "已执行":
+            return False
+        block = self.block()
+        return bool(block and int(block.cfg.vars[6]) == 1)
+
+    def object_class(self, slot, timeout=3.0):
+        """读取对象槽的运行时类名；失败返回 ``None``。"""
+        result = self._command(CMD_OBJECT_CLASS, "", timeout, slot=slot)
+        if result != "已执行":
+            return None
+        block = self.block()
+        if block is None:
+            return None
+        raw = bytes(block.cfg.cmd_text).split(b"\0", 1)[0]
+        return raw.decode("utf-8", "replace") or None
 
     @_command_transaction
     def call(self, method, slot=None, args=(), ret="int32", out_slot=-1,

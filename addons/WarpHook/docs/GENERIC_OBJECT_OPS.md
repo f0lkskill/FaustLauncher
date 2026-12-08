@@ -40,6 +40,8 @@
 | `WARP_CMD_BATCH` | 34 | 主线程批量执行通用对象操作（`batch.bin`） |
 | `WARP_CMD_MAKE_ARRAY` | 35 | 按元素类名 + 长度创建托管数组 |
 | `WARP_CMD_ARRAY_SET_REF` | 36 | 写数组引用元素（带 GC 写屏障） |
+| `WARP_CMD_OBJECT_VALID` | 37 | 校验对象槽指针有效且类名（含基类）匹配 |
+| `WARP_CMD_OBJECT_CLASS` | 38 | 读对象运行时类名 → `cmd_text` |
 
 字段查找沿基类链进行，最多 32 层。
 
@@ -60,6 +62,8 @@ host.run_batch([
 ])
 host.make_array("System.String", 2, 3)
 host.array_set_ref(3, 0, string_slot)
+host.object_valid(slot, "SinActionModel")     # 指针可读 + 类名/基类匹配
+host.object_class(slot)                       # 运行时类名
 ```
 
 - `field_get_raw` 返回原始 64 位值：引用字段是对象指针，值类型是低 64 位；
