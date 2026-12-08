@@ -144,6 +144,16 @@ CMD_FIELD_SET_REF = 30   # 按名写引用字段（值为对象指针）
 CMD_CONTAINER_LEN = 31   # List/Array/Dictionary 长度
 CMD_CONTAINER_GET = 32   # List/Array 下标取引用
 CMD_DICT_GET = 33        # Dictionary 字符串键取值
+CMD_BATCH = 34           # 主线程批量执行通用对象操作
+
+BATCH_OP_STRING = 1
+BATCH_OP_FIELD_GET = 2
+BATCH_OP_FIELD_SET_REF = 3
+BATCH_OP_FIELD_SET_RAW = 4
+BATCH_OP_CONTAINER_LEN = 5
+BATCH_OP_CONTAINER_GET = 6
+BATCH_OP_DICT_GET = 7
+BATCH_OP_LOAD_OFFSET = 8
 CMD_LOAD_FIELD = 19  # 沿逗号分隔的对象字段偏移链加载引用到 out_slot
 
 # CALL 的返回值形状（retkind 打进 cmd_type 12-15 位）
@@ -2745,6 +2755,27 @@ class Host:
                                args=(int(stride), int(value_off),
                                      int(out_slot)))
         return result == "已执行"
+
+    def run_batch(self, records, timeout=15.0):
+        """执行一串通用对象操作。
+
+        每条记录：``(op, a, b, c, d, text)``，op 取 ``BATCH_OP_*``。
+        文件格式与 C 侧 ``WARP_BATCH_REC`` 一致（小端、固定 268 字节/条）。
+        """
+        chunks = []
+        for rec in records:
+            op, a, b, c, d, text = (list(rec) + [0, 0, 0, 0, "", ""])[:6]
+            tb = str(text or "").encode("utf-8")[:247]
+            tb = tb + b"\0"
+            if len(tb) < 248:
+                tb = tb + b"\0" * (248 - len(tb))
+            chunks.append(struct.pack("<HHIIII", int(op), 0, int(a), int(b),
+                                      int(c), int(d)) + tb)
+        path = os.path.join(_warp_dir(), "batch.bin")
+        with open(path, "wb") as fh:
+            fh.write(struct.pack("<III", 0x54414257, 1, len(chunks)))
+            fh.write(b"".join(chunks))
+        return self._command(CMD_BATCH, "", timeout)
 
     @_command_transaction
     def call(self, method, slot=None, args=(), ret="int32", out_slot=-1,

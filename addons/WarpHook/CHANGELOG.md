@@ -7,6 +7,7 @@
 - 新增 `CONTAINER_LEN`（31）：List / Array / Dictionary 通用长度。
 - 新增 `CONTAINER_GET`（32）：List / Array 按下标取引用。
 - 新增 `DICT_GET`（33）：Dictionary<string,T> 按字符串键取值。
+- 新增 `BATCH`（34）：主线程一次执行串行通用对象操作（字段/容器/字典/字符串/按偏移加载），减少命令往返。
 - il2cpp 导出表 24 → 32，新增字段偏移/名称/类型/读写、类字段枚举、对象类、类名等 8 个导出。
 - 共享内存布局随导出表扩大 512 字节，协议版本 v27 → v28，插件版本 1.0.7，DLL 文件名 `WarpHost_1.0.7.dll`。
 - 本层只提供通用对象操作，不包含任何 battle / turn / skill / plan 等场景语义；场景插件通过类名+字段名描述自己的数据。

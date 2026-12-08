@@ -37,6 +37,7 @@
 | `WARP_CMD_CONTAINER_LEN` | 31 | List / Array / Dictionary 长度 → `vars[6]` |
 | `WARP_CMD_CONTAINER_GET` | 32 | List / Array 按下标取引用 → `out_slot` |
 | `WARP_CMD_DICT_GET` | 33 | Dictionary 按字符串键取值 → `out_slot` |
+| `WARP_CMD_BATCH` | 34 | 主线程批量执行通用对象操作（`batch.bin`） |
 
 字段查找沿基类链进行，最多 32 层。
 
@@ -50,11 +51,33 @@ host.field_set_ref(obj_slot, "TextDataSet", "_uiList", ptr)
 host.container_len(obj_slot)                       # List/Array/Dictionary
 host.container_get(list_slot, 0, out_slot)         # List/Array 下标
 host.dict_get(dict_slot, "key", out_slot)          # Dictionary<string,T>
+host.run_batch([
+    (host.BATCH_OP_FIELD_GET, 20, 1, 0, 0, "TextDataSet::_uiList"),
+    (host.BATCH_OP_LOAD_OFFSET, 1, 0x10, 2, 0, ""),
+    (host.BATCH_OP_DICT_GET, 2, 3, 24, 16, "mainui_main_button0"),
+])
 ```
 
 - `field_get_raw` 返回原始 64 位值：引用字段是对象指针，值类型是低 64 位；
 - `field_set_raw` 用于值类型；
 - `field_set_ref` 用于引用字段（`il2cpp_field_set_value` 对引用类型接收对象指针本身，而不是指向指针的缓冲区）。
+
+## BATCH 指令
+
+`batch.bin` 每条记录 268 字节：`u16 op / u16 flags / u32 a,b,c,d / char text[248]`。
+
+| op | 名称 | 参数 |
+| --- | --- | --- |
+| 1 | `BATCH_OP_STRING` | `a=out_slot`，`text=字符串` |
+| 2 | `BATCH_OP_FIELD_GET` | `a=对象槽`，`b=out_slot`，`text=类名::字段名` |
+| 3 | `BATCH_OP_FIELD_SET_REF` | `a=对象槽`，`b=值槽`，`text=类名::字段名` |
+| 4 | `BATCH_OP_FIELD_SET_RAW` | `a=对象槽`，`b=值槽（8 字节）` |
+| 5 | `BATCH_OP_CONTAINER_LEN` | `a=容器槽`，`b=out_slot` |
+| 6 | `BATCH_OP_CONTAINER_GET` | `a=容器槽`，`b=index`，`c=out_slot` |
+| 7 | `BATCH_OP_DICT_GET` | `a=字典槽`，`b=out_slot`，`c=stride`，`d=value_off`，`text=key` |
+| 8 | `BATCH_OP_LOAD_OFFSET` | `a=对象槽`，`b=偏移`，`c=out_slot` |
+
+`LOAD_OFFSET` 用于泛型容器等无法按类名解析的字段（例如 `JsonDataList<T>._dic` 在 0x10）。
 
 ## 已验证
 
@@ -74,6 +97,7 @@ host.dict_get(dict_slot, "key", out_slot)          # Dictionary<string,T>
 - `dict_get("mainui_main_button0")` 命中，内容 `玻璃窗`
 - `SkillList` 字典长度 4576，`dict_get("1010101")` 命中
 - 技能 `levelList` 长度 3，`container_get(0)` 后读到技能名 `偏折`
+- BATCH 单次执行 11 条：`button0 = 玻璃窗`、`levelList = 3`、技能名 `偏折`
 
 ## 后续
 

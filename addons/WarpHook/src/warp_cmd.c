@@ -1651,6 +1651,206 @@ int warp_cmd_dict_get(int slot, int out_slot, const char *key)
     return WARP_CMD_RES_OK;
 }
 
+/* ---- v28：通用 BATCH 执行器 ----
+ * Python 写 batch.bin，宿主在主线程一次执行，减少命令往返。
+ * 指令只包含字段/容器/字典/字符串等通用对象操作，不含场景语义。
+ */
+#define WARP_BATCH_MAGIC 0x54414257u   /* "WBAT" */
+#define WARP_BATCH_OP_STRING       1
+#define WARP_BATCH_OP_FIELD_GET    2
+#define WARP_BATCH_OP_FIELD_SET_REF 3
+#define WARP_BATCH_OP_FIELD_SET_RAW 4
+#define WARP_BATCH_OP_CONTAINER_LEN 5
+#define WARP_BATCH_OP_CONTAINER_GET 6
+#define WARP_BATCH_OP_DICT_GET     7
+#define WARP_BATCH_OP_LOAD_OFFSET  8
+
+#pragma pack(push, 1)
+typedef struct _WARP_BATCH_REC {
+    uint16_t op;
+    uint16_t flags;
+    uint32_t a, b, c, d;
+    char text[248];
+} WARP_BATCH_REC;
+#pragma pack(pop)
+
+int warp_cmd_batch(void)
+{
+    wchar_t path[512];
+    DWORD size = 0;
+    unsigned char *buf;
+    uint32_t count, i;
+    WARP_BATCH_REC *recs;
+    int done = 0, failed = 0;
+    char tbuf[128];
+
+    if (!warp_addon_path(L"batch.bin", path,
+                         (DWORD)(sizeof(path) / sizeof(path[0])))) {
+        warp_log("batch: 找不到 batch.bin 路径", 0);
+        return WARP_CMD_RES_FAIL;
+    }
+    buf = (unsigned char *)warp_read_file(path, &size);
+    if (!buf) {
+        warp_log("batch: 读取 batch.bin 失败", 0);
+        return WARP_CMD_RES_FAIL;
+    }
+    if (size < 12 || *(uint32_t *)buf != WARP_BATCH_MAGIC ||
+        *(uint32_t *)(buf + 4) != 1u) {
+        warp_log("batch: 头部不匹配", 0);
+        free(buf);
+        return WARP_CMD_RES_FAIL;
+    }
+    count = *(uint32_t *)(buf + 8);
+    if (size < 12 + (size_t)count * sizeof(WARP_BATCH_REC)) {
+        warp_log("batch: 指令长度不匹配", 0);
+        free(buf);
+        return WARP_CMD_RES_FAIL;
+    }
+    recs = (WARP_BATCH_REC *)(buf + 12);
+    for (i = 0; i < count; i++) {
+        WARP_BATCH_REC *r = &recs[i];
+        int ok = 1;
+        recs[i].text[sizeof(recs[i].text) - 1] = '\0';
+        switch (r->op) {
+        case WARP_BATCH_OP_STRING: {
+            void *str;
+            if (!g_ic.string_new || r->a >= WARP_OBJECT_COUNT) { ok = 0; break; }
+            str = g_ic.string_new(r->text);
+            if (!str) { ok = 0; break; }
+            warp_root_string(str);
+            warp_slot_put((int)r->a, str, 0);
+            break;
+        }
+        case WARP_BATCH_OP_FIELD_GET:
+        case WARP_BATCH_OP_FIELD_SET_REF:
+        case WARP_BATCH_OP_FIELD_SET_RAW: {
+            void *obj = warp_slot_get((int)r->a);
+            void *field = warp_resolve_instance_field(r->text);
+            if (!obj || !field) { ok = 0; break; }
+            if (r->op == WARP_BATCH_OP_FIELD_GET) {
+                unsigned char val[16];
+                uint64_t raw = 0;
+                if (!g_ic.field_get_value || r->b >= WARP_OBJECT_COUNT) { ok = 0; break; }
+                memset(val, 0, sizeof(val));
+                g_ic.field_get_value(obj, field, val);
+                memcpy(&raw, val, sizeof(raw));
+                warp_slot_put((int)r->b, (void *)(uintptr_t)raw, 0);
+            } else if (r->op == WARP_BATCH_OP_FIELD_SET_REF) {
+                uint64_t value = (uint64_t)(uintptr_t)warp_slot_get((int)r->b);
+                if (!g_ic.field_set_value) { ok = 0; break; }
+                g_ic.field_set_value(obj, field, (void *)(uintptr_t)value);
+            } else {
+                unsigned char val[16];
+                uint64_t value = (uint64_t)(uintptr_t)warp_slot_get((int)r->b);
+                if (!g_ic.field_set_value) { ok = 0; break; }
+                memset(val, 0, sizeof(val));
+                memcpy(val, &value, sizeof(value));
+                g_ic.field_set_value(obj, field, val);
+            }
+            break;
+        }
+        case WARP_BATCH_OP_CONTAINER_LEN: {
+            void *obj = warp_slot_get((int)r->a);
+            const char *name;
+            int n = -1;
+            if (!obj) { ok = 0; break; }
+            name = warp_object_class_name(obj);
+            if (!name) { ok = 0; break; }
+            if (strstr(name, "Dictionary")) {
+                int total = *(int *)((char *)obj + 0x20);
+                int free_count = *(int *)((char *)obj + 0x28);
+                if (total >= 0 && free_count >= 0 && free_count <= total)
+                    n = total - free_count;
+            } else {
+                n = *(int *)((char *)obj + 0x18);
+            }
+            if (n < 0 || r->b >= WARP_OBJECT_COUNT) { ok = 0; break; }
+            warp_slot_put((int)r->b, (void *)(uintptr_t)n, 0);
+            break;
+        }
+        case WARP_BATCH_OP_CONTAINER_GET: {
+            void *obj = warp_slot_get((int)r->a);
+            const char *name;
+            void *value = NULL;
+            int index = (int)r->b;
+            if (!obj || r->c >= WARP_OBJECT_COUNT) { ok = 0; break; }
+            name = warp_object_class_name(obj);
+            if (!name) { ok = 0; break; }
+            if (strstr(name, "List")) {
+                void *items = *(void **)((char *)obj + 0x10);
+                int n = *(int *)((char *)obj + 0x18);
+                if (items && index >= 0 && index < n)
+                    value = *(void **)((char *)items + 0x20 + (size_t)index * 8);
+            } else {
+                int n = *(int *)((char *)obj + 0x18);
+                if (index >= 0 && index < n)
+                    value = *(void **)((char *)obj + 0x20 + (size_t)index * 8);
+            }
+            if (!value) { ok = 0; break; }
+            warp_slot_put((int)r->c, value, 0);
+            break;
+        }
+        case WARP_BATCH_OP_DICT_GET: {
+            void *obj = warp_slot_get((int)r->a);
+            const char *name;
+            wchar_t wide[256];
+            int wlen, n, stride = (int)r->c, value_off = (int)r->d;
+            void *entries, *value = NULL;
+            if (!obj) { ok = 0; break; }
+            name = warp_object_class_name(obj);
+            if (!name || !strstr(name, "Dictionary")) { ok = 0; break; }
+            wlen = MultiByteToWideChar(CP_UTF8, 0, r->text, -1, wide, 256);
+            if (wlen <= 0) { ok = 0; break; }
+            wlen -= 1;
+            if (stride <= 0) stride = 24;
+            if (value_off <= 0) value_off = 16;
+            entries = *(void **)((char *)obj + 0x18);
+            n = *(int *)((char *)obj + 0x20);
+            if (!entries || n <= 0 || n > 1000000 || r->b >= WARP_OBJECT_COUNT) {
+                ok = 0;
+                break;
+            }
+            for (int j = 0; j < n; j++) {
+                char *entry = (char *)entries + 0x20 + (size_t)j * stride;
+                int hash = *(int *)entry;
+                void *key_str;
+                if (hash < 0)
+                    continue;
+                key_str = *(void **)(entry + (value_off >= 16 ? value_off - 8 : 8));
+                if (!warp_il2cpp_string_equals_utf8(key_str, wide, wlen))
+                    continue;
+                value = *(void **)(entry + value_off);
+                break;
+            }
+            if (!value) { ok = 0; break; }
+            warp_slot_put((int)r->b, value, 0);
+            break;
+        }
+        case WARP_BATCH_OP_LOAD_OFFSET: {
+            void *obj = warp_slot_get((int)r->a);
+            uint64_t raw = 0;
+            if (!obj || r->c >= WARP_OBJECT_COUNT) { ok = 0; break; }
+            memcpy(&raw, (char *)obj + (uint32_t)r->b, sizeof(raw));
+            warp_slot_put((int)r->c, (void *)(uintptr_t)raw, 0);
+            break;
+        }
+        default:
+            ok = 0;
+            break;
+        }
+        if (ok)
+            done++;
+        else
+            failed++;
+    }
+    free(buf);
+    if (g_hdr)
+        g_hdr->vars[6] = failed;
+    snprintf(tbuf, sizeof(tbuf), "batch: 完成 %d / 失败 %d", done, failed);
+    warp_log(tbuf, 0);
+    return failed == 0 ? WARP_CMD_RES_OK : WARP_CMD_RES_FAIL;
+}
+
 /* v0.9.24b：静态字段读。text = "类名::字段名"，值落 out_slot（引用类型）。
  *
  * 为什么要它：get_Instance 这类泛型基类方法（SingletonBehavior`1）的
@@ -2814,6 +3014,9 @@ void warp_pump_commands(void)
     case WARP_CMD_DICT_GET:
         rc = warp_cmd_dict_get(WARP_CMD_SLOT(type), (int)g_hdr->vars[2],
                                g_hdr->cmd_text);
+        break;
+    case WARP_CMD_BATCH:
+        rc = warp_cmd_batch();
         break;
     case WARP_CMD_MAKE:
     case WARP_CMD_CALL:

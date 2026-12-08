@@ -171,6 +171,7 @@
 #define WARP_CMD_CONTAINER_LEN 31  /* List/Array/Dictionary 长度 → vars[6] */
 #define WARP_CMD_CONTAINER_GET 32  /* List/Array 按下标取引用 → out_slot */
 #define WARP_CMD_DICT_GET 33       /* Dictionary 按字符串键取值 → out_slot */
+#define WARP_CMD_BATCH 34          /* 主线程批量执行通用对象操作（batch.bin） */
 
 #define WARP_CMD_CODE(t)    ((t) & 0xFF)
 #define WARP_CMD_ARGC(t)    (((t) >> 8) & 0xF)
