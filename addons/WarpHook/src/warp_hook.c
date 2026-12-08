@@ -59,6 +59,22 @@ int warp_slot_row_next(int slot, int row)
         }                                                               \
     } while (0)
 
+/* v27：按 textmap.bin 持续改写第一个字符串参数（TMP set_text / SetText）。
+ * 只挂在有 a1 的 thunk 上（N>=1），页面重渲染也不会退回旧语言。 */
+#define WARP_TEXTMAP(k, v)                                              \
+    do {                                                                \
+        int tm_;                                                        \
+        for (tm_ = warp_slot_row_first(slot_n_); tm_ >= 0;              \
+             tm_ = warp_slot_row_next(slot_n_, tm_)) {                  \
+            WARP_HOOK *th_ = warp_hook_at(tm_);                         \
+            if (th_ && (th_->flags & WARP_HF_TEXT_MAP)) {               \
+                void *mapped_ = warp_textmap_lookup(v);                 \
+                if (mapped_) v = mapped_;                               \
+                break;                                                  \
+            }                                                           \
+        }                                                               \
+    } while (0)
+
 /* 按整数参数值做条件改写：argN_old != 0 且参数当前值相等时改成 argN_new。
  * 目前只给 6 参构造用（HttpEnterStageBattleCommand..ctor 的 sub/node/stage）。 */
 #define WARP_ARG_REWRITE(a, v)                                          \
@@ -255,32 +271,32 @@ int warp_slot_row_next(int slot, int row)
     (NULL, NULL, NULL, NULL, NULL, NULL), (self, mi), (void)slot_n_;)
 #define WARP_THUNK_1(n) WARP_THUNK_DEF(1, n, (void *self, void *a1, void *mi), \
     (a1, NULL, NULL, NULL, NULL, NULL), (self, a1, mi), \
-    WARP_RW(1, a1);)
+    WARP_RW(1, a1); WARP_TEXTMAP(1, a1);)
 #define WARP_THUNK_2(n) WARP_THUNK_DEF(2, n, (void *self, void *a1, void *a2, void *mi), \
     (a1, a2, NULL, NULL, NULL, NULL), (self, a1, a2, mi), \
-    WARP_RW(1, a1); WARP_RW(2, a2);)
+    WARP_RW(1, a1); WARP_TEXTMAP(1, a1); WARP_RW(2, a2);)
 #define WARP_THUNK_3(n) WARP_THUNK_DEF(3, n, (void *self, void *a1, void *a2, void *a3, void *mi), \
     (a1, a2, a3, NULL, NULL, NULL), (self, a1, a2, a3, mi), \
-    WARP_RW(1, a1); WARP_RW(2, a2); WARP_RW(3, a3);)
+    WARP_RW(1, a1); WARP_TEXTMAP(1, a1); WARP_RW(2, a2); WARP_RW(3, a3);)
 #define WARP_THUNK_4(n) WARP_THUNK_DEF(4, n, (void *self, void *a1, void *a2, void *a3, void *a4, void *mi), \
     (a1, a2, a3, a4, NULL, NULL), (self, a1, a2, a3, a4, mi), \
-    WARP_RW(1, a1); WARP_RW(2, a2); WARP_RW(3, a3); WARP_RW(4, a4);)
+    WARP_RW(1, a1); WARP_TEXTMAP(1, a1); WARP_RW(2, a2); WARP_RW(3, a3); WARP_RW(4, a4);)
 #define WARP_THUNK_5(n) WARP_THUNK_DEF(5, n, (void *self, void *a1, void *a2, void *a3, void *a4, void *a5, void *mi), \
     (a1, a2, a3, a4, a5, NULL), (self, a1, a2, a3, a4, a5, mi), \
-    WARP_RW(1, a1); WARP_RW(2, a2); WARP_RW(3, a3); WARP_RW(4, a4); WARP_RW(5, a5);)
+    WARP_RW(1, a1); WARP_TEXTMAP(1, a1); WARP_RW(2, a2); WARP_RW(3, a3); WARP_RW(4, a4); WARP_RW(5, a5);)
 #define WARP_THUNK_6(n) WARP_THUNK_DEF(6, n, (void *self, void *a1, void *a2, void *a3, void *a4, void *a5, void *a6, void *mi), \
     (a1, a2, a3, a4, a5, a6), (self, a1, a2, a3, a4, a5, a6, mi), \
-    WARP_RW(1, a1); WARP_RW(2, a2); WARP_RW(3, a3); WARP_RW(4, a4); WARP_RW(5, a5); WARP_RW(6, a6); \
+    WARP_RW(1, a1); WARP_TEXTMAP(1, a1); WARP_RW(2, a2); WARP_RW(3, a3); WARP_RW(4, a4); WARP_RW(5, a5); WARP_RW(6, a6); \
     WARP_ARG_REWRITE(2, a2); WARP_ARG_REWRITE(3, a3); WARP_ARG_REWRITE(4, a4);)
 #define WARP_THUNK_7(n) WARP_THUNK_DEF(7, n, (void *self, void *a1, void *a2, void *a3, void *a4, void *a5, void *a6, void *a7, void *mi), \
     (a1, a2, a3, a4, a5, a6), (self, a1, a2, a3, a4, a5, a6, a7, mi), \
-    WARP_RW(1, a1); WARP_RW(2, a2); WARP_RW(3, a3); WARP_RW(4, a4); WARP_RW(5, a5); WARP_RW(6, a6); WARP_RW(7, a7);)
+    WARP_RW(1, a1); WARP_TEXTMAP(1, a1); WARP_RW(2, a2); WARP_RW(3, a3); WARP_RW(4, a4); WARP_RW(5, a5); WARP_RW(6, a6); WARP_RW(7, a7);)
 #define WARP_THUNK_8(n) WARP_THUNK_DEF(8, n, (void *self, void *a1, void *a2, void *a3, void *a4, void *a5, void *a6, void *a7, void *a8, void *mi), \
     (a1, a2, a3, a4, a5, a6), (self, a1, a2, a3, a4, a5, a6, a7, a8, mi), \
-    WARP_RW(1, a1); WARP_RW(2, a2); WARP_RW(3, a3); WARP_RW(4, a4); WARP_RW(5, a5); WARP_RW(6, a6); WARP_RW(7, a7); WARP_RW(8, a8);)
+    WARP_RW(1, a1); WARP_TEXTMAP(1, a1); WARP_RW(2, a2); WARP_RW(3, a3); WARP_RW(4, a4); WARP_RW(5, a5); WARP_RW(6, a6); WARP_RW(7, a7); WARP_RW(8, a8);)
 #define WARP_THUNK_9(n) WARP_THUNK_DEF(9, n, (void *self, void *a1, void *a2, void *a3, void *a4, void *a5, void *a6, void *a7, void *a8, void *a9, void *mi), \
     (a1, a2, a3, a4, a5, a6), (self, a1, a2, a3, a4, a5, a6, a7, a8, a9, mi), \
-    WARP_RW(1, a1); WARP_RW(2, a2); WARP_RW(3, a3); WARP_RW(4, a4); WARP_RW(5, a5); WARP_RW(6, a6); WARP_RW(7, a7); WARP_RW(8, a8); WARP_RW(9, a9);)
+    WARP_RW(1, a1); WARP_TEXTMAP(1, a1); WARP_RW(2, a2); WARP_RW(3, a3); WARP_RW(4, a4); WARP_RW(5, a5); WARP_RW(6, a6); WARP_RW(7, a7); WARP_RW(8, a8); WARP_RW(9, a9);)
 
 /* thunk 表（argc 0..9 × WARP_MAX_HOOKS 槽）体积大且机械，交给脚本生成。 */
 #include "warp_thunks.inc"

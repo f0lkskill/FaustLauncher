@@ -59,7 +59,11 @@
 /* 数值转字符串（构建戳用）：warp_log("proto v" WARP_STR(WARP_VERSION)) */
 #define WARP_STR_(x)      #x
 #define WARP_STR(x)       WARP_STR_(x)
-#define WARP_VERSION      26                /* v26：新增游戏内外绘声明区（多面板）。
+#define WARP_VERSION      27                /* v27：UI 本地化热重载。
+                                             * APPLY_UI_LANG(23) 把目标语言文本写回
+                                             * TextDataSet._uiList，REFRESH_UI(24) 让
+                                             * 所有 UITextDataLoader 重跑 SetText。
+                                             * v26：新增游戏内外绘声明区（多面板）。
                                              * v25：逐钩子 path_scale 读写统计。
                                              * v24：新增静态 bool 写入与字段引用链命令。
                                              * v23：文案池 256→384 槽，主/辅段各 192 槽。
@@ -154,6 +158,11 @@
 
 #define WARP_CMD_STATIC_SET_INT 20 /* write static int32 field, vars[0]=value */
 #define WARP_CMD_STATIC_SET_REF 21 /* write static reference from object slot */
+#define WARP_CMD_SET_TEXT 22       /* main thread: TMP_Text.set_text(slot, cmd_text) */
+#define WARP_CMD_APPLY_UI_LANG 23  /* main thread: 读取 uilang.bin → TextDataSet._uiList */
+#define WARP_CMD_REFRESH_UI 24     /* main thread: 所有 UITextDataLoader.SetText() */
+#define WARP_CMD_LOAD_TEXTMAP 25   /* main thread: 读取 textmap.bin（旧文本→新文本） */
+#define WARP_CMD_APPLY_DATA 26     /* main thread: 按 datatext.bin 改写本地化数据字段 */
 
 #define WARP_CMD_CODE(t)    ((t) & 0xFF)
 #define WARP_CMD_ARGC(t)    (((t) >> 8) & 0xF)
@@ -303,7 +312,7 @@
 
 /* 外绘标题显示的宿主版本，必须与 addon_info.json 的 version 一致；
  * test_protocol_layout.py 会做回归校验。 */
-#define WARP_HOOK_VERSION_TEXT   "1.0.5"
+#define WARP_HOOK_VERSION_TEXT   "1.0.6"
 #define WARP_OVERLAY_MAX_PANELS  8
 #define WARP_OVERLAY_MAX_ROWS    128
 #define WARP_OVERLAY_TITLE_LEN   64
@@ -456,6 +465,9 @@ typedef struct _WARP_REWRITE {
  * 用于运行时改序列化字段（如 OnBattleCamZoomClip.template.zoomInfo.size），
  * 链写在 reads[0]，倍率在 ret_slot（百分比）。不 block、不碰资源文件。 */
 #define WARP_HF_PATH_SCALE 0x800
+/* v27：命中时把第 1 个字符串参数按 textmap.bin（旧文本→目标文本）替换。
+ * 用于让 TMP_Text.set_text/SetText 持续输出目标语言，页面重渲染也不会退回。 */
+#define WARP_HF_TEXT_MAP 0x1000
 #define WARP_HF_FIRED   0x0100 /* 运行时标记：已经触发过 */
 
 typedef struct _WARP_HEADER {

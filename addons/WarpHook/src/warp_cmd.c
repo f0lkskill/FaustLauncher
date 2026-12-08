@@ -10,6 +10,7 @@
 #include <stdint.h>
 #include <stdlib.h>
 #include <string.h>
+#include <wchar.h>
 #include <setjmp.h>
 
 #include "warp_internal.h"
@@ -689,6 +690,693 @@ int warp_cmd_release(int slot)
     if (slot < 0 || slot >= WARP_OBJECT_COUNT)
         return WARP_CMD_RES_BAD_SLOT;
     warp_slot_put(slot, NULL, 0);
+    return WARP_CMD_RES_OK;
+}
+
+/* 主线程直接设置 TMP 文本：对象槽里放 TextMeshProUGUI/TMP_Text 组件，
+ * cmd_text 是新文本。Python 侧跨进程 runtime_invoke set_text 会崩，
+ * 这里在游戏进程内用 il2cpp_string_new + runtime_invoke，和 BattleSnark 同路。 */
+int warp_cmd_set_text(int slot, const char *text)
+{
+    void *obj, *str;
+    char tbuf[160];
+
+    if (slot < 0 || slot >= WARP_OBJECT_COUNT)
+        return WARP_CMD_RES_BAD_SLOT;
+    obj = warp_slot_get(slot);
+    if (!obj)
+        return WARP_CMD_RES_FAIL;
+    if (!g_ic.string_new)
+        return WARP_CMD_RES_FAIL;
+    str = g_ic.string_new(text ? text : "");
+    if (!str)
+        return WARP_CMD_RES_FAIL;
+    /* 直接写 TMP_Text.m_text（0xE0）与 dirty 位（m_havePropertiesChanged=0x3B8），
+     * 不走 set_text setter —— setter 会触发游戏 UI/本地化内部逻辑并崩溃。
+     * TMP 下一帧检测到 dirty 后自行重建网格。 */
+    *(void **)((char *)obj + 0xE0) = str;
+    *((unsigned char *)obj + 0x3B8) = 1;
+    /* 字段改了不会自动重排；显式 ForceMeshUpdate(false,false) 重建网格。 */
+    {
+        void *klass = *(void **)obj;
+        void *method = warp_find_method(klass, "ForceMeshUpdate", 2);
+        if (method && g_ic.runtime_invoke) {
+            unsigned char b0 = 0, b1 = 0;
+            void *params[2];
+            void *exc = NULL;
+            params[0] = &b0;
+            params[1] = &b1;
+            g_ic.runtime_invoke(method, obj, params, &exc);
+            if (exc)
+                warp_log("set_text: ForceMeshUpdate exception", 0);
+        } else {
+            warp_log("set_text: ForceMeshUpdate not found", 0);
+        }
+    }
+    snprintf(tbuf, sizeof(tbuf), "set_text: slot=%d len=%d m_text ok", slot,
+             (int)strlen(text ? text : ""));
+    warp_log(tbuf, 0);
+    return WARP_CMD_RES_OK;
+}
+
+/* ================================================================== */
+/* v27：UI 本地化热重载                                                */
+/*                                                                    */
+/* 为什么需要它：TextDataSet._uiList（主界面/设置界面的文本表）只在   */
+/* 启动时按当时语言加载一次。游戏自己的 LoadLocal 只重载登录/下载/战斗 */
+/* 提示 4 张表，运行时切语言不会重建 _uiList，所以设置界面会一直停在  */
+/* 旧语言。这里把目标语言的 key→content 直接写回对应的 TextData_UI，  */
+/* 再让所有 UITextDataLoader 重跑自己的 SetText()。这样旧界面立即  */
+/* 刷新，新打开的面板也会读到新文本。                                  */
+/*                                                                    */
+/* 通信方式：Python 写好 addons/WarpHook/uilang.bin，再用命令通知宿主。*/
+/* 文件格式（小端）：                                                  */
+/*   u32 magic 'WUIL' / u32 count                                     */
+/*   每项：u32 key_len / u32 text_len / key(utf-8,含\0) / text(...)    */
+/* ================================================================== */
+
+#define WARP_UILANG_MAGIC 0x4C495557u   /* "WUIL" */
+
+static void warp_root_string(void *str);
+
+static int warp_uilang_path(wchar_t *out, DWORD cap)
+{
+    DWORD n = GetModuleFileNameW(g_hinst, out, cap);
+    wchar_t *slash;
+
+    if (!n || n >= cap)
+        return 0;
+    slash = wcsrchr(out, L'\\');
+    if (!slash)
+        return 0;
+    slash[1] = L'\0';
+    if (wcslen(out) + 11 >= cap)
+        return 0;
+    wcscat(out, L"uilang.bin");
+    return 1;
+}
+
+static char *warp_read_file(const wchar_t *path, DWORD *out_len)
+{
+    HANDLE f;
+    LARGE_INTEGER size;
+    DWORD got = 0;
+    char *buf;
+
+    *out_len = 0;
+    f = CreateFileW(path, GENERIC_READ, FILE_SHARE_READ | FILE_SHARE_WRITE,
+                    NULL, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        return NULL;
+    if (!GetFileSizeEx(f, &size) || size.QuadPart <= 8 ||
+        size.QuadPart > 256ll * 1024 * 1024) {
+        CloseHandle(f);
+        return NULL;
+    }
+    buf = (char *)malloc((size_t)size.QuadPart);
+    if (!buf) {
+        CloseHandle(f);
+        return NULL;
+    }
+    if (!ReadFile(f, buf, (DWORD)size.QuadPart, &got, NULL) ||
+        got != (DWORD)size.QuadPart) {
+        free(buf);
+        CloseHandle(f);
+        return NULL;
+    }
+    CloseHandle(f);
+    *out_len = got;
+    return buf;
+}
+
+static void *warp_datamanager_instance(void)
+{
+    void *klass = warp_find_class(g_domain, "TextDataManager");
+    void *method;
+    void *exc = NULL;
+
+    if (!klass)
+        return NULL;
+    method = warp_find_method(klass, "get_Instance", 0);
+    if (!method)
+        return NULL;
+    return warp_safe_invoke(method, NULL, NULL, &exc);
+}
+
+int warp_cmd_apply_ui_lang(void)
+{
+    wchar_t path[512];
+    DWORD size = 0;
+    char *buf;
+    uint32_t count, i;
+    char *p, *end;
+    void *ds, *uilist, *klass, *getdata;
+    int applied = 0, missing = 0;
+    char tbuf[160];
+
+    if (!g_ic.string_new || !g_ic.runtime_invoke)
+        return WARP_CMD_RES_FAIL;
+    if (!warp_uilang_path(path, (DWORD)(sizeof(path) / sizeof(path[0])))) {
+        warp_log("ui_lang: 找不到 uilang.bin 路径", 0);
+        return WARP_CMD_RES_FAIL;
+    }
+    buf = warp_read_file(path, &size);
+    if (!buf) {
+        warp_log("ui_lang: 读取 uilang.bin 失败", 0);
+        return WARP_CMD_RES_FAIL;
+    }
+    if (size < 8 || *(uint32_t *)buf != WARP_UILANG_MAGIC) {
+        warp_log("ui_lang: uilang.bin 头部不匹配", 0);
+        free(buf);
+        return WARP_CMD_RES_FAIL;
+    }
+    ds = warp_datamanager_instance();
+    if (!ds) {
+        warp_log("ui_lang: 拿不到 TextDataSet 实例", 0);
+        free(buf);
+        return WARP_CMD_RES_FAIL;
+    }
+    uilist = *(void **)((char *)ds + 0x10);
+    if (!uilist) {
+        warp_log("ui_lang: _uiList 为空", 0);
+        free(buf);
+        return WARP_CMD_RES_FAIL;
+    }
+    klass = *(void **)uilist;
+    /* GetData(string, bool)：两参重载唯一，避开 GetData(int)/GetData(string) 歧义 */
+    getdata = warp_find_method(klass, "GetData", 2);
+    if (!getdata) {
+        warp_log("ui_lang: 找不到 JsonDataList.GetData(string,bool)", 0);
+        free(buf);
+        return WARP_CMD_RES_FAIL;
+    }
+
+    p = buf + 8;
+    end = buf + size;
+    count = *(uint32_t *)(buf + 4);
+    for (i = 0; i < count; i++) {
+        uint32_t klen, tlen;
+        char *key, *text;
+        void *key_str, *data, *text_str, *exc = NULL;
+        unsigned char flag = 0;
+        void *params[2];
+
+        if (p + 8 > end)
+            break;
+        klen = *(uint32_t *)p;
+        tlen = *(uint32_t *)(p + 4);
+        p += 8;
+        if (klen == 0 || tlen == 0 || p + klen + tlen > end)
+            break;
+        key = p;
+        text = p + klen;
+        p += klen + tlen;
+        /* 末尾必须是 NUL：string_new 按 C 字符串读 */
+        if (key[klen - 1] != '\0' || text[tlen - 1] != '\0')
+            continue;
+
+        key_str = g_ic.string_new(key);
+        if (!key_str)
+            continue;
+        params[0] = key_str;
+        params[1] = &flag;
+        data = warp_safe_invoke(getdata, uilist, params, &exc);
+        if (!data || exc) {
+            missing++;
+            continue;
+        }
+        text_str = g_ic.string_new(text);
+        if (!text_str)
+            continue;
+        warp_root_string(text_str);
+        *(void **)((char *)data + 0x18) = text_str;   /* TextData_UI.content */
+        applied++;
+    }
+    free(buf);
+    snprintf(tbuf, sizeof(tbuf), "ui_lang: 写入 %d 条，未命中 %d 条",
+             applied, missing);
+    warp_log(tbuf, 0);
+    return WARP_CMD_RES_OK;
+}
+
+int warp_cmd_refresh_ui(void)
+{
+    void *type_cls, *type_get, *type, *obj_cls, *find, *arr, *exc = NULL;
+    unsigned char include_inactive = 1;
+    void *params[2];
+    uint64_t length;
+    uint64_t i;
+    int refreshed = 0;
+    char tbuf[128];
+
+    if (!g_ic.string_new || !g_ic.runtime_invoke)
+        return WARP_CMD_RES_FAIL;
+    type_cls = warp_find_class(g_domain, "System.Type");
+    obj_cls = warp_find_class(g_domain, "UnityEngine.Object");
+    if (!type_cls || !obj_cls)
+        return WARP_CMD_RES_FAIL;
+    type_get = warp_find_method(type_cls, "GetType", 1);
+    if (!type_get)
+        return WARP_CMD_RES_FAIL;
+    params[0] = g_ic.string_new("UITextDataLoader");
+    if (!params[0])
+        return WARP_CMD_RES_FAIL;
+    type = warp_safe_invoke(type_get, NULL, params, &exc);
+    if (!type || exc) {
+        warp_log("refresh_ui: 取 UITextDataLoader 类型失败", 0);
+        return WARP_CMD_RES_FAIL;
+    }
+
+    /* 优先 FindObjectsOfType(Type, includeInactive=true)：设置面板常常是
+     * 已实例化但未激活的对象，只找 active 会漏掉。 */
+    find = warp_find_method(obj_cls, "FindObjectsOfType", 2);
+    params[0] = type;
+    params[1] = &include_inactive;
+    arr = find ? warp_safe_invoke(find, NULL, params, &exc) : NULL;
+    if (!arr || exc) {
+        exc = NULL;
+        find = warp_find_method(obj_cls, "FindObjectsOfType", 1);
+        params[0] = type;
+        arr = find ? warp_safe_invoke(find, NULL, params, &exc) : NULL;
+    }
+    if (!arr || exc) {
+        warp_log("refresh_ui: FindObjectsOfType 失败", 0);
+        return WARP_CMD_RES_FAIL;
+    }
+    /* il2cpp 数组：+0x18 = max_length，+0x20 = 元素起始（x64） */
+    length = *(uint64_t *)((char *)arr + 0x18);
+    for (i = 0; i < length; i++) {
+        void *loader = *(void **)((char *)arr + 0x20 + i * 8);
+        void *method;
+        if (!loader)
+            continue;
+        method = warp_find_method(*(void **)loader, "SetText", 0);
+        if (!method)
+            continue;
+        exc = NULL;
+        warp_safe_invoke(method, loader, NULL, &exc);
+        if (!exc)
+            refreshed++;
+    }
+    snprintf(tbuf, sizeof(tbuf), "refresh_ui: 刷新 %d/%llu 个文本组件",
+             refreshed, (unsigned long long)length);
+    warp_log(tbuf, 0);
+    return WARP_CMD_RES_OK;
+}
+
+/* ------------------------------------------------------------------ */
+/* v27：文本映射（旧文本 → 目标语言文本）                              */
+/*                                                                    */
+/* 文件格式（小端）：                                                  */
+/*   u32 magic 'WTMP' / u32 version=1 / u32 count                     */
+/*   count 项，按 hash 升序：                                          */
+/*     u32 hash / u32 old_units / u32 new_units                       */
+/*     old UTF-16LE[old_units] / new UTF-16LE[new_units]              */
+/*                                                                    */
+/* hash = FNV-1a 32 位，对 UTF-16LE 字节计算；Python 侧必须一致。      */
+/* 目标字符串按需创建：只有真正命中的文本才调 string_new，避免几万条  */
+/* 映射在切语言时一次性创建 il2cpp String。                            */
+/* ------------------------------------------------------------------ */
+
+#define WARP_TEXTMAP_MAGIC 0x504D5457u   /* "WTMP" */
+
+typedef struct _WARP_TEXTMAP_ENTRY {
+    uint32_t hash;
+    uint32_t old_units;
+    uint32_t new_units;
+    const unsigned char *old_u16;
+    const unsigned char *new_u16;
+    void *new_str;          /* 懒创建并缓存 */
+    void *handle;           /* 防 GC */
+} WARP_TEXTMAP_ENTRY;
+
+static WARP_TEXTMAP_ENTRY *g_textmap;
+static uint32_t g_textmap_count;
+static unsigned char *g_textmap_buf;
+
+/* 注入到游戏字段里的字符串必须挂强根：Unity 6 的增量 GC 不一定能及时
+ * 看到我们直接写进字段的引用，未挂根的字符串被回收后字段就成了悬空指针，
+ * 表现正是「文本用一会儿开始崩坏、最后崩溃」。 */
+static void **g_warp_string_roots;
+static int g_warp_string_root_count;
+static int g_warp_string_root_cap;
+
+static void warp_root_string(void *str)
+{
+    if (!str || !g_ic.gchandle_new)
+        return;
+    if (g_warp_string_root_count >= g_warp_string_root_cap) {
+        int cap = g_warp_string_root_cap ? g_warp_string_root_cap * 2 : 1024;
+        void **grown = (void **)realloc(g_warp_string_roots,
+                                        (size_t)cap * sizeof(void *));
+        if (!grown)
+            return;
+        g_warp_string_roots = grown;
+        g_warp_string_root_cap = cap;
+    }
+    g_warp_string_roots[g_warp_string_root_count++] =
+        (void *)(uintptr_t)g_ic.gchandle_new(str, 0);
+}
+
+static uint32_t warp_text_hash(const unsigned char *p, uint32_t units)
+{
+    uint32_t h = 2166136261u;
+    uint32_t i;
+    uint32_t n = units * 2u;
+
+    for (i = 0; i < n; i++) {
+        h ^= (uint32_t)p[i];
+        h *= 16777619u;
+    }
+    return h;
+}
+
+int warp_cmd_load_textmap(void)
+{
+    wchar_t path[512];
+    DWORD size = 0;
+    unsigned char *buf;
+    uint32_t count, i;
+    unsigned char *p, *end;
+    WARP_TEXTMAP_ENTRY *entries;
+    char tbuf[128];
+
+    if (!warp_uilang_path(path, (DWORD)(sizeof(path) / sizeof(path[0])))) {
+        warp_log("textmap: 找不到 textmap.bin 路径", 0);
+        return WARP_CMD_RES_FAIL;
+    }
+    {
+        /* uilang_path 拼的是 uilang.bin；这里换成 textmap.bin */
+        wchar_t *slash = wcsrchr(path, L'\\');
+        if (!slash)
+            return WARP_CMD_RES_FAIL;
+        slash[1] = L'\0';
+        if (wcslen(path) + 13 >= (sizeof(path) / sizeof(path[0])))
+            return WARP_CMD_RES_FAIL;
+        wcscat(path, L"textmap.bin");
+    }
+    buf = (unsigned char *)warp_read_file(path, &size);
+    if (!buf) {
+        warp_log("textmap: 读取 textmap.bin 失败", 0);
+        return WARP_CMD_RES_FAIL;
+    }
+    if (size < 12 ||
+        *(uint32_t *)buf != WARP_TEXTMAP_MAGIC ||
+        *(uint32_t *)(buf + 4) != 1u) {
+        warp_log("textmap: 头部不匹配", 0);
+        free(buf);
+        return WARP_CMD_RES_FAIL;
+    }
+    count = *(uint32_t *)(buf + 8);
+    entries = (WARP_TEXTMAP_ENTRY *)calloc(count ? count : 1,
+                                           sizeof(WARP_TEXTMAP_ENTRY));
+    if (!entries) {
+        free(buf);
+        return WARP_CMD_RES_FAIL;
+    }
+    p = buf + 12;
+    end = buf + size;
+    for (i = 0; i < count; i++) {
+        uint32_t ou, nu;
+        if (p + 12 > end)
+            break;
+        entries[i].hash = *(uint32_t *)p;
+        ou = *(uint32_t *)(p + 4);
+        nu = *(uint32_t *)(p + 8);
+        p += 12;
+        if (p + ou * 2u + nu * 2u > end)
+            break;
+        entries[i].old_units = ou;
+        entries[i].new_units = nu;
+        entries[i].old_u16 = p;
+        p += ou * 2u;
+        entries[i].new_u16 = p;
+        p += nu * 2u;
+    }
+    if (i != count) {
+        warp_log("textmap: 条目越界，已丢弃残缺文件", (int)i);
+        free(entries);
+        free(buf);
+        return WARP_CMD_RES_FAIL;
+    }
+    /* 先清空 count 再换指针，避免钩子线程读到半张表。旧表不释放：
+     * 切换语言时可能仍有在途的 set_text 持有旧条目指针。 */
+    g_textmap_count = 0;
+    g_textmap_buf = buf;
+    g_textmap = entries;
+    g_textmap_count = count;
+    snprintf(tbuf, sizeof(tbuf), "textmap: 已加载 %u 条", count);
+    warp_log(tbuf, 0);
+    return WARP_CMD_RES_OK;
+}
+
+void *warp_textmap_lookup(void *il2cpp_string)
+{
+    int32_t units;
+    const unsigned char *chars;
+    uint32_t h;
+    uint32_t lo, hi;
+    WARP_TEXTMAP_ENTRY *hit = NULL;
+
+    if (!g_textmap || g_textmap_count == 0 || !il2cpp_string)
+        return NULL;
+    units = *(int32_t *)((char *)il2cpp_string + 0x10);
+    if (units <= 0 || units > 65536)
+        return NULL;
+    chars = (const unsigned char *)il2cpp_string + 0x14;
+    h = warp_text_hash(chars, (uint32_t)units);
+
+    lo = 0;
+    hi = g_textmap_count;
+    while (lo < hi) {
+        uint32_t mid = lo + (hi - lo) / 2u;
+        if (g_textmap[mid].hash < h)
+            lo = mid + 1u;
+        else
+            hi = mid;
+    }
+    for (; lo < g_textmap_count && g_textmap[lo].hash == h; lo++) {
+        WARP_TEXTMAP_ENTRY *e = &g_textmap[lo];
+        if (e->old_units == (uint32_t)units &&
+            memcmp(e->old_u16, chars, (size_t)units * 2u) == 0) {
+            hit = e;
+            break;
+        }
+    }
+    if (!hit)
+        return NULL;
+    if (!hit->new_str) {
+        int need;
+        char *utf8;
+        if (!g_ic.string_new)
+            return NULL;
+        need = WideCharToMultiByte(CP_UTF8, 0, (LPCWCH)hit->new_u16,
+                                   (int)hit->new_units, NULL, 0, NULL, NULL);
+        if (need <= 0)
+            return NULL;
+        utf8 = (char *)malloc((size_t)need + 1u);
+        if (!utf8)
+            return NULL;
+        WideCharToMultiByte(CP_UTF8, 0, (LPCWCH)hit->new_u16,
+                            (int)hit->new_units, utf8, need, NULL, NULL);
+        utf8[need] = '\0';
+        hit->new_str = g_ic.string_new(utf8);
+        free(utf8);
+        if (hit->new_str && g_ic.gchandle_new)
+            hit->handle = (void *)(uintptr_t)g_ic.gchandle_new(hit->new_str, 0);
+    }
+    return hit->new_str;
+}
+
+/* ------------------------------------------------------------------ */
+/* v27：批量改写本地化数据字段                                        */
+/*                                                                    */
+/* datatext.bin 格式（小端）：                                        */
+/*   u32 magic 'WDAT' / u32 version=1 / u32 count                     */
+/*   每条：u32 table_off / u32 id_len / u32 text_len / u32 steps      */
+/*         u32 field_off                                              */
+/*         steps × (u32 list_off / u32 index)                        */
+/*         id(utf-8,含\0) / text(utf-8,含\0)                          */
+/*                                                                    */
+/* 只改已知类型、已知路径、已知字段偏移，不做启发式扫描。              */
+/* ------------------------------------------------------------------ */
+
+#define WARP_DATA_MAGIC 0x54414457u   /* "WDAT" */
+
+static int warp_addon_path(const wchar_t *name, wchar_t *out, DWORD cap)
+{
+    DWORD n = GetModuleFileNameW(g_hinst, out, cap);
+    wchar_t *slash;
+
+    if (!n || n >= cap)
+        return 0;
+    slash = wcsrchr(out, L'\\');
+    if (!slash)
+        return 0;
+    slash[1] = L'\0';
+    if (wcslen(out) + wcslen(name) + 1 >= cap)
+        return 0;
+    wcscat(out, name);
+    return 1;
+}
+
+int warp_cmd_apply_data(void)
+{
+    wchar_t path[512];
+    DWORD size = 0;
+    unsigned char *buf;
+    unsigned char *p, *end;
+    uint32_t count, i;
+    void *ds;
+    int applied = 0, missing = 0;
+    char tbuf[128];
+
+    if (!g_ic.string_new || !g_ic.runtime_invoke)
+        return WARP_CMD_RES_FAIL;
+    if (!warp_addon_path(L"datatext.bin", path,
+                         (DWORD)(sizeof(path) / sizeof(path[0])))) {
+        warp_log("data_text: 找不到 datatext.bin 路径", 0);
+        return WARP_CMD_RES_FAIL;
+    }
+    buf = (unsigned char *)warp_read_file(path, &size);
+    if (!buf) {
+        warp_log("data_text: 读取 datatext.bin 失败", 0);
+        return WARP_CMD_RES_FAIL;
+    }
+    if (size < 12 || *(uint32_t *)buf != WARP_DATA_MAGIC ||
+        *(uint32_t *)(buf + 4) != 1u) {
+        warp_log("data_text: 头部不匹配", 0);
+        free(buf);
+        return WARP_CMD_RES_FAIL;
+    }
+    ds = warp_datamanager_instance();
+    if (!ds) {
+        warp_log("data_text: 拿不到 TextDataSet 实例", 0);
+        free(buf);
+        return WARP_CMD_RES_FAIL;
+    }
+    count = *(uint32_t *)(buf + 8);
+    p = buf + 12;
+    end = buf + size;
+    for (i = 0; i < count; i++) {
+        uint32_t table_off, id_len, text_len, steps, field_off;
+        unsigned char *psteps;
+        unsigned char *id, *text;
+        void *table, *obj, *key, *str, *getdata, *exc = NULL;
+        unsigned char flag = 0;
+        void *params[2];
+        uint32_t s;
+        int ok = 1;
+
+        if (p + 20 > end)
+            break;
+        table_off = *(uint32_t *)p;
+        id_len = *(uint32_t *)(p + 4);
+        text_len = *(uint32_t *)(p + 8);
+        steps = *(uint32_t *)(p + 12);
+        field_off = *(uint32_t *)(p + 16);
+        p += 20;
+        psteps = p;
+        if (steps > 8 || p + steps * 8 > end) {
+            break;
+        }
+        p += steps * 8;
+        if (id_len == 0 ||
+            p + id_len + text_len > end)
+            break;
+        id = p;
+        text = p + id_len;
+        p += id_len + text_len;
+        if (id[id_len - 1] != '\0')
+            continue;
+        if (text_len && text[text_len - 1] != '\0')
+            continue;
+
+        table = *(void **)((char *)ds + table_off);
+        if (!table) {
+            missing++;
+            continue;
+        }
+        getdata = warp_find_method(*(void **)table, "GetData", 2);
+        if (!getdata) {
+            missing++;
+            continue;
+        }
+        key = g_ic.string_new((char *)id);
+        if (!key) {
+            missing++;
+            continue;
+        }
+        params[0] = key;
+        params[1] = &flag;
+        exc = NULL;
+        obj = warp_safe_invoke(getdata, table, params, &exc);
+        if (!obj || exc) {
+            missing++;
+            continue;
+        }
+        for (s = 0; s < steps; s++) {
+            uint32_t list_off = *(uint32_t *)(psteps + s * 8);
+            uint32_t index = *(uint32_t *)(psteps + s * 8 + 4);
+            void *list = *(void **)((char *)obj + list_off);
+            void *items;
+            int length;
+            if (!list) {
+                ok = 0;
+                break;
+            }
+            items = *(void **)((char *)list + 0x10);
+            length = *(int *)((char *)list + 0x18);
+            if (!items || index >= (uint32_t)length || length <= 0) {
+                ok = 0;
+                break;
+            }
+            obj = *(void **)((char *)items + 0x20 + (size_t)index * 8);
+            if (!obj) {
+                ok = 0;
+                break;
+            }
+        }
+        if (!ok) {
+            missing++;
+            continue;
+        }
+        if (text_len == 0) {
+            /* 特殊记录：text_len=0 → 清空该字段指向的 StringBuilder 缓存。
+             * 不能把字段置 NULL：GetDesc 会直接使用 _builder，置空必崩。 */
+            void *cache = *(void **)((char *)obj + field_off);
+            if (cache) {
+                void *m = warp_find_method(*(void **)cache, "Clear", 0);
+                void *exc = NULL;
+                if (m) {
+                    warp_safe_invoke(m, cache, NULL, &exc);
+                } else {
+                    void *setlen = warp_find_method(*(void **)cache,
+                                                    "set_Length", 1);
+                    if (setlen) {
+                        int zero = 0;
+                        void *params[1];
+                        params[0] = &zero;
+                        warp_safe_invoke(setlen, cache, params, &exc);
+                    }
+                }
+            }
+            applied++;
+            continue;
+        }
+        str = g_ic.string_new((char *)text);
+        if (!str) {
+            missing++;
+            continue;
+        }
+        warp_root_string(str);
+        *(void **)((char *)obj + field_off) = str;
+        applied++;
+    }
+    free(buf);
+    snprintf(tbuf, sizeof(tbuf), "data_text: 写入 %d 条，未命中 %d 条",
+             applied, missing);
+    warp_log(tbuf, 0);
     return WARP_CMD_RES_OK;
 }
 
@@ -1814,6 +2502,24 @@ void warp_pump_commands(void)
         rc = warp_cmd_call(WARP_CMD_ARGC(type), WARP_CMD_SLOT(type),
                            WARP_CMD_RETKIND(type), (int)g_hdr->vars[7],
                            g_hdr->cmd_text);
+        break;
+    case WARP_CMD_SET_TEXT:
+        /* 主线程设置 TMP 文本；UI 组件只能在主线程安全访问。 */
+        rc = warp_cmd_set_text(WARP_CMD_SLOT(type), g_hdr->cmd_text);
+        if (rc == 0 && g_hdr)
+            g_hdr->fired++;
+        break;
+    case WARP_CMD_APPLY_UI_LANG:
+        rc = warp_cmd_apply_ui_lang();
+        break;
+    case WARP_CMD_REFRESH_UI:
+        rc = warp_cmd_refresh_ui();
+        break;
+    case WARP_CMD_LOAD_TEXTMAP:
+        rc = warp_cmd_load_textmap();
+        break;
+    case WARP_CMD_APPLY_DATA:
+        rc = warp_cmd_apply_data();
         break;
     case WARP_CMD_MAKE:
     case WARP_CMD_CALL:

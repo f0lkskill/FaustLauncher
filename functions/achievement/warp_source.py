@@ -471,14 +471,13 @@ class WarpSource:
             return False
         try:
             self._host.push(True)
-            if not self._host.status().get('hooked'):
-                # 不等 attach 阻塞 —— 游戏大概率还没开。旧代码 wait=False：
-                # 游戏还没开就直接放弃，之后没人再试（用户先开启动器后开
-                # 游戏时引擎整轮起不来，成就全线沉默）。改成后台线程
-                # wait=True 死等：游戏一起来就注入（配置已先写好）。
-                threading.Thread(
-                    target=self._host.inject_now, kwargs={'wait': True},
-                    daemon=True, name='warphook-inject').start()
+            # 不能再用共享内存里的 hooked 判断是否已注入：启动器进程可能一直
+            # 持有上一局游戏的映射，hooked=1 只是残留状态。上一局关闭后新游戏
+            # 启动时会被误判成「已挂钩」而跳过注入，游戏里实际没有 WarpHook。
+            # 这里始终起后台线程，由 inject_now 按目标进程真实加载的模块判重。
+            threading.Thread(
+                target=self._host.inject_now, kwargs={'wait': True},
+                daemon=True, name='warphook-inject').start()
         except Exception as exc:              # noqa: BLE001
             self._log('[成就] 注入失败：%s' % exc)
             return False

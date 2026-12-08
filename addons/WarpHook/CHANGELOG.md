@@ -1,3 +1,17 @@
+## 1.0.6 - UI 本地化热重载（2026-12-08）
+
+- 新增运行时 UI 文本热重载：切换官方语言或自定义汉化包后，无需重启游戏即可刷新主界面、设置界面已加载的文本。
+- 新增 `APPLY_UI_LANG`（23）：把目标语言 `key → content` 写回 `TextDataSet._uiList`。
+- 新增 `REFRESH_UI`（24）：让所有 `UITextDataLoader` 重跑自己的 `SetText()`。
+- 新增 `LOAD_TEXTMAP`（25）与 `WARP_HF_TEXT_MAP` 钩子标志：`TMP_Text.set_text / SetText` 命中时按“旧文本 → 目标文本”持续替换，页面重渲染不会退回旧语言。
+- 新增 `APPLY_DATA`（26）：按“表 + id + 嵌套路径 + 字段偏移”改写技能描述、硬币效果、buff、关键词、被动等数据模板；描述中的变量由游戏自己重新拼接。
+- UI 表跳过带 `{}` 占位符的条目，避免不同语言参数数量不一致导致 `FormatException`。
+- 技能描述缓存改为调用 `StringBuilder.Clear()`，不再把 `_builder` 置空，修复 `TextData_SkillPerLevel.GetDesc` 的 `NullReferenceException`。
+- 所有注入到游戏字段的字符串统一挂 `il2cpp_gchandle_new` 强根，避免 Unity 增量 GC 回收后出现文本逐渐崩坏与崩溃。
+- 修复成就子进程的注入判断：不再依据共享内存里上一局残留的 `hooked=1` 跳过注入，改为按游戏进程实际加载的模块判重。
+- 插件内注册常驻文本改写钩子，并在游戏就绪后强制重推一次，避免启动早期钩子表被后续插件覆盖。
+- 协议版本 v26 → v27；插件版本 1.0.6，DLL 文件名为 `WarpHost_1.0.6.dll`。git 标签保持 `warphook/V1.0.0` 不变。
+
 ## 1.0.5 - 防运行时重装与启动器重开撞车（2026-12-04）
 
 - 启动器关闭后 WarpHook 会进入 standalone 继续跑旧钩子；重新打开启动器时，`Host` 现在检测 `cfg.standalone` 并进入只读复用，不再重写共享内存钩子表。启动器里的新设置保留到下一次游戏重启后生效，避免触发运行时重装。

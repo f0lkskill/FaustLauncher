@@ -51,7 +51,7 @@ from .base import (
 )
 
 HOST_MAGIC = 0x54534857           # "WHST"
-HOST_VERSION = 26                  # v26：新增游戏内外绘声明区（多面板）。
+HOST_VERSION = 27                  # v27：UI 本地化热重载（APPLY_UI_LANG / REFRESH_UI）。
                                    # v23：文案池 256→384 槽，主/辅段各 192 槽。
                                    # v22：钩子支持 self 字段条件改写和 arg2/3/4
                                    # 整数参数改写。
@@ -132,6 +132,11 @@ CMD_LIST_APPEND = 17 # append reference element, growing List<T> when needed
 CMD_STATIC_SET = 18
 CMD_STATIC_SET_INT = 20
 CMD_STATIC_SET_REF = 21  # 写静态 bool 字段：vars[0]=0/1
+CMD_SET_TEXT = 22        # 主线程设置 TMP 文本（C 侧 il2cpp_string_new + set_text）
+CMD_APPLY_UI_LANG = 23   # 主线程：把 uilang.bin 写回 TextDataSet._uiList
+CMD_REFRESH_UI = 24      # 主线程：所有 UITextDataLoader.SetText()
+CMD_LOAD_TEXTMAP = 25    # 主线程：加载 textmap.bin（旧文本→目标文本）
+CMD_APPLY_DATA = 26      # 主线程：按 datatext.bin 改写本地化数据字段
 CMD_LOAD_FIELD = 19  # 沿逗号分隔的对象字段偏移链加载引用到 out_slot
 
 # CALL 的返回值形状（retkind 打进 cmd_type 12-15 位）
@@ -365,6 +370,8 @@ HF_RET_TRANSFORM = 0x200
 HF_FLOAT_ARG_TRANSFORM = 0x400
 # v24d：按 reads[0] 读 float，乘 ret_slot%，再按同链写回（改序列化字段）。
 HF_PATH_SCALE = 0x800
+# v27：命中时按 textmap.bin 改写第一个字符串参数（旧文本→目标语言文本）。
+HF_TEXT_MAP = 0x1000
 
 # 兼容曾导入此名称的插件；Host.call 不再按方法名阻断调用。
 SAFE_CALLS = frozenset()
@@ -1328,7 +1335,8 @@ class Host:
                  field_guard=None, field_write=None,
                  arg_rewrites=None, float_arg_slot=None, ret_obj_slot=None,
                  ret_percent=False, ret_transform=None,
-                 float_arg_transform=None, path_scale=None, **extra):
+                 float_arg_transform=None, path_scale=None, text_map=False,
+                 **extra):
         """登记一条钩子 —— 用法就是一次普通调用，不是填表格。
 
         ``klass`` / ``method`` 是要挂的方法（``argc`` 按「不含 this」数），
@@ -1368,6 +1376,8 @@ class Host:
             item["flags"] = int(extra.pop("flags", 0)) | int(HF_BLOCK)
         if dedupe:
             item["flags"] = int(extra.pop("flags", item.get("flags", 0))) | int(HF_DEDUPE)
+        if text_map:
+            item["flags"] = int(extra.pop("flags", item.get("flags", 0))) | int(HF_TEXT_MAP)
         if probe is not None:
             p_class, p_method, p_index, p_slot = (list(probe) + [0, 0])[:4]
             if int(p_slot) in (6, 7):
@@ -2603,6 +2613,48 @@ class Host:
         if not 0 <= slot < HOST_OBJECT_COUNT:
             return f"对象槽 {slot} 超出 0..{HOST_OBJECT_COUNT - 1}"
         return self._command(CMD_STR, text, timeout, slot=slot)
+
+    def set_text(self, slot, text, timeout=2.0):
+        """在游戏主线程把对象槽里的 TMP 文本设置为 ``text``。
+
+        C 侧用 ``il2cpp_string_new`` 创建字符串后调用 ``TMP_Text.set_text``，
+        不经过 Python 侧的跨进程 runtime_invoke，避免宿主在字符串参数上崩溃。
+        """
+        slot = int(slot)
+        if not 0 <= slot < HOST_OBJECT_COUNT:
+            return f"对象槽 {slot} 超出 0..{HOST_OBJECT_COUNT - 1}"
+        return self._command(CMD_SET_TEXT, str(text), timeout, slot=slot)
+
+    def apply_ui_lang(self, timeout=15.0):
+        """把 ``uilang.bin`` 里的目标语言文本写回游戏 UI 文本表。
+
+        C 侧在主线程解析文件，逐条调用 ``JsonDataList<TextData_UI>.GetData``
+        找到对应条目并替换其 ``content`` 字段；不会直接改 TMP 组件。
+        """
+        return self._command(CMD_APPLY_UI_LANG, "", timeout)
+
+    def refresh_ui(self, timeout=15.0):
+        """让游戏里所有 ``UITextDataLoader`` 重跑自己的 ``SetText()``。
+
+        必须在 :meth:`apply_ui_lang` 之后调用，旧界面才会立即显示新文本。
+        """
+        return self._command(CMD_REFRESH_UI, "", timeout)
+
+    def load_textmap(self, timeout=15.0):
+        """加载 ``textmap.bin``：旧文本→目标语言的持续替换表。
+
+        加载后，带 ``text_map`` 标志的钩子（``TMP_Text.set_text/SetText``）
+        会在每次命中时按旧文本查表替换，页面重渲染也不会退回旧语言。
+        """
+        return self._command(CMD_LOAD_TEXTMAP, "", timeout)
+
+    def apply_data(self, timeout=60.0):
+        """按 ``datatext.bin`` 改写游戏本地化数据对象的文本字段。
+
+        用于技能描述、buff 名称/描述这类“模板 + 变量”文本：只改数据模板，
+        游戏自己拼出来的文本就会变成目标语言。
+        """
+        return self._command(CMD_APPLY_DATA, "", timeout)
 
     @_command_transaction
     def call(self, method, slot=None, args=(), ret="int32", out_slot=-1,

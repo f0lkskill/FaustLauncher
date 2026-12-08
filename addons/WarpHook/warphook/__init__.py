@@ -26,6 +26,7 @@ from .live import Battle, Live  # noqa: F401
 from .host import Host, host_alive  # noqa: F401
 from . import diag  # noqa: F401
 from . import fields  # noqa: F401
+from . import langreload  # noqa: F401
 from . import objects  # noqa: F401
 from .registry import on_unload, register  # noqa: F401
 from .service import Runtime, Service  # noqa: F401

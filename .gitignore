@@ -292,3 +292,8 @@ addons/WarpHook/warp_host_*.dll
 # 版本化宿主 DLL 是构建产物：随发布包分发，但不入库。
 addons/WarpHook/WarpHost_*.dll
 addons/WarpHook/WarpHook_V*.dll
+
+# UI 本地化热重载的运行时中间文件，由 langreload.py 现场生成。
+addons/WarpHook/uilang.bin
+addons/WarpHook/textmap.bin
+addons/WarpHook/datatext.bin

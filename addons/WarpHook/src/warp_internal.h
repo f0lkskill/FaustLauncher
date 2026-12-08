@@ -169,6 +169,12 @@ int warp_cmd_static_set_int(const char *text, int value);
 int warp_cmd_static_set_ref(const char *text, int value_slot);
 int warp_cmd_load_field(int slot, int out_slot, const char *text);
 int warp_cmd_release(int slot);
+int warp_cmd_apply_ui_lang(void);
+int warp_cmd_refresh_ui(void);
+int warp_cmd_load_textmap(void);
+int warp_cmd_apply_data(void);
+/* v27：按 textmap.bin 把旧文本替换成目标文本；未命中返回 NULL。 */
+void *warp_textmap_lookup(void *il2cpp_string);
 int warp_cmd_write_list(int slot, int index, int value);
 int warp_cmd_write_int(int slot, int off, int value);
 int warp_cmd_list_item(int slot, int index, int out_slot);
