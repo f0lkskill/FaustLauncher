@@ -5,6 +5,8 @@
 import json
 import os
 import shutil
+import subprocess
+import sys
 import tempfile
 import zipfile
 
@@ -333,6 +335,103 @@ def _zip_mod_folder(mod_folder, target_zip, arc_name=None, progress=None):
     return _zip_folder(mod_folder, target_zip, arc_name=arc_name, progress=progress,
                        label='Mod')
 
+def _find_7z_exe():
+    """定位随包附带的 7z.exe；找不到时再查环境变量和 PATH。
+
+    Returns:
+        str: 可用的 7z 可执行文件路径；找不到返回空串。
+    """
+    candidates = []
+    env = os.environ.get('SEVENZIP_PATH', '').strip()
+    if env:
+        candidates.append(env)
+    if getattr(sys, 'frozen', False):
+        exe_dir = os.path.dirname(os.path.abspath(sys.executable))
+    else:
+        exe_dir = os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__))))
+    candidates.extend([
+        os.path.join(exe_dir, 'resources', '7-zip', '7z.exe'),
+        os.path.join(os.getcwd(), 'resources', '7-zip', '7z.exe'),
+    ])
+    for candidate in candidates:
+        if candidate and os.path.isfile(candidate):
+            return candidate
+    return shutil.which('7z') or shutil.which('7za') or ''
+
+def _compress_folder_7z(folder, target_7z, progress=None, label='Mod'):
+    """把文件夹压成 7z，压缩包内直接以文件夹内容为根。
+
+    下载端统一使用 7-Zip 解压，是否多一层同名目录不影响安装；这样也避免
+    为了保留顶层目录再复制一遍大文件。
+
+    Args:
+        folder: 待压缩目录。
+        target_7z: 输出文件路径。
+        progress: 可选进度回调 ``(percent, text)``。
+        label: 日志里显示的资源类型。
+
+    Returns:
+        int: 写入压缩包的文件数。
+
+    Raises:
+        RuntimeError: 找不到 7z、目录为空或 7z 返回非零退出码。
+    """
+    folder = os.path.abspath(folder)
+    if not os.path.isdir(folder):
+        raise RuntimeError(f'{label} 文件夹不存在: {folder}')
+    seven = _find_7z_exe()
+    if not seven:
+        raise RuntimeError('未找到 7z.exe，无法生成 7z 包')
+    files = []
+    for root, _dirs, fs in os.walk(folder):
+        for f in fs:
+            files.append(os.path.join(root, f))
+    if not files:
+        raise RuntimeError(f'{label} 文件夹为空, 无法打包')
+    try:
+        os.remove(target_7z)
+    except OSError:
+        pass
+    if progress:
+        progress(0, f'压缩{label} (7z)...')
+    cmd = [seven, 'a', '-t7z', '-mx=9', '-mmt=on', '-y', target_7z, '.']
+    flags = getattr(subprocess, 'CREATE_NO_WINDOW', 0)
+    proc = subprocess.run(
+        cmd, cwd=folder, stdout=subprocess.PIPE, stderr=subprocess.STDOUT,
+        text=True, encoding='utf-8', errors='replace', creationflags=flags)
+    if proc.returncode != 0:
+        lines = [ln for ln in (proc.stdout or '').splitlines() if ln.strip()]
+        raise RuntimeError('7z 压缩失败(%d): %s'
+                           % (proc.returncode, lines[-1] if lines else ''))
+    if not os.path.isfile(target_7z):
+        raise RuntimeError('7z 压缩结束但未生成压缩包')
+    if progress:
+        progress(100, f'压缩{label}完成 (7z)')
+    return len(files)
+
+def _build_upload_archive(folder, tmpdir, name, log, progress, label, body):
+    """生成上传包：默认 7z，7z 不可用或失败时回退 zip。
+
+    Returns:
+        tuple[str, str]: ``(压缩包路径, 格式)``，格式为 ``'7z'`` 或 ``'zip'``。
+    """
+    target = os.path.join(tmpdir, f'{name}.7z')
+    log(f'压缩{body}: {name}.7z')
+    try:
+        _compress_folder_7z(folder, target, progress=progress, label=label)
+        return target, '7z'
+    except Exception as exc:
+        log(f'7z 压缩失败，回退 zip: {exc}')
+        try:
+            if os.path.isfile(target):
+                os.remove(target)
+        except OSError:
+            pass
+    target = os.path.join(tmpdir, f'{name}.zip')
+    log(f'压缩{body}: {name}.zip')
+    _zip_folder(folder, target, arc_name=name, progress=progress, label=label)
+    return target, 'zip'
+
 def upload_extension_to_lanzou(kind, folder, log=None, progress=None):
     """uploadextensiontolanzou相关处理。"""
     meta = INFO_KINDS.get(kind)
@@ -368,16 +467,14 @@ def upload_extension_to_lanzou(kind, folder, log=None, progress=None):
 
     tmpdir = tempfile.mkdtemp(prefix='fl_lanzou_')
     try:
-        zip_path = os.path.join(tmpdir, f'{name}.zip')
-        log(f'压缩{body}: {name}.zip')
-        if progress:
-            progress(0, f'压缩{body}...')
-        _zip_folder(folder, zip_path, arc_name=name, progress=progress, label=label)
-        zip_size_mb = os.path.getsize(zip_path) / 1024.0 / 1024.0
-        log(f'压缩完成: {zip_size_mb:.1f} MB')
+        pack_path, pack_format = _build_upload_archive(
+            folder, tmpdir, name, log, progress, label, body)
+        pack_size_mb = os.path.getsize(pack_path) / 1024.0 / 1024.0
+        log(f'压缩完成: {pack_size_mb:.1f} MB ({pack_format})')
         zip_too_big_msg = None
-        if zip_size_mb > max_size_mb:
-            zip_too_big_msg = (f'{label}包 {zip_size_mb:.1f} MB 超过蓝奏云单文件上限 {max_size_mb} MB'
+        if pack_size_mb > max_size_mb:
+            zip_too_big_msg = (f'{label}包 {pack_size_mb:.1f} MB ({pack_format}) '
+                               f'超过蓝奏云单文件上限 {max_size_mb} MB'
                                f'（该账号实测约 66MB；可在 web_config.json 的 lanzou.max_size_mb 调整）')
             log(f'⚠ {zip_too_big_msg}（压缩包无法上传，仍会先上传图标供数据库使用）')
 
@@ -405,7 +502,7 @@ def upload_extension_to_lanzou(kind, folder, log=None, progress=None):
         if not pack_fid:
             _fail(f'无法创建/定位蓝奏云文件夹: {target_folder}')
         log('上传压缩包...')
-        ret_pack = UploadFile(session, zip_path, folder_id=pack_fid, max_size_mb=max_size_mb,
+        ret_pack = UploadFile(session, pack_path, folder_id=pack_fid, max_size_mb=max_size_mb,
                               progress_callback=lambda p: progress and progress(p * 100, f'上传压缩包 {p * 100:.0f}%'))
         if ret_pack.get('status') != 1:
             _fail(f'压缩包上传失败: {ret_pack.get("msg")}')

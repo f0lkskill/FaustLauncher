@@ -1,9 +1,9 @@
-"""workflow 包的发布：提取信息 → 生成临时目录 → 生成临时 zip → 上传。
+"""workflow 包的发布：提取信息 → 生成临时目录 → 生成临时压缩包 → 上传。
 
 包目录（cache/workshop/<包名>）本身是发布对象：
   · 发布前从 mod_info.json / addon_info.json 提取信息并按必填项校验；
   · 只排除启动器/工作流的运行时标记文件（见 _keep），其余内容统一带上；
-  · 再把临时目录压缩成临时 zip，用该 zip 上传蓝奏云，最后更新云端信息；
+  · 再把临时目录压缩成临时 7z（不可用时回退 zip），上传蓝奏云并更新云端信息；
   · 每次发布保证版本号变化：与上次发布相同则自动 patch+1。
 """
 
@@ -304,9 +304,7 @@ def publish(name, log=None, progress=None) -> dict:
         except OSError as e:
             log(f"写入版本号失败: {e}")
 
-    arc_name = str(info.get("name") or name).strip() or name
     tmp = tempfile.mkdtemp(prefix="wf_publish_")
-    zip_path = tmp + ".zip"
     try:
         _materialize(name, tmp)
         log("已提取发布内容到临时目录")
@@ -323,8 +321,3 @@ def publish(name, log=None, progress=None) -> dict:
         return {"ok": False, "msg": f"发布失败: {e}", "version": version}
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-        try:
-            if os.path.isfile(zip_path):
-                os.remove(zip_path)
-        except OSError:
-            pass
