@@ -61,18 +61,27 @@ try:
 except Exception:
     pass
 
-# 官方三语言 / 自定义汉化包切换后，自动把主界面与设置界面的文本表重载成
-# 目标语言。依赖 perm 插件常驻的宿主实例；游戏没起来时监听线程只是空转。
-try:
-    if _PRELOAD_HOST is not None:
-        warphook.langreload.start(_PRELOAD_HOST, log=lambda text: print(text, flush=True))
-except Exception as _exc:
+# UI 本地化热重载已归档：能力保留在 warphook/langreload.py，但默认**不自动启用**。
+# 需要时由使用者显式调用：
+#
+#   warphook.langreload.start(host, log=...)
+#
+# 或者设置下面的开关为 True 后重载插件。这样 WarpHook 不会在后台自动修改
+# 游戏语言/文本，也不会注册 TMP 文本改写钩子。
+ENABLE_AUTO_UI_LOCALIZATION = False
+
+if ENABLE_AUTO_UI_LOCALIZATION:
     try:
-        import traceback as _tb
-        warphook.langreload._filelog(
-            f'scr.py: langreload.start 失败 {_exc!r}\n{_tb.format_exc()}')
-    except Exception:
-        pass
+        if _PRELOAD_HOST is not None:
+            warphook.langreload.start(
+                _PRELOAD_HOST, log=lambda text: print(text, flush=True))
+    except Exception as _exc:
+        try:
+            import traceback as _tb
+            warphook.langreload._filelog(
+                f'scr.py: langreload.start 失败 {_exc!r}\n{_tb.format_exc()}')
+        except Exception:
+            pass
 
 #: 插件卸载入口，启动器在卸载时按名字调用。
 on_unload = warphook.on_unload
