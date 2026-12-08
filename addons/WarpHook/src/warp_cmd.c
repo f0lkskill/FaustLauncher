@@ -1519,6 +1519,138 @@ int warp_cmd_field_set_ref(int slot, const char *text_src)
     return WARP_CMD_RES_OK;
 }
 
+/* ---- v28：通用容器访问（List / Array / Dictionary<string, T>） ---- */
+
+static const char *warp_object_class_name(void *obj)
+{
+    void *klass;
+    if (!obj || !g_ic.object_get_class || !g_ic.class_get_name)
+        return NULL;
+    klass = g_ic.object_get_class(obj);
+    return klass ? g_ic.class_get_name(klass) : NULL;
+}
+
+int warp_cmd_container_len(int slot)
+{
+    void *obj;
+    const char *name;
+    int count = -1;
+
+    if (slot < 0 || slot >= WARP_OBJECT_COUNT)
+        return WARP_CMD_RES_BAD_SLOT;
+    obj = warp_slot_get(slot);
+    if (!obj)
+        return WARP_CMD_RES_FAIL;
+    name = warp_object_class_name(obj);
+    if (!name)
+        return WARP_CMD_RES_FAIL;
+    if (strstr(name, "Dictionary")) {
+        int total = *(int *)((char *)obj + 0x20);
+        int free_count = *(int *)((char *)obj + 0x28);
+        if (total >= 0 && free_count >= 0 && free_count <= total)
+            count = total - free_count;
+    } else if (strstr(name, "List") || strstr(name, "[]")) {
+        count = *(int *)((char *)obj + 0x18);
+    } else {
+        count = *(int *)((char *)obj + 0x18);
+    }
+    if (count < 0 || count > 1000000)
+        return WARP_CMD_RES_FAIL;
+    if (g_hdr)
+        g_hdr->vars[6] = count;
+    return WARP_CMD_RES_OK;
+}
+
+int warp_cmd_container_get(int slot, int index, int out_slot)
+{
+    void *obj, *value = NULL;
+    const char *name;
+    int count;
+
+    if (slot < 0 || slot >= WARP_OBJECT_COUNT ||
+        out_slot < 0 || out_slot >= WARP_OBJECT_COUNT)
+        return WARP_CMD_RES_BAD_SLOT;
+    obj = warp_slot_get(slot);
+    if (!obj)
+        return WARP_CMD_RES_FAIL;
+    name = warp_object_class_name(obj);
+    if (!name)
+        return WARP_CMD_RES_FAIL;
+    if (strstr(name, "List")) {
+        void *items = *(void **)((char *)obj + 0x10);
+        count = *(int *)((char *)obj + 0x18);
+        if (items && index >= 0 && index < count)
+            value = *(void **)((char *)items + 0x20 + (size_t)index * 8);
+    } else {
+        count = *(int *)((char *)obj + 0x18);
+        if (index >= 0 && index < count)
+            value = *(void **)((char *)obj + 0x20 + (size_t)index * 8);
+    }
+    if (!value)
+        return WARP_CMD_RES_FAIL;
+    warp_slot_put(out_slot, value, 0);
+    return WARP_CMD_RES_OK;
+}
+
+static int warp_il2cpp_string_equals_utf8(void *str, const wchar_t *wide, int wlen)
+{
+    int length;
+    if (!str || !wide || wlen < 0)
+        return 0;
+    length = *(int *)((char *)str + 0x10);
+    if (length != wlen)
+        return 0;
+    return memcmp((char *)str + 0x14, wide, (size_t)wlen * 2) == 0;
+}
+
+int warp_cmd_dict_get(int slot, int out_slot, const char *key)
+{
+    void *obj, *entries, *value = NULL;
+    const char *name;
+    wchar_t wide[256];
+    int wlen, count, stride = 24, value_off = 16, i;
+
+    if (slot < 0 || slot >= WARP_OBJECT_COUNT ||
+        out_slot < 0 || out_slot >= WARP_OBJECT_COUNT)
+        return WARP_CMD_RES_BAD_SLOT;
+    obj = warp_slot_get(slot);
+    if (!obj || !key)
+        return WARP_CMD_RES_FAIL;
+    name = warp_object_class_name(obj);
+    if (!name || !strstr(name, "Dictionary"))
+        return WARP_CMD_RES_FAIL;
+    wlen = MultiByteToWideChar(CP_UTF8, 0, key, -1, wide, 256);
+    if (wlen <= 0)
+        return WARP_CMD_RES_FAIL;
+    wlen -= 1;
+    if (g_hdr) {
+        if (g_hdr->vars[0] > 0)
+            stride = g_hdr->vars[0];
+        if (g_hdr->vars[1] > 0)
+            value_off = g_hdr->vars[1];
+    }
+    entries = *(void **)((char *)obj + 0x18);
+    count = *(int *)((char *)obj + 0x20);
+    if (!entries || count <= 0 || count > 1000000)
+        return WARP_CMD_RES_FAIL;
+    for (i = 0; i < count; i++) {
+        char *entry = (char *)entries + 0x20 + (size_t)i * stride;
+        int hash = *(int *)entry;
+        void *key_str;
+        if (hash < 0)
+            continue;
+        key_str = *(void **)(entry + (value_off >= 16 ? value_off - 8 : 8));
+        if (!warp_il2cpp_string_equals_utf8(key_str, wide, wlen))
+            continue;
+        value = *(void **)(entry + value_off);
+        break;
+    }
+    if (!value)
+        return WARP_CMD_RES_FAIL;
+    warp_slot_put(out_slot, value, 0);
+    return WARP_CMD_RES_OK;
+}
+
 /* v0.9.24b：静态字段读。text = "类名::字段名"，值落 out_slot（引用类型）。
  *
  * 为什么要它：get_Instance 这类泛型基类方法（SingletonBehavior`1）的
@@ -2671,6 +2803,17 @@ void warp_pump_commands(void)
         break;
     case WARP_CMD_FIELD_SET_REF:
         rc = warp_cmd_field_set_ref(WARP_CMD_SLOT(type), g_hdr->cmd_text);
+        break;
+    case WARP_CMD_CONTAINER_LEN:
+        rc = warp_cmd_container_len(WARP_CMD_SLOT(type));
+        break;
+    case WARP_CMD_CONTAINER_GET:
+        rc = warp_cmd_container_get(WARP_CMD_SLOT(type), (int)g_hdr->vars[0],
+                                    (int)g_hdr->vars[1]);
+        break;
+    case WARP_CMD_DICT_GET:
+        rc = warp_cmd_dict_get(WARP_CMD_SLOT(type), (int)g_hdr->vars[2],
+                               g_hdr->cmd_text);
         break;
     case WARP_CMD_MAKE:
     case WARP_CMD_CALL:

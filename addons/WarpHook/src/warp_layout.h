@@ -168,6 +168,9 @@
 #define WARP_CMD_FIELD_GET 28      /* 按名读实例字段原始 64 位值 → vars[6]/[7] */
 #define WARP_CMD_FIELD_SET 29      /* 按名写实例字段原始 64 位值（vars[0]/[1]） */
 #define WARP_CMD_FIELD_SET_REF 30  /* 按名写引用字段（vars[0]/[1] 为对象指针） */
+#define WARP_CMD_CONTAINER_LEN 31  /* List/Array/Dictionary 长度 → vars[6] */
+#define WARP_CMD_CONTAINER_GET 32  /* List/Array 按下标取引用 → out_slot */
+#define WARP_CMD_DICT_GET 33       /* Dictionary 按字符串键取值 → out_slot */
 
 #define WARP_CMD_CODE(t)    ((t) & 0xFF)
 #define WARP_CMD_ARGC(t)    (((t) >> 8) & 0xF)

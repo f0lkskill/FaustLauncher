@@ -34,6 +34,9 @@
 | `WARP_CMD_FIELD_GET` | 28 | 对象槽 + 字段名 → `vars[6]` 低 32 位、`vars[7]` 高 32 位 |
 | `WARP_CMD_FIELD_SET` | 29 | 对象槽 + 字段名；`vars[0]/[1]` 为 64 位值（值类型） |
 | `WARP_CMD_FIELD_SET_REF` | 30 | 对象槽 + 字段名；`vars[0]/[1]` 为对象指针（引用类型） |
+| `WARP_CMD_CONTAINER_LEN` | 31 | List / Array / Dictionary 长度 → `vars[6]` |
+| `WARP_CMD_CONTAINER_GET` | 32 | List / Array 按下标取引用 → `out_slot` |
+| `WARP_CMD_DICT_GET` | 33 | Dictionary 按字符串键取值 → `out_slot` |
 
 字段查找沿基类链进行，最多 32 层。
 
@@ -44,6 +47,9 @@ host.field_offset("TextDataSet", "_uiList")          # -> 0x10
 host.field_get_raw(obj_slot, "TextDataSet", "_uiList")
 host.field_set_raw(obj_slot, "TextDataSet", "_someInt", value)
 host.field_set_ref(obj_slot, "TextDataSet", "_uiList", ptr)
+host.container_len(obj_slot)                       # List/Array/Dictionary
+host.container_get(list_slot, 0, out_slot)         # List/Array 下标
+host.dict_get(dict_slot, "key", out_slot)          # Dictionary<string,T>
 ```
 
 - `field_get_raw` 返回原始 64 位值：引用字段是对象指针，值类型是低 64 位；
@@ -64,12 +70,15 @@ host.field_set_ref(obj_slot, "TextDataSet", "_uiList", ptr)
 - 未知字段 → `None`
 - 引用字段 `_uiList` 读/写回一致
 - 值类型 `_isLoadedRemote` 读/写一致
+- `TextDataSet._uiList._dic` 容器长度 8551
+- `dict_get("mainui_main_button0")` 命中，内容 `玻璃窗`
+- `SkillList` 字典长度 4576，`dict_get("1010101")` 命中
+- 技能 `levelList` 长度 3，`container_get(0)` 后读到技能名 `偏折`
 
 ## 后续
 
 通用层还需要：
 
-- 容器按名访问（List/Dictionary）；
 - 方法参数构造（数组 / struct / box）；
 - 通用批处理执行器（主线程一次执行一串通用操作）；
 - 这些完成后，SmartP 插件只需描述“要读哪些字段、调哪些方法”，WarpHook 不感知战斗语义。

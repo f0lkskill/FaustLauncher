@@ -141,6 +141,9 @@ CMD_FIELD_OFFSET = 27    # 按 "类名::字段名" 解析实例字段偏移
 CMD_FIELD_GET = 28       # 按名读实例字段原始 64 位值
 CMD_FIELD_SET = 29       # 按名写实例字段原始 64 位值
 CMD_FIELD_SET_REF = 30   # 按名写引用字段（值为对象指针）
+CMD_CONTAINER_LEN = 31   # List/Array/Dictionary 长度
+CMD_CONTAINER_GET = 32   # List/Array 下标取引用
+CMD_DICT_GET = 33        # Dictionary 字符串键取值
 CMD_LOAD_FIELD = 19  # 沿逗号分隔的对象字段偏移链加载引用到 out_slot
 
 # CALL 的返回值形状（retkind 打进 cmd_type 12-15 位）
@@ -2717,6 +2720,31 @@ class Host:
         return self._command(CMD_FIELD_SET_REF, text, timeout, slot=slot,
                              args=(value & 0xFFFFFFFF,
                                    (value >> 32) & 0xFFFFFFFF))
+
+    def container_len(self, slot, timeout=3.0):
+        """List / Array / Dictionary 的通用长度；失败返回 ``None``。"""
+        result = self._command(CMD_CONTAINER_LEN, "", timeout, slot=slot)
+        if result != "已执行":
+            return None
+        block = self.block()
+        return int(block.cfg.vars[6]) if block else None
+
+    def container_get(self, slot, index, out_slot, timeout=3.0):
+        """List / Array 按下标取元素引用到 ``out_slot``。"""
+        result = self._command(CMD_CONTAINER_GET, "", timeout, slot=slot,
+                               args=(int(index), int(out_slot)))
+        return result == "已执行"
+
+    def dict_get(self, slot, key, out_slot, stride=24, value_off=16,
+                 timeout=3.0):
+        """Dictionary<string, T> 按字符串键取值到 ``out_slot``。
+
+        默认按 il2cpp Dictionary 的条目布局（stride 24、value 偏移 16）。
+        """
+        result = self._command(CMD_DICT_GET, str(key), timeout, slot=slot,
+                               args=(int(stride), int(value_off),
+                                     int(out_slot)))
+        return result == "已执行"
 
     @_command_transaction
     def call(self, method, slot=None, args=(), ret="int32", out_slot=-1,

@@ -4,6 +4,9 @@
 - 新增 `FIELD_GET`（28）：按名读取实例字段原始 64 位值，引用字段得到对象指针。
 - 新增 `FIELD_SET`（29）：按名写值类型字段。
 - 新增 `FIELD_SET_REF`（30）：按名写引用字段；`il2cpp_field_set_value` 对引用类型接收对象指针本身。
+- 新增 `CONTAINER_LEN`（31）：List / Array / Dictionary 通用长度。
+- 新增 `CONTAINER_GET`（32）：List / Array 按下标取引用。
+- 新增 `DICT_GET`（33）：Dictionary<string,T> 按字符串键取值。
 - il2cpp 导出表 24 → 32，新增字段偏移/名称/类型/读写、类字段枚举、对象类、类名等 8 个导出。
 - 共享内存布局随导出表扩大 512 字节，协议版本 v27 → v28，插件版本 1.0.7，DLL 文件名 `WarpHost_1.0.7.dll`。
 - 本层只提供通用对象操作，不包含任何 battle / turn / skill / plan 等场景语义；场景插件通过类名+字段名描述自己的数据。
