@@ -38,6 +38,8 @@
 | `WARP_CMD_CONTAINER_GET` | 32 | List / Array 按下标取引用 → `out_slot` |
 | `WARP_CMD_DICT_GET` | 33 | Dictionary 按字符串键取值 → `out_slot` |
 | `WARP_CMD_BATCH` | 34 | 主线程批量执行通用对象操作（`batch.bin`） |
+| `WARP_CMD_MAKE_ARRAY` | 35 | 按元素类名 + 长度创建托管数组 |
+| `WARP_CMD_ARRAY_SET_REF` | 36 | 写数组引用元素（带 GC 写屏障） |
 
 字段查找沿基类链进行，最多 32 层。
 
@@ -56,6 +58,8 @@ host.run_batch([
     (host.BATCH_OP_LOAD_OFFSET, 1, 0x10, 2, 0, ""),
     (host.BATCH_OP_DICT_GET, 2, 3, 24, 16, "mainui_main_button0"),
 ])
+host.make_array("System.String", 2, 3)
+host.array_set_ref(3, 0, string_slot)
 ```
 
 - `field_get_raw` 返回原始 64 位值：引用字段是对象指针，值类型是低 64 位；
@@ -79,6 +83,8 @@ host.run_batch([
 
 `LOAD_OFFSET` 用于泛型容器等无法按类名解析的字段（例如 `JsonDataList<T>._dic` 在 0x10）。
 
+`FIELD_SET_REF` 与 `ARRAY_SET_REF` 会通过 Python 解析出的 `il2cpp_gc_wbarrier_set_field` 混淆名走 GC 写屏障；找不到时回退普通写入。
+
 ## 已验证
 
 在运行中的游戏里用 `TextDataSet` 做回归：
@@ -98,11 +104,14 @@ host.run_batch([
 - `SkillList` 字典长度 4576，`dict_get("1010101")` 命中
 - 技能 `levelList` 长度 3，`container_get(0)` 后读到技能名 `偏折`
 - BATCH 单次执行 11 条：`button0 = 玻璃窗`、`levelList = 3`、技能名 `偏折`
+- 引用字段 `_uiList` 走写屏障写入后回读一致
+- `make_array("System.String", 2)` + `array_set_ref` 写入 `AAA`/`BBB` 并回读一致
 
 ## 后续
 
-通用层还需要：
+通用层已覆盖字段、容器、字典、数组、批量执行。后续交给 SmartP 插件：
 
-- 方法参数构造（数组 / struct / box）；
-- 通用批处理执行器（主线程一次执行一串通用操作）；
-- 这些完成后，SmartP 插件只需描述“要读哪些字段、调哪些方法”，WarpHook 不感知战斗语义。
+- 用类名 + 字段名描述战斗对象；
+- BATCH 组装 Snapshot；
+- vendor MIT 决策引擎输出 PLAN；
+- BATCH / 方法调用执行方案写回与回滚。

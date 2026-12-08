@@ -145,6 +145,8 @@ CMD_CONTAINER_LEN = 31   # List/Array/Dictionary 长度
 CMD_CONTAINER_GET = 32   # List/Array 下标取引用
 CMD_DICT_GET = 33        # Dictionary 字符串键取值
 CMD_BATCH = 34           # 主线程批量执行通用对象操作
+CMD_MAKE_ARRAY = 35      # 按元素类名+长度创建托管数组
+CMD_ARRAY_SET_REF = 36   # 写数组引用元素（带 GC 写屏障）
 
 BATCH_OP_STRING = 1
 BATCH_OP_FIELD_GET = 2
@@ -2726,6 +2728,9 @@ class Host:
     def field_set_ref(self, slot, klass, field, value, timeout=3.0):
         """按类名+字段名写引用字段；``value`` 是对象指针。"""
         text = f"{klass}::{field}"
+        barrier = resolve_exports().get("il2cpp_gc_wbarrier_set_field", "")
+        if barrier:
+            text += "|" + barrier
         value = int(value)
         return self._command(CMD_FIELD_SET_REF, text, timeout, slot=slot,
                              args=(value & 0xFFFFFFFF,
@@ -2763,8 +2768,12 @@ class Host:
         文件格式与 C 侧 ``WARP_BATCH_REC`` 一致（小端、固定 268 字节/条）。
         """
         chunks = []
+        barrier = resolve_exports().get("il2cpp_gc_wbarrier_set_field", "")
         for rec in records:
             op, a, b, c, d, text = (list(rec) + [0, 0, 0, 0, "", ""])[:6]
+            if int(op) == BATCH_OP_FIELD_SET_REF and barrier \
+                    and "|" not in str(text):
+                text = f"{text}|{barrier}"
             tb = str(text or "").encode("utf-8")[:247]
             tb = tb + b"\0"
             if len(tb) < 248:
@@ -2776,6 +2785,18 @@ class Host:
             fh.write(struct.pack("<III", 0x54414257, 1, len(chunks)))
             fh.write(b"".join(chunks))
         return self._command(CMD_BATCH, "", timeout)
+
+    def make_array(self, element_class, length, out_slot, timeout=3.0):
+        """按元素类名创建托管数组；结果落 ``out_slot``（挂 GC 句柄）。"""
+        return self._command(CMD_MAKE_ARRAY, str(element_class), timeout,
+                             args=(int(length), int(out_slot)))
+
+    def array_set_ref(self, array_slot, index, value_slot, timeout=3.0):
+        """写数组引用元素（带 GC 写屏障）。"""
+        barrier = resolve_exports().get("il2cpp_gc_wbarrier_set_field", "")
+        return self._command(CMD_ARRAY_SET_REF, barrier, timeout,
+                             slot=array_slot,
+                             args=(int(index), int(value_slot)))
 
     @_command_transaction
     def call(self, method, slot=None, args=(), ret="int32", out_slot=-1,

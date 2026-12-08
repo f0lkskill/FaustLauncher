@@ -172,6 +172,8 @@
 #define WARP_CMD_CONTAINER_GET 32  /* List/Array 按下标取引用 → out_slot */
 #define WARP_CMD_DICT_GET 33       /* Dictionary 按字符串键取值 → out_slot */
 #define WARP_CMD_BATCH 34          /* 主线程批量执行通用对象操作（batch.bin） */
+#define WARP_CMD_MAKE_ARRAY 35     /* 按元素类名+长度创建托管数组 */
+#define WARP_CMD_ARRAY_SET_REF 36  /* 写数组引用元素（带 GC 写屏障） */
 
 #define WARP_CMD_CODE(t)    ((t) & 0xFF)
 #define WARP_CMD_ARGC(t)    (((t) >> 8) & 0xF)

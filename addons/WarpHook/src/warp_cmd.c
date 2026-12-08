@@ -758,6 +758,8 @@ int warp_cmd_set_text(int slot, const char *text)
 #define WARP_UILANG_MAGIC 0x4C495557u   /* "WUIL" */
 
 static void warp_root_string(void *str);
+static fn_gc_wbarrier_set_field warp_wbarrier_by_name(const char *name);
+static const char *warp_split_optional_name(char *text);
 
 static int warp_uilang_path(wchar_t *out, DWORD cap)
 {
@@ -1497,8 +1499,11 @@ int warp_cmd_field_set(int slot, const char *text_src)
  * 不是“指向指针的缓冲区”。 */
 int warp_cmd_field_set_ref(int slot, const char *text_src)
 {
+    char text[WARP_CMD_TEXT_LEN];
     void *obj, *field;
     uint64_t value;
+    const char *barrier_name = NULL;
+    fn_gc_wbarrier_set_field barrier = NULL;
 
     if (slot < 0 || slot >= WARP_OBJECT_COUNT)
         return WARP_CMD_RES_BAD_SLOT;
@@ -1507,14 +1512,24 @@ int warp_cmd_field_set_ref(int slot, const char *text_src)
     obj = warp_slot_get(slot);
     if (!obj)
         return WARP_CMD_RES_FAIL;
-    field = warp_resolve_instance_field(text_src);
+    lstrcpynA(text, text_src ? text_src : "", (int)sizeof(text));
+    barrier_name = warp_split_optional_name(text);
+    field = warp_resolve_instance_field(text);
     if (!field) {
         warp_log("field_set_ref: field not found", 0);
         return WARP_CMD_RES_NO_FIELD;
     }
     value = (uint64_t)(uint32_t)g_hdr->vars[0]
           | ((uint64_t)(uint32_t)g_hdr->vars[1] << 32);
-    g_ic.field_set_value(obj, field, (void *)(uintptr_t)value);
+    if (barrier_name && g_ic.field_get_offset) {
+        barrier = warp_wbarrier_by_name(barrier_name);
+    }
+    if (barrier) {
+        void **addr = (void **)((char *)obj + g_ic.field_get_offset(field));
+        barrier(obj, addr, (void *)(uintptr_t)value);
+    } else {
+        g_ic.field_set_value(obj, field, (void *)(uintptr_t)value);
+    }
     warp_log("field_set_ref: ok", 0);
     return WARP_CMD_RES_OK;
 }
@@ -1528,6 +1543,28 @@ static const char *warp_object_class_name(void *obj)
         return NULL;
     klass = g_ic.object_get_class(obj);
     return klass ? g_ic.class_get_name(klass) : NULL;
+}
+
+/* 可选写屏障导出名由 Python 通过 resolve_exports 解析后随命令传入。 */
+static fn_gc_wbarrier_set_field warp_wbarrier_by_name(const char *name)
+{
+    HMODULE ga;
+    if (!name || !name[0])
+        return NULL;
+    ga = GetModuleHandleW(L"GameAssembly.dll");
+    return ga ? (fn_gc_wbarrier_set_field)GetProcAddress(ga, name) : NULL;
+}
+
+static const char *warp_split_optional_name(char *text)
+{
+    char *sep;
+    if (!text)
+        return NULL;
+    sep = strchr(text, '|');
+    if (!sep)
+        return NULL;
+    *sep = '\0';
+    return sep + 1;
 }
 
 int warp_cmd_container_len(int slot)
@@ -1651,6 +1688,61 @@ int warp_cmd_dict_get(int slot, int out_slot, const char *key)
     return WARP_CMD_RES_OK;
 }
 
+/* ---- v28：托管数组构造与引用元素写入 ---- */
+
+int warp_cmd_make_array(const char *element_class)
+{
+    void *klass, *arr;
+    int length, out_slot;
+
+    if (!g_hdr || !g_ic.array_new)
+        return WARP_CMD_RES_FAIL;
+    length = g_hdr->vars[0];
+    out_slot = g_hdr->vars[1];
+    if (!element_class || !element_class[0] ||
+        length < 0 || length > 1000000 ||
+        out_slot < 0 || out_slot >= WARP_OBJECT_COUNT)
+        return WARP_CMD_RES_FAIL;
+    klass = warp_find_class(g_domain, element_class);
+    if (!klass) {
+        warp_log("make_array: class not found", 0);
+        return WARP_CMD_RES_NO_CLASS;
+    }
+    arr = g_ic.array_new(klass, (size_t)length);
+    if (!arr)
+        return WARP_CMD_RES_FAIL;
+    warp_slot_put(out_slot, arr, 1);
+    warp_log("make_array: ok", length);
+    return WARP_CMD_RES_OK;
+}
+
+int warp_cmd_array_set_ref(int slot, const char *barrier_name)
+{
+    void *arr, *value;
+    int index, value_slot, length;
+    fn_gc_wbarrier_set_field barrier;
+
+    if (!g_hdr || slot < 0 || slot >= WARP_OBJECT_COUNT)
+        return WARP_CMD_RES_BAD_SLOT;
+    arr = warp_slot_get(slot);
+    index = g_hdr->vars[0];
+    value_slot = g_hdr->vars[1];
+    if (!arr || value_slot < 0 || value_slot >= WARP_OBJECT_COUNT)
+        return WARP_CMD_RES_FAIL;
+    length = *(int *)((char *)arr + 0x18);
+    if (index < 0 || index >= length)
+        return WARP_CMD_RES_FAIL;
+    value = warp_slot_get(value_slot);
+    barrier = warp_wbarrier_by_name(barrier_name);
+    if (barrier) {
+        barrier(arr, (void **)((char *)arr + 0x20 + (size_t)index * 8), value);
+    } else {
+        *(void **)((char *)arr + 0x20 + (size_t)index * 8) = value;
+    }
+    warp_log("array_set_ref: ok", index);
+    return WARP_CMD_RES_OK;
+}
+
 /* ---- v28：通用 BATCH 执行器 ----
  * Python 写 batch.bin，宿主在主线程一次执行，减少命令往返。
  * 指令只包含字段/容器/字典/字符串等通用对象操作，不含场景语义。
@@ -1736,9 +1828,23 @@ int warp_cmd_batch(void)
                 memcpy(&raw, val, sizeof(raw));
                 warp_slot_put((int)r->b, (void *)(uintptr_t)raw, 0);
             } else if (r->op == WARP_BATCH_OP_FIELD_SET_REF) {
+                char txt[248];
+                const char *bname;
+                fn_gc_wbarrier_set_field barrier = NULL;
                 uint64_t value = (uint64_t)(uintptr_t)warp_slot_get((int)r->b);
                 if (!g_ic.field_set_value) { ok = 0; break; }
-                g_ic.field_set_value(obj, field, (void *)(uintptr_t)value);
+                lstrcpynA(txt, r->text, (int)sizeof(txt));
+                bname = warp_split_optional_name(txt);
+                field = warp_resolve_instance_field(txt);
+                if (!field) { ok = 0; break; }
+                if (bname && g_ic.field_get_offset)
+                    barrier = warp_wbarrier_by_name(bname);
+                if (barrier) {
+                    void **addr = (void **)((char *)obj + g_ic.field_get_offset(field));
+                    barrier(obj, addr, (void *)(uintptr_t)value);
+                } else {
+                    g_ic.field_set_value(obj, field, (void *)(uintptr_t)value);
+                }
             } else {
                 unsigned char val[16];
                 uint64_t value = (uint64_t)(uintptr_t)warp_slot_get((int)r->b);
@@ -3017,6 +3123,12 @@ void warp_pump_commands(void)
         break;
     case WARP_CMD_BATCH:
         rc = warp_cmd_batch();
+        break;
+    case WARP_CMD_MAKE_ARRAY:
+        rc = warp_cmd_make_array(g_hdr->cmd_text);
+        break;
+    case WARP_CMD_ARRAY_SET_REF:
+        rc = warp_cmd_array_set_ref(WARP_CMD_SLOT(type), g_hdr->cmd_text);
         break;
     case WARP_CMD_MAKE:
     case WARP_CMD_CALL:
