@@ -59,7 +59,8 @@
 /* 数值转字符串（构建戳用）：warp_log("proto v" WARP_STR(WARP_VERSION)) */
 #define WARP_STR_(x)      #x
 #define WARP_STR(x)       WARP_STR_(x)
-#define WARP_VERSION      27                /* v27：UI 本地化热重载。
+#define WARP_VERSION      28                /* v28：通用实例字段按类名+字段名解析。
+                                             * v27：UI 本地化热重载。
                                              * APPLY_UI_LANG(23) 把目标语言文本写回
                                              * TextDataSet._uiList，REFRESH_UI(24) 让
                                              * 所有 UITextDataLoader 重跑 SetText。
@@ -115,7 +116,7 @@
 /* 全 WarpHook 唯一的日志文件：Python 侧（warphook/base.py）与宿主 DLL
  * （warp_state.c）写同一个 addons/WarpHook/warp.log，靠行首 [host]/[event] 分类型。 */
 #define WARP_LOG_FILE     "warp.log"
-#define WARP_EXPORT_COUNT 24
+#define WARP_EXPORT_COUNT 32
 #define WARP_NAME_MAX     64
 
 #define WARP_POLL_MS      250
@@ -163,6 +164,10 @@
 #define WARP_CMD_REFRESH_UI 24     /* main thread: 所有 UITextDataLoader.SetText() */
 #define WARP_CMD_LOAD_TEXTMAP 25   /* main thread: 读取 textmap.bin（旧文本→新文本） */
 #define WARP_CMD_APPLY_DATA 26     /* main thread: 按 datatext.bin 改写本地化数据字段 */
+#define WARP_CMD_FIELD_OFFSET 27   /* 按 "类名::字段名" 解析实例字段偏移 → vars[6] */
+#define WARP_CMD_FIELD_GET 28      /* 按名读实例字段原始 64 位值 → vars[6]/[7] */
+#define WARP_CMD_FIELD_SET 29      /* 按名写实例字段原始 64 位值（vars[0]/[1]） */
+#define WARP_CMD_FIELD_SET_REF 30  /* 按名写引用字段（vars[0]/[1] 为对象指针） */
 
 #define WARP_CMD_CODE(t)    ((t) & 0xFF)
 #define WARP_CMD_ARGC(t)    (((t) >> 8) & 0xF)
@@ -312,7 +317,7 @@
 
 /* 外绘标题显示的宿主版本，必须与 addon_info.json 的 version 一致；
  * test_protocol_layout.py 会做回归校验。 */
-#define WARP_HOOK_VERSION_TEXT   "1.0.6"
+#define WARP_HOOK_VERSION_TEXT   "1.0.7"
 #define WARP_OVERLAY_MAX_PANELS  8
 #define WARP_OVERLAY_MAX_ROWS    128
 #define WARP_OVERLAY_TITLE_LEN   64
@@ -363,12 +368,12 @@ typedef struct _WARP_OVERLAY {
 static_assert(sizeof(WARP_OVERLAY_ROW) == 172, "WARP_OVERLAY_ROW 尺寸与 Python 协议不一致");
 static_assert(sizeof(WARP_OVERLAY_PANEL) == 96, "WARP_OVERLAY_PANEL 尺寸与 Python 协议不一致");
 static_assert(sizeof(WARP_OVERLAY) == 22824, "WARP_OVERLAY 尺寸与 Python 协议不一致");
-static_assert(WARP_MAP_BYTES == 400504, "WARP_MAP_BYTES 与 Python 协议不一致");
+static_assert(WARP_MAP_BYTES == 401016, "WARP_MAP_BYTES 与 Python 协议不一致");
 #elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(WARP_OVERLAY_ROW) == 172, "WARP_OVERLAY_ROW 尺寸与 Python 协议不一致");
 _Static_assert(sizeof(WARP_OVERLAY_PANEL) == 96, "WARP_OVERLAY_PANEL 尺寸与 Python 协议不一致");
 _Static_assert(sizeof(WARP_OVERLAY) == 22824, "WARP_OVERLAY 尺寸与 Python 协议不一致");
-_Static_assert(WARP_MAP_BYTES == 400504, "WARP_MAP_BYTES 与 Python 协议不一致");
+_Static_assert(WARP_MAP_BYTES == 401016, "WARP_MAP_BYTES 与 Python 协议不一致");
 #endif
 
 /* 一条钩子的改写规则：rewrites[钩子下标] */
@@ -635,6 +640,15 @@ typedef void *(*fn_class_get_field_from_name)(void *klass, const char *name);
 /* IL2CPP export takes FieldInfo + output only, NOT a declaring class.
  * The old three-argument prototype shifted field/output and caused AV. */
 typedef void (*fn_field_static_get_value)(void *field, void *value);
+/* v28：通用实例字段解析。插件只描述“类名 + 字段名”，不写死偏移。 */
+typedef int (*fn_field_get_offset)(const void *field);
+typedef const char *(*fn_field_get_name)(const void *field);
+typedef void *(*fn_field_get_type)(const void *field);
+typedef void (*fn_field_get_value)(void *obj, void *field, void *value);
+typedef void (*fn_field_set_value)(void *obj, void *field, void *value);
+typedef void *(*fn_class_get_fields)(void *klass, void **iter);
+typedef void *(*fn_object_get_class)(void *obj);
+typedef const char *(*fn_class_get_name)(void *klass);
 /* v24：静态字段写前先显式初始化声明类，避免直接访问未完成类初始化的存储。 */
 typedef void (*fn_runtime_class_init)(void *klass);
 typedef void (*fn_field_static_set_value)(void *field, void *value);

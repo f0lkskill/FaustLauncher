@@ -51,7 +51,7 @@ from .base import (
 )
 
 HOST_MAGIC = 0x54534857           # "WHST"
-HOST_VERSION = 27                  # v27：UI 本地化热重载（APPLY_UI_LANG / REFRESH_UI）。
+HOST_VERSION = 28                  # v28：通用实例字段按类名+字段名解析。
                                    # v23：文案池 256→384 槽，主/辅段各 192 槽。
                                    # v22：钩子支持 self 字段条件改写和 arg2/3/4
                                    # 整数参数改写。
@@ -90,7 +90,7 @@ HOST_TEXT_LEN = 512
 HOST_KLASS_LEN = 48
 HOST_METHOD_LEN = 48
 HOST_LOG_LEN = 48
-HOST_EXPORT_COUNT = 24
+HOST_EXPORT_COUNT = 32
 HOST_NAME_MAX = 64
 HOST_VAR_COUNT = 8
 HOST_CMD_TEXT_LEN = 256
@@ -137,6 +137,10 @@ CMD_APPLY_UI_LANG = 23   # 主线程：把 uilang.bin 写回 TextDataSet._uiList
 CMD_REFRESH_UI = 24      # 主线程：所有 UITextDataLoader.SetText()
 CMD_LOAD_TEXTMAP = 25    # 主线程：加载 textmap.bin（旧文本→目标文本）
 CMD_APPLY_DATA = 26      # 主线程：按 datatext.bin 改写本地化数据字段
+CMD_FIELD_OFFSET = 27    # 按 "类名::字段名" 解析实例字段偏移
+CMD_FIELD_GET = 28       # 按名读实例字段原始 64 位值
+CMD_FIELD_SET = 29       # 按名写实例字段原始 64 位值
+CMD_FIELD_SET_REF = 30   # 按名写引用字段（值为对象指针）
 CMD_LOAD_FIELD = 19  # 沿逗号分隔的对象字段偏移链加载引用到 out_slot
 
 # CALL 的返回值形状（retkind 打进 cmd_type 12-15 位）
@@ -423,6 +427,15 @@ HOST_EXPORT_ORDER = [
     # v0.9.24b：静态字段读（旧插件的单例姿势，如 SingletonBehavior._instance）
     "il2cpp_class_get_field_from_name",
     "il2cpp_field_static_get_value",
+    # v28：通用实例字段解析（按类名 + 字段名，插件不写死偏移）
+    "il2cpp_field_get_offset",
+    "il2cpp_field_get_name",
+    "il2cpp_field_get_type",
+    "il2cpp_field_get_value",
+    "il2cpp_field_set_value",
+    "il2cpp_class_get_fields",
+    "il2cpp_object_get_class",
+    "il2cpp_class_get_name",
 ]
 
 class HostHeader(ctypes.Structure):
@@ -2655,6 +2668,55 @@ class Host:
         游戏自己拼出来的文本就会变成目标语言。
         """
         return self._command(CMD_APPLY_DATA, "", timeout)
+
+    def field_offset(self, klass, field, timeout=3.0):
+        """按类名 + 字段名解析实例字段偏移；失败返回 ``None``。
+
+        通用元数据查询：沿基类链查找字段，插件只描述名字，不写死偏移。
+        """
+        text = f"{klass}::{field}"
+        result = self._command(CMD_FIELD_OFFSET, text, timeout)
+        if result != "已执行":
+            return None
+        block = self.block()
+        if block is None:
+            return None
+        return int(block.cfg.vars[6])
+
+    def field_get_raw(self, slot, klass, field, timeout=3.0):
+        """按类名+字段名读实例字段原始 64 位值；失败返回 ``None``。
+
+        引用字段得到对象指针，值类型得到低 64 位。调用方自行解释类型。
+        """
+        text = f"{klass}::{field}"
+        result = self._command(CMD_FIELD_GET, text, timeout, slot=slot)
+        if result != "已执行":
+            return None
+        block = self.block()
+        if block is None:
+            return None
+        low = int(block.cfg.vars[6]) & 0xFFFFFFFF
+        high = int(block.cfg.vars[7]) & 0xFFFFFFFF
+        return low | (high << 32)
+
+    def field_set_raw(self, slot, klass, field, value, timeout=3.0):
+        """按类名+字段名写实例字段原始 64 位值。
+
+        引用字段的生命周期由插件负责；这是通用字段写入，不做类型检查。
+        """
+        text = f"{klass}::{field}"
+        value = int(value)
+        return self._command(CMD_FIELD_SET, text, timeout, slot=slot,
+                             args=(value & 0xFFFFFFFF,
+                                   (value >> 32) & 0xFFFFFFFF))
+
+    def field_set_ref(self, slot, klass, field, value, timeout=3.0):
+        """按类名+字段名写引用字段；``value`` 是对象指针。"""
+        text = f"{klass}::{field}"
+        value = int(value)
+        return self._command(CMD_FIELD_SET_REF, text, timeout, slot=slot,
+                             args=(value & 0xFFFFFFFF,
+                                   (value >> 32) & 0xFFFFFFFF))
 
     @_command_transaction
     def call(self, method, slot=None, args=(), ret="int32", out_slot=-1,

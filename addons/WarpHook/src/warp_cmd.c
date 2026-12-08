@@ -1380,6 +1380,145 @@ int warp_cmd_apply_data(void)
     return WARP_CMD_RES_OK;
 }
 
+/* v28：通用实例字段解析。输入 "类名::字段名"，沿基类链找字段。
+ * 只做元数据查询，不包含任何具体游戏语义。 */
+static void *warp_resolve_instance_field(const char *text_src)
+{
+    char text[WARP_CMD_TEXT_LEN];
+    char *sep;
+    const char *fname;
+    void *klass, *cur, *field = NULL;
+    int depth;
+
+    if (!text_src)
+        return NULL;
+    if (!g_ic.class_get_field_from_name || !g_ic.class_get_parent)
+        return NULL;
+    lstrcpynA(text, text_src, (int)sizeof(text));
+    sep = strstr(text, "::");
+    if (!sep || sep == text || !sep[2])
+        return NULL;
+    *sep = '\0';
+    fname = sep + 2;
+    klass = warp_find_class(g_domain, text);
+    if (!klass)
+        return NULL;
+    for (cur = klass, depth = 0; cur && depth < 32; depth++) {
+        field = g_ic.class_get_field_from_name(cur, fname);
+        if (field)
+            return field;
+        cur = g_ic.class_get_parent(cur);
+    }
+    return NULL;
+}
+
+int warp_cmd_field_offset(const char *text_src)
+{
+    void *field;
+    int offset;
+    char tbuf[128];
+
+    if (!g_ic.field_get_offset)
+        return WARP_CMD_RES_FAIL;
+    field = warp_resolve_instance_field(text_src);
+    if (!field) {
+        warp_log("field_offset: field not found", 0);
+        return WARP_CMD_RES_NO_FIELD;
+    }
+    offset = g_ic.field_get_offset(field);
+    if (g_hdr)
+        g_hdr->vars[6] = offset;
+    snprintf(tbuf, sizeof(tbuf), "field_offset: 0x%X", offset);
+    warp_log(tbuf, 0);
+    return WARP_CMD_RES_OK;
+}
+
+/* 原始 64 位读：引用字段得到指针，值类型得到低 64 位。
+ * 结果写 vars[6]=低 32 位、vars[7]=高 32 位，由调用方自行解释类型。 */
+int warp_cmd_field_get(int slot, const char *text_src)
+{
+    void *obj, *field;
+    unsigned char buf[16];
+    uint64_t value = 0;
+
+    if (slot < 0 || slot >= WARP_OBJECT_COUNT)
+        return WARP_CMD_RES_BAD_SLOT;
+    if (!g_ic.field_get_value)
+        return WARP_CMD_RES_FAIL;
+    obj = warp_slot_get(slot);
+    if (!obj)
+        return WARP_CMD_RES_FAIL;
+    field = warp_resolve_instance_field(text_src);
+    if (!field) {
+        warp_log("field_get: field not found", 0);
+        return WARP_CMD_RES_NO_FIELD;
+    }
+    memset(buf, 0, sizeof(buf));
+    g_ic.field_get_value(obj, field, buf);
+    memcpy(&value, buf, sizeof(value));
+    if (g_hdr) {
+        g_hdr->vars[6] = (int)(uint32_t)(value & 0xFFFFFFFFu);
+        g_hdr->vars[7] = (int)(uint32_t)(value >> 32);
+    }
+    warp_log("field_get: ok", 0);
+    return WARP_CMD_RES_OK;
+}
+
+/* 原始 64 位写：vars[0]=低 32 位、vars[1]=高 32 位。
+ * 引用字段由插件负责对象生命周期；这里只做通用字段写入。 */
+int warp_cmd_field_set(int slot, const char *text_src)
+{
+    void *obj, *field;
+    unsigned char buf[16];
+    uint64_t value;
+
+    if (slot < 0 || slot >= WARP_OBJECT_COUNT)
+        return WARP_CMD_RES_BAD_SLOT;
+    if (!g_ic.field_set_value || !g_hdr)
+        return WARP_CMD_RES_FAIL;
+    obj = warp_slot_get(slot);
+    if (!obj)
+        return WARP_CMD_RES_FAIL;
+    field = warp_resolve_instance_field(text_src);
+    if (!field) {
+        warp_log("field_set: field not found", 0);
+        return WARP_CMD_RES_NO_FIELD;
+    }
+    value = (uint64_t)(uint32_t)g_hdr->vars[0]
+          | ((uint64_t)(uint32_t)g_hdr->vars[1] << 32);
+    memset(buf, 0, sizeof(buf));
+    memcpy(buf, &value, sizeof(value));
+    g_ic.field_set_value(obj, field, buf);
+    warp_log("field_set: ok", 0);
+    return WARP_CMD_RES_OK;
+}
+
+/* 引用字段写：il2cpp_field_set_value 对引用类型接收对象指针本身，
+ * 不是“指向指针的缓冲区”。 */
+int warp_cmd_field_set_ref(int slot, const char *text_src)
+{
+    void *obj, *field;
+    uint64_t value;
+
+    if (slot < 0 || slot >= WARP_OBJECT_COUNT)
+        return WARP_CMD_RES_BAD_SLOT;
+    if (!g_ic.field_set_value || !g_hdr)
+        return WARP_CMD_RES_FAIL;
+    obj = warp_slot_get(slot);
+    if (!obj)
+        return WARP_CMD_RES_FAIL;
+    field = warp_resolve_instance_field(text_src);
+    if (!field) {
+        warp_log("field_set_ref: field not found", 0);
+        return WARP_CMD_RES_NO_FIELD;
+    }
+    value = (uint64_t)(uint32_t)g_hdr->vars[0]
+          | ((uint64_t)(uint32_t)g_hdr->vars[1] << 32);
+    g_ic.field_set_value(obj, field, (void *)(uintptr_t)value);
+    warp_log("field_set_ref: ok", 0);
+    return WARP_CMD_RES_OK;
+}
+
 /* v0.9.24b：静态字段读。text = "类名::字段名"，值落 out_slot（引用类型）。
  *
  * 为什么要它：get_Instance 这类泛型基类方法（SingletonBehavior`1）的
@@ -2520,6 +2659,18 @@ void warp_pump_commands(void)
         break;
     case WARP_CMD_APPLY_DATA:
         rc = warp_cmd_apply_data();
+        break;
+    case WARP_CMD_FIELD_OFFSET:
+        rc = warp_cmd_field_offset(g_hdr->cmd_text);
+        break;
+    case WARP_CMD_FIELD_GET:
+        rc = warp_cmd_field_get(WARP_CMD_SLOT(type), g_hdr->cmd_text);
+        break;
+    case WARP_CMD_FIELD_SET:
+        rc = warp_cmd_field_set(WARP_CMD_SLOT(type), g_hdr->cmd_text);
+        break;
+    case WARP_CMD_FIELD_SET_REF:
+        rc = warp_cmd_field_set_ref(WARP_CMD_SLOT(type), g_hdr->cmd_text);
         break;
     case WARP_CMD_MAKE:
     case WARP_CMD_CALL:

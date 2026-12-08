@@ -83,6 +83,15 @@ int warp_bind_exports(void)
     /* v0.9.24b：静态字段读。缺了不致命（只有 static_get 命令会拒绝工作）。 */
     g_ic.class_get_field_from_name  = (fn_class_get_field_from_name)find_export(ga, 22);
     g_ic.field_static_get_value     = (fn_field_static_get_value)find_export(ga, 23);
+    /* v28：通用实例字段解析 */
+    g_ic.field_get_offset           = (fn_field_get_offset)find_export(ga, 24);
+    g_ic.field_get_name             = (fn_field_get_name)find_export(ga, 25);
+    g_ic.field_get_type             = (fn_field_get_type)find_export(ga, 26);
+    g_ic.field_get_value            = (fn_field_get_value)find_export(ga, 27);
+    g_ic.field_set_value            = (fn_field_set_value)find_export(ga, 28);
+    g_ic.class_get_fields           = (fn_class_get_fields)find_export(ga, 29);
+    g_ic.object_get_class           = (fn_object_get_class)find_export(ga, 30);
+    g_ic.class_get_name             = (fn_class_get_name)find_export(ga, 31);
 
     for (i = 0; i < WARP_EXPORT_COUNT; i++) {
         void *p = find_export(ga, i);

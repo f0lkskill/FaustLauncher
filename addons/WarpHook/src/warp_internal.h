@@ -36,6 +36,14 @@ typedef struct {
     fn_free_mem              free_mem;
     fn_class_get_field_from_name  class_get_field_from_name;
     fn_field_static_get_value     field_static_get_value;
+    fn_field_get_offset           field_get_offset;
+    fn_field_get_name             field_get_name;
+    fn_field_get_type             field_get_type;
+    fn_field_get_value            field_get_value;
+    fn_field_set_value            field_set_value;
+    fn_class_get_fields           class_get_fields;
+    fn_object_get_class           object_get_class;
+    fn_class_get_name             class_get_name;
 } WARP_IC;
 
 typedef struct {
@@ -173,6 +181,10 @@ int warp_cmd_apply_ui_lang(void);
 int warp_cmd_refresh_ui(void);
 int warp_cmd_load_textmap(void);
 int warp_cmd_apply_data(void);
+int warp_cmd_field_offset(const char *text);
+int warp_cmd_field_get(int slot, const char *text);
+int warp_cmd_field_set(int slot, const char *text);
+int warp_cmd_field_set_ref(int slot, const char *text);
 /* v27：按 textmap.bin 把旧文本替换成目标文本；未命中返回 NULL。 */
 void *warp_textmap_lookup(void *il2cpp_string);
 int warp_cmd_write_list(int slot, int index, int value);

@@ -1,0 +1,75 @@
+# WarpHook 通用对象操作原语（v28 / 1.0.7）
+
+## 边界
+
+本层只提供**与具体游戏场景无关**的通用能力：
+
+- 按“类名 + 字段名”解析实例字段，不写死偏移；
+- 按名读取/写入实例字段原始 64 位值；
+- 引用字段与值类型字段使用不同的写入方式；
+- 不包含 battle / turn / skill / plan / smartp 等任何场景语义。
+
+战斗快照、方案生成、方案校验、写回顺序、回滚等全部放在独立插件（如未来的 SmartP）里。
+
+## 新增 il2cpp 导出
+
+协议 v28 将导出表从 24 项扩到 32 项，新增：
+
+- `il2cpp_field_get_offset`
+- `il2cpp_field_get_name`
+- `il2cpp_field_get_type`
+- `il2cpp_field_get_value`
+- `il2cpp_field_set_value`
+- `il2cpp_class_get_fields`
+- `il2cpp_object_get_class`
+- `il2cpp_class_get_name`
+
+共享内存布局随导出表扩大 512 字节（`WARP_MAP_BYTES = 401016`），协议版本 v28。
+
+## 命令
+
+| 命令 | 值 | 作用 |
+| --- | --- | --- |
+| `WARP_CMD_FIELD_OFFSET` | 27 | `"类名::字段名"` → `vars[6]` 字段偏移 |
+| `WARP_CMD_FIELD_GET` | 28 | 对象槽 + 字段名 → `vars[6]` 低 32 位、`vars[7]` 高 32 位 |
+| `WARP_CMD_FIELD_SET` | 29 | 对象槽 + 字段名；`vars[0]/[1]` 为 64 位值（值类型） |
+| `WARP_CMD_FIELD_SET_REF` | 30 | 对象槽 + 字段名；`vars[0]/[1]` 为对象指针（引用类型） |
+
+字段查找沿基类链进行，最多 32 层。
+
+## Python API
+
+```python
+host.field_offset("TextDataSet", "_uiList")          # -> 0x10
+host.field_get_raw(obj_slot, "TextDataSet", "_uiList")
+host.field_set_raw(obj_slot, "TextDataSet", "_someInt", value)
+host.field_set_ref(obj_slot, "TextDataSet", "_uiList", ptr)
+```
+
+- `field_get_raw` 返回原始 64 位值：引用字段是对象指针，值类型是低 64 位；
+- `field_set_raw` 用于值类型；
+- `field_set_ref` 用于引用字段（`il2cpp_field_set_value` 对引用类型接收对象指针本身，而不是指向指针的缓冲区）。
+
+## 已验证
+
+在运行中的游戏里用 `TextDataSet` 做回归：
+
+- `_uiList` → 0x10
+- `_skillList` → 0x58
+- `TextData_SkillPerLevel::desc` → 0x20
+- `TextData_SkillPerLevel::name` → 0x28
+- `TextData_Skill_CoinDesc::summary` → 0x18
+- `TextData_UI::content` → 0x18
+- `TextData_Buf::name` → 0x18
+- 未知字段 → `None`
+- 引用字段 `_uiList` 读/写回一致
+- 值类型 `_isLoadedRemote` 读/写一致
+
+## 后续
+
+通用层还需要：
+
+- 容器按名访问（List/Dictionary）；
+- 方法参数构造（数组 / struct / box）；
+- 通用批处理执行器（主线程一次执行一串通用操作）；
+- 这些完成后，SmartP 插件只需描述“要读哪些字段、调哪些方法”，WarpHook 不感知战斗语义。
