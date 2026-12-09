@@ -1759,34 +1759,38 @@ static int warp_readable_ptr(const void *p, size_t size)
     return 1;
 }
 
+static int warp_object_matches(void *obj, const char *expected_class)
+{
+    void *klass;
+    int depth;
+
+    if (!obj || !warp_readable_ptr(obj, 8))
+        return 0;
+    klass = *(void **)obj;
+    if (!klass || !warp_readable_ptr(klass, 0x20))
+        return 0;
+    if (!expected_class || !expected_class[0] || !g_ic.class_get_name)
+        return 1;
+    for (depth = 0; klass && depth < 32; depth++) {
+        const char *name = g_ic.class_get_name(klass);
+        if (name && strcmp(name, expected_class) == 0)
+            return 1;
+        if (!g_ic.class_get_parent)
+            break;
+        klass = g_ic.class_get_parent(klass);
+    }
+    return 0;
+}
+
 int warp_cmd_object_valid(int slot, const char *expected_class)
 {
-    void *obj, *klass;
-    int valid = 0;
-    int depth;
+    void *obj;
+    int valid;
 
     if (!g_hdr || slot < 0 || slot >= WARP_OBJECT_COUNT)
         return WARP_CMD_RES_BAD_SLOT;
     obj = warp_slot_get(slot);
-    if (obj && warp_readable_ptr(obj, 8)) {
-        klass = *(void **)obj;
-        if (klass && warp_readable_ptr(klass, 0x20)) {
-            valid = 1;
-            if (expected_class && expected_class[0] && g_ic.class_get_name) {
-                valid = 0;
-                for (depth = 0; klass && depth < 32; depth++) {
-                    const char *name = g_ic.class_get_name(klass);
-                    if (name && strcmp(name, expected_class) == 0) {
-                        valid = 1;
-                        break;
-                    }
-                    if (!g_ic.class_get_parent)
-                        break;
-                    klass = g_ic.class_get_parent(klass);
-                }
-            }
-        }
-    }
+    valid = warp_object_matches(obj, expected_class);
     g_hdr->vars[6] = valid;
     warp_log("object_valid: checked", valid);
     return WARP_CMD_RES_OK;
@@ -1810,6 +1814,77 @@ int warp_cmd_object_class(int slot)
         return WARP_CMD_RES_FAIL;
     lstrcpynA(g_hdr->cmd_text, name, WARP_CMD_TEXT_LEN);
     return WARP_CMD_RES_OK;
+}
+
+int warp_cmd_safe_field_get(int slot, const char *text_src)
+{
+    char text[WARP_CMD_TEXT_LEN];
+    char *sep;
+    const char *cls;
+    void *obj, *field;
+    unsigned char buf[16];
+    uint64_t value = 0;
+
+    if (!g_hdr || slot < 0 || slot >= WARP_OBJECT_COUNT ||
+        !g_ic.field_get_value)
+        return WARP_CMD_RES_FAIL;
+    obj = warp_slot_get(slot);
+    lstrcpynA(text, text_src ? text_src : "", (int)sizeof(text));
+    sep = strstr(text, "::");
+    if (!sep || sep == text || !sep[2])
+        return WARP_CMD_RES_FAIL;
+    *sep = '\0';
+    cls = text;
+    if (!warp_object_matches(obj, cls)) {
+        warp_log("safe_field_get: object invalid", 0);
+        return WARP_CMD_RES_FAIL;
+    }
+    field = warp_resolve_instance_field(text_src);
+    if (!field)
+        return WARP_CMD_RES_NO_FIELD;
+    memset(buf, 0, sizeof(buf));
+    g_ic.field_get_value(obj, field, buf);
+    memcpy(&value, buf, sizeof(value));
+    g_hdr->vars[6] = (int)(uint32_t)(value & 0xFFFFFFFFu);
+    g_hdr->vars[7] = (int)(uint32_t)(value >> 32);
+    return WARP_CMD_RES_OK;
+}
+
+int warp_cmd_safe_container_len(int slot, const char *expected)
+{
+    void *obj;
+    if (slot < 0 || slot >= WARP_OBJECT_COUNT)
+        return WARP_CMD_RES_BAD_SLOT;
+    obj = warp_slot_get(slot);
+    if (!warp_object_matches(obj, expected))
+        return WARP_CMD_RES_FAIL;
+    return warp_cmd_container_len(slot);
+}
+
+int warp_cmd_safe_container_get(int slot, int index, int out_slot)
+{
+    void *obj;
+    if (slot < 0 || slot >= WARP_OBJECT_COUNT)
+        return WARP_CMD_RES_BAD_SLOT;
+    obj = warp_slot_get(slot);
+    if (!warp_object_matches(obj, ""))
+        return WARP_CMD_RES_FAIL;
+    return warp_cmd_container_get(slot, index, out_slot);
+}
+
+int warp_cmd_safe_dict_get(int slot, int out_slot, const char *key)
+{
+    void *obj;
+    const char *name;
+    if (slot < 0 || slot >= WARP_OBJECT_COUNT)
+        return WARP_CMD_RES_BAD_SLOT;
+    obj = warp_slot_get(slot);
+    if (!warp_object_matches(obj, ""))
+        return WARP_CMD_RES_FAIL;
+    name = warp_object_class_name(obj);
+    if (!name || !strstr(name, "Dictionary"))
+        return WARP_CMD_RES_FAIL;
+    return warp_cmd_dict_get(slot, out_slot, key);
 }
 
 /* ---- v28：通用 BATCH 执行器 ----
@@ -3204,6 +3279,21 @@ void warp_pump_commands(void)
         break;
     case WARP_CMD_OBJECT_CLASS:
         rc = warp_cmd_object_class(WARP_CMD_SLOT(type));
+        break;
+    case WARP_CMD_SAFE_FIELD_GET:
+        rc = warp_cmd_safe_field_get(WARP_CMD_SLOT(type), g_hdr->cmd_text);
+        break;
+    case WARP_CMD_SAFE_CONTAINER_LEN:
+        rc = warp_cmd_safe_container_len(WARP_CMD_SLOT(type), g_hdr->cmd_text);
+        break;
+    case WARP_CMD_SAFE_CONTAINER_GET:
+        rc = warp_cmd_safe_container_get(WARP_CMD_SLOT(type),
+                                         (int)g_hdr->vars[0],
+                                         (int)g_hdr->vars[1]);
+        break;
+    case WARP_CMD_SAFE_DICT_GET:
+        rc = warp_cmd_safe_dict_get(WARP_CMD_SLOT(type), (int)g_hdr->vars[2],
+                                    g_hdr->cmd_text);
         break;
     case WARP_CMD_MAKE:
     case WARP_CMD_CALL:

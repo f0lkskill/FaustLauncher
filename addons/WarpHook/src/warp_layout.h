@@ -176,6 +176,10 @@
 #define WARP_CMD_ARRAY_SET_REF 36  /* 写数组引用元素（带 GC 写屏障） */
 #define WARP_CMD_OBJECT_VALID 37   /* 校验对象槽指针有效且类名匹配 */
 #define WARP_CMD_OBJECT_CLASS 38   /* 读对象槽的运行时类名 → cmd_text */
+#define WARP_CMD_SAFE_FIELD_GET 39  /* 校验对象+读字段，同一条主线程命令 */
+#define WARP_CMD_SAFE_CONTAINER_LEN 40
+#define WARP_CMD_SAFE_CONTAINER_GET 41
+#define WARP_CMD_SAFE_DICT_GET 42
 
 #define WARP_CMD_CODE(t)    ((t) & 0xFF)
 #define WARP_CMD_ARGC(t)    (((t) >> 8) & 0xF)

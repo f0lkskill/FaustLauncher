@@ -149,6 +149,10 @@ CMD_MAKE_ARRAY = 35      # 按元素类名+长度创建托管数组
 CMD_ARRAY_SET_REF = 36   # 写数组引用元素（带 GC 写屏障）
 CMD_OBJECT_VALID = 37    # 校验对象槽有效且类名匹配
 CMD_OBJECT_CLASS = 38    # 读对象运行时类名
+CMD_SAFE_FIELD_GET = 39  # 原子：校验对象+读字段
+CMD_SAFE_CONTAINER_LEN = 40
+CMD_SAFE_CONTAINER_GET = 41
+CMD_SAFE_DICT_GET = 42
 
 BATCH_OP_STRING = 1
 BATCH_OP_FIELD_GET = 2
@@ -2824,6 +2828,39 @@ class Host:
             return None
         raw = bytes(block.cfg.cmd_text).split(b"\0", 1)[0]
         return raw.decode("utf-8", "replace") or None
+
+    def safe_field_get(self, slot, klass, field, timeout=3.0):
+        """同一条主线程命令内：校验对象类名后读取字段原始 64 位值。"""
+        text = f"{klass}::{field}"
+        result = self._command(CMD_SAFE_FIELD_GET, text, timeout, slot=slot)
+        if result != "已执行":
+            return None
+        block = self.block()
+        if block is None:
+            return None
+        low = int(block.cfg.vars[6]) & 0xFFFFFFFF
+        high = int(block.cfg.vars[7]) & 0xFFFFFFFF
+        return low | (high << 32)
+
+    def safe_container_len(self, slot, expected="", timeout=3.0):
+        result = self._command(CMD_SAFE_CONTAINER_LEN, str(expected), timeout,
+                               slot=slot)
+        if result != "已执行":
+            return None
+        block = self.block()
+        return int(block.cfg.vars[6]) if block else None
+
+    def safe_container_get(self, slot, index, out_slot, timeout=3.0):
+        result = self._command(CMD_SAFE_CONTAINER_GET, "", timeout, slot=slot,
+                               args=(int(index), int(out_slot)))
+        return result == "已执行"
+
+    def safe_dict_get(self, slot, key, out_slot, stride=24, value_off=16,
+                      timeout=3.0):
+        result = self._command(CMD_SAFE_DICT_GET, str(key), timeout, slot=slot,
+                               args=(int(stride), int(value_off),
+                                     int(out_slot)))
+        return result == "已执行"
 
     @_command_transaction
     def call(self, method, slot=None, args=(), ret="int32", out_slot=-1,

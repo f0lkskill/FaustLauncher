@@ -42,6 +42,10 @@
 | `WARP_CMD_ARRAY_SET_REF` | 36 | 写数组引用元素（带 GC 写屏障） |
 | `WARP_CMD_OBJECT_VALID` | 37 | 校验对象槽指针有效且类名（含基类）匹配 |
 | `WARP_CMD_OBJECT_CLASS` | 38 | 读对象运行时类名 → `cmd_text` |
+| `WARP_CMD_SAFE_FIELD_GET` | 39 | 原子：校验对象类名后读字段 |
+| `WARP_CMD_SAFE_CONTAINER_LEN` | 40 | 原子：校验后读容器长度 |
+| `WARP_CMD_SAFE_CONTAINER_GET` | 41 | 原子：校验后取容器元素 |
+| `WARP_CMD_SAFE_DICT_GET` | 42 | 原子：校验后按 key 取字典值 |
 
 字段查找沿基类链进行，最多 32 层。
 
@@ -64,6 +68,10 @@ host.make_array("System.String", 2, 3)
 host.array_set_ref(3, 0, string_slot)
 host.object_valid(slot, "SinActionModel")     # 指针可读 + 类名/基类匹配
 host.object_class(slot)                       # 运行时类名
+host.safe_field_get(slot, "SinActionModel", "_unitModel")
+host.safe_container_len(slot)
+host.safe_container_get(list_slot, 0, out_slot)
+host.safe_dict_get(dict_slot, "key", out_slot)
 ```
 
 - `field_get_raw` 返回原始 64 位值：引用字段是对象指针，值类型是低 64 位；
