@@ -1384,6 +1384,37 @@ int warp_cmd_apply_data(void)
 
 /* v28：通用实例字段解析。输入 "类名::字段名"，沿基类链找字段。
  * 只做元数据查询，不包含任何具体游戏语义。 */
+static void *warp_find_class_any(const char *name)
+{
+    /* 字段解析允许只写短名：按短名扫全部 assembly。
+     * 只影响 FIELD_GET 的字段定位，不改变对象类型匹配。 */
+    size_t count = 0;
+    size_t i;
+    void **asm_list;
+    const char *dot;
+    const char *short_name = name;
+
+    if (!name || !name[0] || !g_ic.domain_get_assemblies ||
+        !g_ic.assembly_get_image || !g_ic.class_from_name)
+        return NULL;
+    dot = strrchr(name, '.');
+    if (dot && dot[1])
+        short_name = dot + 1;
+    asm_list = g_ic.domain_get_assemblies(g_domain, &count);
+    if (!asm_list)
+        return NULL;
+    for (i = 0; i < count; i++) {
+        void *image = g_ic.assembly_get_image(asm_list[i]);
+        void *klass;
+        if (!image)
+            continue;
+        klass = g_ic.class_from_name(image, "", short_name);
+        if (klass)
+            return klass;
+    }
+    return NULL;
+}
+
 static void *warp_resolve_instance_field(const char *text_src)
 {
     char text[WARP_CMD_TEXT_LEN];
@@ -1403,6 +1434,8 @@ static void *warp_resolve_instance_field(const char *text_src)
     *sep = '\0';
     fname = sep + 2;
     klass = warp_find_class(g_domain, text);
+    if (!klass)
+        klass = warp_find_class_any(text);
     if (!klass)
         return NULL;
     for (cur = klass, depth = 0; cur && depth < 32; depth++) {
@@ -1763,6 +1796,7 @@ static int warp_object_matches(void *obj, const char *expected_class)
 {
     void *klass;
     int depth;
+    const char *short_name = expected_class;
 
     if (!obj || !warp_readable_ptr(obj, 8))
         return 0;
@@ -1771,9 +1805,15 @@ static int warp_object_matches(void *obj, const char *expected_class)
         return 0;
     if (!expected_class || !expected_class[0] || !g_ic.class_get_name)
         return 1;
+    /* 允许调用方写「命名空间.类名」；il2cpp class_get_name 只返回短名。 */
+    {
+        const char *dot = strrchr(expected_class, '.');
+        if (dot && dot[1])
+            short_name = dot + 1;
+    }
     for (depth = 0; klass && depth < 32; depth++) {
         const char *name = g_ic.class_get_name(klass);
-        if (name && strcmp(name, expected_class) == 0)
+        if (name && strcmp(name, short_name) == 0)
             return 1;
         if (!g_ic.class_get_parent)
             break;
@@ -2271,6 +2311,12 @@ int warp_cmd_run_arena(void)
                 ap = next ? next + 1 : NULL;
             }
             if (!ok) break;
+            /* r->c 作为可选守卫句柄：非 0 时若该句柄为空则跳过调用（视为成功、无输出）。
+             * 这是通用条件调用机制，不涉及任何场景语义。 */
+            if (r->c && r->c < WARP_ARENA_HANDLES && handles[r->c] == 0) {
+                out_value = 0;
+                break;
+            }
             method = warp_find_method(klass, mname, argc);
             if (!method || !g_ic.runtime_invoke) { ok = 0; break; }
             ret = warp_safe_invoke(method, obj, argc ? params : NULL, &exc);

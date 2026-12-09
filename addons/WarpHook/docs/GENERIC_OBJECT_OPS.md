@@ -108,7 +108,7 @@ host.run_arena([
 | 8 | `ARENA_LOAD_OFFSET` | `a=对象句柄`，`b=偏移`，`c=out` |
 | 9 | `ARENA_CALL_INT` | `a=对象句柄`，`b=out`，`text=期望类|类::方法`（返回值类型） |
 | 10 | `ARENA_DICT_ITER` | `a=字典句柄`，`b=nth`，`c=out_key`，`d=out_value` |
-| 11 | `ARENA_INVOKE` | `a=目标句柄`，`b=out`，`d=返回类型(0=void,1=int,2=ref,3=bool)`，`text=对象类名|声明类::方法|h<句柄>|i<整数>...`（最多 6 实参） |
+| 11 | `ARENA_INVOKE` | `a=目标句柄`，`b=out`，`c=可选守卫句柄(非 0 且该句柄为空时跳过调用、视为成功)`，`d=返回类型(0=void,1=int,2=ref,3=bool)`，`text=对象类名|声明类::方法|h<句柄>|i<整数>...`（最多 6 实参） |
 
 所有 Arena 读取在一条主线程命令内完成，中间对象不会被其他插件覆盖。
 
