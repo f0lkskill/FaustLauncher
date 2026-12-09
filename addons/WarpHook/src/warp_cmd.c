@@ -1950,6 +1950,7 @@ int warp_cmd_safe_call_ref(int slot, int out_slot, const char *text_src)
 #define WARP_ARENA_LOAD_OFFSET 8
 #define WARP_ARENA_CALL_INT 9
 #define WARP_ARENA_DICT_ITER 10
+#define WARP_ARENA_INVOKE 11
 
 #pragma pack(push, 1)
 typedef struct _WARP_ARENA_REC {
@@ -2223,8 +2224,72 @@ int warp_cmd_run_arena(void)
                 *(int32_t *)((char *)ret + 0x10);
             break;
         }
-        case WARP_ARENA_DICT_ITER: {
-            const char *name;
+        case WARP_ARENA_INVOKE: {
+            /* 通用方法调用：text = "ObjClass|DeclClass::Method|h<句柄>|i<整数>..."
+             * r->a = 目标句柄，r->b = 输出句柄，r->d = 返回类型
+             * (0=void, 1=int32, 2=引用, 3=bool)。对象实参按 invoke 约定直接传指针，
+             * 值类型实参传栈上地址。 */
+            char text1[WARP_CMD_TEXT_LEN];
+            char *bar, *sep, *ap, *next;
+            const char *mname;
+            void *klass, *method, *exc = NULL, *ret = NULL;
+            void *params[6];
+            int ival[6];
+            int argc = 0, k;
+            int retkind = (int)r->d;
+
+            in_handle = (r->a < WARP_ARENA_HANDLES) ? handles[r->a] : 0;
+            obj = (void *)(uintptr_t)in_handle;
+            lstrcpynA(text1, r->text, (int)sizeof(text1));
+            bar = strchr(text1, '|');
+            if (!bar || !bar[1] || !obj) { ok = 0; break; }
+            *bar = '\0';
+            if (!warp_object_matches(obj, text1)) { ok = 0; break; }
+            ap = strchr(bar + 1, '|');
+            if (ap) *ap = '\0';
+            sep = strrchr(bar + 1, ':');
+            if (!sep || sep == bar + 1 || sep[-1] != ':') { ok = 0; break; }
+            sep[-1] = '\0';
+            mname = sep + 1;
+            klass = warp_find_class(g_domain, bar + 1);
+            if (!klass) { ok = 0; break; }
+            if (ap) ap++;
+            for (k = 0; k < 6 && ap && *ap; k++) {
+                next = strchr(ap, '|');
+                if (next) *next = '\0';
+                if (ap[0] == 'h') {
+                    int h = atoi(ap + 1);
+                    if (h < 0 || h >= WARP_ARENA_HANDLES) { ok = 0; break; }
+                    params[argc] = (void *)(uintptr_t)handles[h];
+                } else if (ap[0] == 'i') {
+                    ival[argc] = atoi(ap + 1);
+                    params[argc] = &ival[argc];
+                } else {
+                    ok = 0; break;
+                }
+                argc++;
+                ap = next ? next + 1 : NULL;
+            }
+            if (!ok) break;
+            method = warp_find_method(klass, mname, argc);
+            if (!method || !g_ic.runtime_invoke) { ok = 0; break; }
+            ret = warp_safe_invoke(method, obj, argc ? params : NULL, &exc);
+            if (exc) { ok = 0; break; }
+            if (retkind == 1) {
+                if (!ret) { ok = 0; break; }
+                out_value = (uint64_t)(uint32_t)*(int32_t *)((char *)ret + 0x10);
+            } else if (retkind == 3) {
+                if (!ret) { ok = 0; break; }
+                out_value = (uint64_t)(uint32_t)*(uint8_t *)((char *)ret + 0x10);
+            } else if (retkind == 2) {
+                if (!ret) { ok = 0; break; }
+                out_value = (uint64_t)(uintptr_t)ret;
+            } else {
+                out_value = 1;
+            }
+            break;
+        }
+        case WARP_ARENA_DICT_ITER: {            const char *name;
             void *entries;
             int n, nth = (int)r->b;
             int j;
@@ -2281,6 +2346,8 @@ int warp_cmd_run_arena(void)
         if (r->op == WARP_ARENA_LOAD_OFFSET && r->c < WARP_ARENA_HANDLES)
             handles[r->c] = ok ? out_value : 0;
         if (r->op == WARP_ARENA_CALL_INT && r->b < WARP_ARENA_HANDLES)
+            handles[r->b] = ok ? out_value : 0;
+        if (r->op == WARP_ARENA_INVOKE && r->b < WARP_ARENA_HANDLES)
             handles[r->b] = ok ? out_value : 0;
         if (r->op == WARP_ARENA_DICT_ITER && !ok) {
             if (r->c < WARP_ARENA_HANDLES)
