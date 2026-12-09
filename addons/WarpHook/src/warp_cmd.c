@@ -1887,6 +1887,51 @@ int warp_cmd_safe_dict_get(int slot, int out_slot, const char *key)
     return warp_cmd_dict_get(slot, out_slot, key);
 }
 
+int warp_cmd_safe_call_ref(int slot, int out_slot, const char *text_src)
+{
+    char text[WARP_CMD_TEXT_LEN];
+    char *bar;
+    char *sep;
+    const char *cls;
+    const char *method_name;
+    void *obj, *klass, *method, *result, *exc = NULL;
+
+    if (!g_hdr || slot < 0 || slot >= WARP_OBJECT_COUNT ||
+        out_slot < 0 || out_slot >= WARP_OBJECT_COUNT)
+        return WARP_CMD_RES_BAD_SLOT;
+    if (!g_ic.runtime_invoke)
+        return WARP_CMD_RES_FAIL;
+    obj = warp_slot_get(slot);
+    lstrcpynA(text, text_src ? text_src : "", (int)sizeof(text));
+    bar = strchr(text, '|');
+    if (!bar || !bar[1])
+        return WARP_CMD_RES_FAIL;
+    *bar = '\0';
+    cls = text;
+    sep = strrchr(bar + 1, ':');
+    if (!sep)
+        return WARP_CMD_RES_FAIL;
+    /* "Class::Method"：找到第二个冒号 */
+    if (sep == bar + 1 || sep[-1] != ':')
+        return WARP_CMD_RES_FAIL;
+    sep[-1] = '\0';
+    method_name = sep + 1;
+    if (!warp_object_matches(obj, cls)) {
+        warp_log("safe_call: object invalid", 0);
+        return WARP_CMD_RES_FAIL;
+    }
+    klass = warp_find_class(g_domain, bar + 1);
+    method = klass ? warp_find_method(klass, method_name, 0) : NULL;
+    if (!method)
+        return WARP_CMD_RES_NO_CLASS;
+    result = warp_safe_invoke(method, obj, NULL, &exc);
+    if (!result || exc)
+        return WARP_CMD_RES_FAIL;
+    warp_slot_put(out_slot, result, 1);
+    warp_log("safe_call: ok", out_slot);
+    return WARP_CMD_RES_OK;
+}
+
 /* ---- v28：通用 BATCH 执行器 ----
  * Python 写 batch.bin，宿主在主线程一次执行，减少命令往返。
  * 指令只包含字段/容器/字典/字符串等通用对象操作，不含场景语义。
@@ -3293,6 +3338,10 @@ void warp_pump_commands(void)
         break;
     case WARP_CMD_SAFE_DICT_GET:
         rc = warp_cmd_safe_dict_get(WARP_CMD_SLOT(type), (int)g_hdr->vars[2],
+                                    g_hdr->cmd_text);
+        break;
+    case WARP_CMD_SAFE_CALL_REF:
+        rc = warp_cmd_safe_call_ref(WARP_CMD_SLOT(type), (int)g_hdr->vars[2],
                                     g_hdr->cmd_text);
         break;
     case WARP_CMD_MAKE:

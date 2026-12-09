@@ -13,6 +13,7 @@
 - 新增 `OBJECT_VALID`（37）：VirtualQuery 可读性检查 + 类名/基类链校验，避免访问已销毁对象。
 - 新增 `OBJECT_CLASS`（38）：读取对象运行时类名。
 - 新增 `SAFE_FIELD_GET`（39）/`SAFE_CONTAINER_LEN`（40）/`SAFE_CONTAINER_GET`（41）/`SAFE_DICT_GET`（42）：把“对象校验 + 读取”合并到同一条主线程命令，消除校验后对象被替换的竞态窗口。
+- 新增 `SAFE_CALL_REF`（43）：校验对象类名后，在同一主线程命令里调用 0 参 getter，引用返回值落对象槽。
 - `Host._command` 在 `seq == ack` 但结果仍为 BUSY 时自动复位，避免上一局/崩溃残留把命令通道永久判忙。
 - `FIELD_SET_REF` 与 BATCH 的引用写入改为优先走 GC 写屏障，避免增量 GC 回收。
 - il2cpp 导出表 24 → 32，新增字段偏移/名称/类型/读写、类字段枚举、对象类、类名等 8 个导出。

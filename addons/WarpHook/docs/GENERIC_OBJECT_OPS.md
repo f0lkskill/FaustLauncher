@@ -46,6 +46,7 @@
 | `WARP_CMD_SAFE_CONTAINER_LEN` | 40 | 原子：校验后读容器长度 |
 | `WARP_CMD_SAFE_CONTAINER_GET` | 41 | 原子：校验后取容器元素 |
 | `WARP_CMD_SAFE_DICT_GET` | 42 | 原子：校验后按 key 取字典值 |
+| `WARP_CMD_SAFE_CALL_REF` | 43 | 原子：校验对象后主线程调用 0 参方法，引用返回落槽 |
 
 字段查找沿基类链进行，最多 32 层。
 
@@ -72,6 +73,8 @@ host.safe_field_get(slot, "SinActionModel", "_unitModel")
 host.safe_container_len(slot)
 host.safe_container_get(list_slot, 0, out_slot)
 host.safe_dict_get(dict_slot, "key", out_slot)
+host.safe_call_ref("BattleUnitModel::GetSkillList", unit_slot,
+                   "BattleUnitModel", out_slot)
 ```
 
 - `field_get_raw` 返回原始 64 位值：引用字段是对象指针，值类型是低 64 位；

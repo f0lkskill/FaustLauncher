@@ -180,6 +180,7 @@
 #define WARP_CMD_SAFE_CONTAINER_LEN 40
 #define WARP_CMD_SAFE_CONTAINER_GET 41
 #define WARP_CMD_SAFE_DICT_GET 42
+#define WARP_CMD_SAFE_CALL_REF 43   /* 校验对象后主线程调用 0 参方法，引用返回落槽 */
 
 #define WARP_CMD_CODE(t)    ((t) & 0xFF)
 #define WARP_CMD_ARGC(t)    (((t) >> 8) & 0xF)

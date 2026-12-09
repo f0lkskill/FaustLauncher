@@ -153,6 +153,7 @@ CMD_SAFE_FIELD_GET = 39  # 原子：校验对象+读字段
 CMD_SAFE_CONTAINER_LEN = 40
 CMD_SAFE_CONTAINER_GET = 41
 CMD_SAFE_DICT_GET = 42
+CMD_SAFE_CALL_REF = 43   # 校验对象后主线程调用 0 参方法
 
 BATCH_OP_STRING = 1
 BATCH_OP_FIELD_GET = 2
@@ -2860,6 +2861,14 @@ class Host:
         result = self._command(CMD_SAFE_DICT_GET, str(key), timeout, slot=slot,
                                args=(int(stride), int(value_off),
                                      int(out_slot)))
+        return result == "已执行"
+
+    def safe_call_ref(self, method, slot, expected_class, out_slot,
+                      timeout=5.0):
+        """校验对象类名后，在主线程调用 0 参方法，引用返回值落 ``out_slot``。"""
+        text = f"{expected_class}|{method}"
+        result = self._command(CMD_SAFE_CALL_REF, text, timeout, slot=slot,
+                               args=(0, 0, int(out_slot)))
         return result == "已执行"
 
     @_command_transaction
