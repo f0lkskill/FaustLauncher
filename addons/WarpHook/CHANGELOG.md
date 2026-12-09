@@ -1,3 +1,9 @@
+## 1.0.9 - Arena 阵营/字典扩展（2026-12-09）
+
+- Arena 新增 `CALL_INT`（9）：主线程调用返回值类型 getter，读取 boxed int。
+- Arena 新增 `DICT_ITER`（10）：按活跃条目遍历 `Dictionary<int,T>`，输出 key 与 value 句柄。
+- 插件版本 1.0.9，DLL 文件名 `WarpHost_1.0.9.dll`；协议仍为 v28。
+
 ## 1.0.8 - 本地句柄 Arena（2026-12-09）
 
 - 新增 `RUN_ARENA`（44）：一次主线程执行内使用私有句柄表（0..63），中间对象不写入全局对象槽，避免与其他插件抢占槽位。

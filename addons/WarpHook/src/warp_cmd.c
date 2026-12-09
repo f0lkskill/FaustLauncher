@@ -1948,6 +1948,8 @@ int warp_cmd_safe_call_ref(int slot, int out_slot, const char *text_src)
 #define WARP_ARENA_CALL_REF 6
 #define WARP_ARENA_OBJECT_VALID 7
 #define WARP_ARENA_LOAD_OFFSET 8
+#define WARP_ARENA_CALL_INT 9
+#define WARP_ARENA_DICT_ITER 10
 
 #pragma pack(push, 1)
 typedef struct _WARP_ARENA_REC {
@@ -2196,6 +2198,64 @@ int warp_cmd_run_arena(void)
             memcpy(&out_value, (char *)obj + (uint32_t)r->b,
                    sizeof(out_value));
             break;
+        case WARP_ARENA_CALL_INT: {
+            char text1[WARP_CMD_TEXT_LEN];
+            char *bar, *sep;
+            const char *mname;
+            void *klass, *method, *exc = NULL, *ret = NULL;
+            in_handle = (r->a < WARP_ARENA_HANDLES) ? handles[r->a] : 0;
+            obj = (void *)(uintptr_t)in_handle;
+            lstrcpynA(text1, r->text, (int)sizeof(text1));
+            bar = strchr(text1, '|');
+            if (!bar || !bar[1] || !obj) { ok = 0; break; }
+            *bar = '\0';
+            if (!warp_object_matches(obj, text1)) { ok = 0; break; }
+            sep = strrchr(bar + 1, ':');
+            if (!sep || sep == bar + 1 || sep[-1] != ':') { ok = 0; break; }
+            sep[-1] = '\0';
+            mname = sep + 1;
+            klass = warp_find_class(g_domain, bar + 1);
+            method = klass ? warp_find_method(klass, mname, 0) : NULL;
+            if (!method || !g_ic.runtime_invoke) { ok = 0; break; }
+            ret = warp_safe_invoke(method, obj, NULL, &exc);
+            if (!ret || exc) { ok = 0; break; }
+            out_value = (uint64_t)(uint32_t)
+                *(int32_t *)((char *)ret + 0x10);
+            break;
+        }
+        case WARP_ARENA_DICT_ITER: {
+            const char *name;
+            void *entries;
+            int n, nth = (int)r->b;
+            int j;
+            in_handle = (r->a < WARP_ARENA_HANDLES) ? handles[r->a] : 0;
+            obj = (void *)(uintptr_t)in_handle;
+            if (!obj || !warp_object_matches(obj, "")) { ok = 0; break; }
+            name = warp_object_class_name(obj);
+            if (!name || !strstr(name, "Dictionary")) { ok = 0; break; }
+            entries = *(void **)((char *)obj + 0x18);
+            n = *(int *)((char *)obj + 0x20);
+            if (!entries || n <= 0 || n > 1000000) { ok = 0; break; }
+            for (j = 0; j < n; j++) {
+                char *entry = (char *)entries + 0x20 + (size_t)j * 24;
+                int hash = *(int *)entry;
+                if (hash < 0)
+                    continue;
+                if (nth-- > 0)
+                    continue;
+                if (r->c < WARP_ARENA_HANDLES)
+                    handles[r->c] = (uint64_t)(uint32_t)
+                        *(int32_t *)(entry + 8);
+                if (r->d < WARP_ARENA_HANDLES)
+                    handles[r->d] = (uint64_t)(uintptr_t)
+                        *(void **)(entry + 16);
+                ok = 1;
+                break;
+            }
+            if (j >= n)
+                ok = 0;
+            break;
+        }
         default:
             ok = 0;
             break;
@@ -2220,6 +2280,14 @@ int warp_cmd_run_arena(void)
             handles[r->b] = out_value;
         if (r->op == WARP_ARENA_LOAD_OFFSET && r->c < WARP_ARENA_HANDLES)
             handles[r->c] = ok ? out_value : 0;
+        if (r->op == WARP_ARENA_CALL_INT && r->b < WARP_ARENA_HANDLES)
+            handles[r->b] = ok ? out_value : 0;
+        if (r->op == WARP_ARENA_DICT_ITER && !ok) {
+            if (r->c < WARP_ARENA_HANDLES)
+                handles[r->c] = 0;
+            if (r->d < WARP_ARENA_HANDLES)
+                handles[r->d] = 0;
+        }
         if (!ok)
             failed++;
     }
