@@ -198,6 +198,7 @@ int warp_cmd_safe_container_len(int slot, const char *expected);
 int warp_cmd_safe_container_get(int slot, int index, int out_slot);
 int warp_cmd_safe_dict_get(int slot, int out_slot, const char *key);
 int warp_cmd_safe_call_ref(int slot, int out_slot, const char *text);
+int warp_cmd_run_arena(void);
 /* v27：按 textmap.bin 把旧文本替换成目标文本；未命中返回 NULL。 */
 void *warp_textmap_lookup(void *il2cpp_string);
 int warp_cmd_write_list(int slot, int index, int value);

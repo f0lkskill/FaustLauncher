@@ -1932,6 +1932,311 @@ int warp_cmd_safe_call_ref(int slot, int out_slot, const char *text_src)
     return WARP_CMD_RES_OK;
 }
 
+/* ---- v28：本地句柄 Arena ----
+ * 指令只用 Arena 内部句柄（0..63），不写全局对象槽；执行完把句柄表写入
+ * arena_result.bin 供 Python 读取。旧 BATCH/对象槽 API 保持原样。
+ */
+#define WARP_ARENA_MAGIC 0x4E524157u        /* "WARN" */
+#define WARP_ARENA_RESULT_MAGIC 0x53524157u  /* "WARS" */
+#define WARP_ARENA_HANDLES 64
+
+#define WARP_ARENA_STATIC 1
+#define WARP_ARENA_FIELD_GET 2
+#define WARP_ARENA_CONTAINER_LEN 3
+#define WARP_ARENA_CONTAINER_GET 4
+#define WARP_ARENA_DICT_GET 5
+#define WARP_ARENA_CALL_REF 6
+#define WARP_ARENA_OBJECT_VALID 7
+#define WARP_ARENA_LOAD_OFFSET 8
+
+#pragma pack(push, 1)
+typedef struct _WARP_ARENA_REC {
+    uint16_t op;
+    uint16_t flags;
+    uint32_t a, b, c, d;
+    char text[248];
+} WARP_ARENA_REC;
+#pragma pack(pop)
+
+static int warp_write_addon_file(const wchar_t *name, const void *data,
+                                 DWORD size)
+{
+    wchar_t path[512];
+    HANDLE f;
+    DWORD written = 0;
+    int ok;
+
+    if (!warp_addon_path(name, path,
+                         (DWORD)(sizeof(path) / sizeof(path[0]))))
+        return 0;
+    f = CreateFileW(path, GENERIC_WRITE, 0, NULL, CREATE_ALWAYS,
+                    FILE_ATTRIBUTE_NORMAL, NULL);
+    if (f == INVALID_HANDLE_VALUE)
+        return 0;
+    ok = WriteFile(f, data, size, &written, NULL) && written == size;
+    CloseHandle(f);
+    return ok;
+}
+
+static void *warp_arena_static_ref(const char *text_src)
+{
+    char text[WARP_CMD_TEXT_LEN];
+    char *sep;
+    const char *fname;
+    void *klass, *cur, *field = NULL, *value = NULL;
+    int depth;
+
+    if (!text_src || !g_ic.class_get_field_from_name ||
+        !g_ic.field_static_get_value)
+        return NULL;
+    lstrcpynA(text, text_src, (int)sizeof(text));
+    sep = strstr(text, "::");
+    if (!sep || sep == text || !sep[2])
+        return NULL;
+    *sep = '\0';
+    fname = sep + 2;
+    klass = warp_find_class(g_domain, text);
+    if (!klass)
+        return NULL;
+    for (cur = klass, depth = 0; cur && depth < 32; depth++) {
+        field = g_ic.class_get_field_from_name(cur, fname);
+        if (field)
+            break;
+        if (!g_ic.class_get_parent)
+            break;
+        cur = g_ic.class_get_parent(cur);
+    }
+    if (!field)
+        return NULL;
+    g_ic.field_static_get_value(field, &value);
+    return value;
+}
+
+int warp_cmd_run_arena(void)
+{
+    wchar_t path[512];
+    DWORD size = 0;
+    unsigned char *buf;
+    uint32_t count, i;
+    WARP_ARENA_REC *recs;
+    uint64_t handles[WARP_ARENA_HANDLES];
+    int failed = 0;
+    struct {
+        uint32_t magic;
+        uint32_t count;
+        uint64_t handles[WARP_ARENA_HANDLES];
+    } result;
+    char tbuf[128];
+
+    if (!warp_addon_path(L"arena.bin", path,
+                         (DWORD)(sizeof(path) / sizeof(path[0]))))
+        return WARP_CMD_RES_FAIL;
+    buf = (unsigned char *)warp_read_file(path, &size);
+    if (!buf) {
+        warp_log("arena: 读取 arena.bin 失败", 0);
+        return WARP_CMD_RES_FAIL;
+    }
+    if (size < 12 || *(uint32_t *)buf != WARP_ARENA_MAGIC ||
+        *(uint32_t *)(buf + 4) != 1u) {
+        warp_log("arena: 头部不匹配", 0);
+        free(buf);
+        return WARP_CMD_RES_FAIL;
+    }
+    count = *(uint32_t *)(buf + 8);
+    if (size < 12 + (size_t)count * sizeof(WARP_ARENA_REC)) {
+        free(buf);
+        return WARP_CMD_RES_FAIL;
+    }
+    recs = (WARP_ARENA_REC *)(buf + 12);
+    memset(handles, 0, sizeof(handles));
+    for (i = 0; i < count; i++) {
+        WARP_ARENA_REC *r = &recs[i];
+        char text1[WARP_CMD_TEXT_LEN];
+        char text2[WARP_CMD_TEXT_LEN];
+        uint64_t in_handle = 0, out_value = 0;
+        void *obj = NULL;
+        int ok = 1;
+
+        recs[i].text[sizeof(recs[i].text) - 1] = '\0';
+        switch (r->op) {
+        case WARP_ARENA_STATIC:
+            out_value = (uint64_t)(uintptr_t)warp_arena_static_ref(r->text);
+            ok = out_value != 0;
+            break;
+        case WARP_ARENA_FIELD_GET:
+        case WARP_ARENA_CALL_REF:
+            in_handle = (r->a < WARP_ARENA_HANDLES) ? handles[r->a] : 0;
+            obj = (void *)(uintptr_t)in_handle;
+            lstrcpynA(text1, r->text, (int)sizeof(text1));
+            lstrcpynA(text2, r->text, (int)sizeof(text2));
+            if (r->op == WARP_ARENA_FIELD_GET) {
+                char *sep = strstr(text1, "::");
+                void *field;
+                unsigned char value[16];
+                if (!sep || sep == text1 || !sep[2]) { ok = 0; break; }
+                *sep = '\0';
+                if (!warp_object_matches(obj, text1) ||
+                    !g_ic.field_get_value) { ok = 0; break; }
+                field = warp_resolve_instance_field(text2);
+                if (!field) { ok = 0; break; }
+                memset(value, 0, sizeof(value));
+                g_ic.field_get_value(obj, field, value);
+                memcpy(&out_value, value, sizeof(out_value));
+            } else {
+                char *bar = strchr(text1, '|');
+                char *sep;
+                const char *mname;
+                void *klass, *method, *exc = NULL;
+                if (!bar || !bar[1]) { ok = 0; break; }
+                *bar = '\0';
+                if (!warp_object_matches(obj, text1)) { ok = 0; break; }
+                sep = strrchr(bar + 1, ':');
+                if (!sep || sep == bar + 1 || sep[-1] != ':') { ok = 0; break; }
+                sep[-1] = '\0';
+                mname = sep + 1;
+                klass = warp_find_class(g_domain, bar + 1);
+                method = klass ? warp_find_method(klass, mname, 0) : NULL;
+                if (!method || !g_ic.runtime_invoke) { ok = 0; break; }
+                out_value = (uint64_t)(uintptr_t)
+                    warp_safe_invoke(method, obj, NULL, &exc);
+                ok = out_value != 0 && exc == NULL;
+            }
+            break;
+        case WARP_ARENA_CONTAINER_LEN:
+            obj = (void *)(uintptr_t)
+                ((r->a < WARP_ARENA_HANDLES) ? handles[r->a] : 0);
+            if (!obj || !warp_object_matches(obj, "")) { ok = 0; break; }
+            {
+                const char *name = warp_object_class_name(obj);
+                int n = -1;
+                if (!name) { ok = 0; break; }
+                if (strstr(name, "Dictionary")) {
+                    int total = *(int *)((char *)obj + 0x20);
+                    int free_count = *(int *)((char *)obj + 0x28);
+                    if (total >= 0 && free_count >= 0 && free_count <= total)
+                        n = total - free_count;
+                } else {
+                    n = *(int *)((char *)obj + 0x18);
+                }
+                if (n < 0) { ok = 0; break; }
+                out_value = (uint64_t)(uint32_t)n;
+            }
+            break;
+        case WARP_ARENA_CONTAINER_GET:
+            obj = (void *)(uintptr_t)
+                ((r->a < WARP_ARENA_HANDLES) ? handles[r->a] : 0);
+            if (!obj || !warp_object_matches(obj, "")) { ok = 0; break; }
+            {
+                const char *name = warp_object_class_name(obj);
+                int index = (int)r->b;
+                void *value = NULL;
+                if (!name) { ok = 0; break; }
+                if (strstr(name, "List")) {
+                    void *items = *(void **)((char *)obj + 0x10);
+                    int n = *(int *)((char *)obj + 0x18);
+                    if (items && index >= 0 && index < n)
+                        value = *(void **)((char *)items + 0x20 +
+                                           (size_t)index * 8);
+                } else {
+                    int n = *(int *)((char *)obj + 0x18);
+                    if (index >= 0 && index < n)
+                        value = *(void **)((char *)obj + 0x20 +
+                                           (size_t)index * 8);
+                }
+                if (!value) { ok = 0; break; }
+                out_value = (uint64_t)(uintptr_t)value;
+            }
+            break;
+        case WARP_ARENA_DICT_GET:
+            obj = (void *)(uintptr_t)
+                ((r->a < WARP_ARENA_HANDLES) ? handles[r->a] : 0);
+            if (!obj || !warp_object_matches(obj, "")) { ok = 0; break; }
+            {
+                const char *name = warp_object_class_name(obj);
+                wchar_t wide[256];
+                int wlen, n, stride = (int)r->c, value_off = (int)r->d;
+                void *entries, *value = NULL;
+                int j;
+                if (!name || !strstr(name, "Dictionary")) { ok = 0; break; }
+                wlen = MultiByteToWideChar(CP_UTF8, 0, r->text, -1, wide, 256);
+                if (wlen <= 0) { ok = 0; break; }
+                wlen -= 1;
+                if (stride <= 0) stride = 24;
+                if (value_off <= 0) value_off = 16;
+                entries = *(void **)((char *)obj + 0x18);
+                n = *(int *)((char *)obj + 0x20);
+                if (!entries || n <= 0 || n > 1000000) { ok = 0; break; }
+                for (j = 0; j < n; j++) {
+                    char *entry = (char *)entries + 0x20 + (size_t)j * stride;
+                    int hash = *(int *)entry;
+                    void *key_str;
+                    if (hash < 0)
+                        continue;
+                    key_str = *(void **)(entry +
+                                (value_off >= 16 ? value_off - 8 : 8));
+                    if (!warp_il2cpp_string_equals_utf8(key_str, wide, wlen))
+                        continue;
+                    value = *(void **)(entry + value_off);
+                    break;
+                }
+                if (!value) { ok = 0; break; }
+                out_value = (uint64_t)(uintptr_t)value;
+            }
+            break;
+        case WARP_ARENA_OBJECT_VALID:
+            in_handle = (r->a < WARP_ARENA_HANDLES) ? handles[r->a] : 0;
+            ok = warp_object_matches((void *)(uintptr_t)in_handle, r->text);
+            out_value = ok ? 1u : 0u;
+            ok = 1;
+            break;
+        case WARP_ARENA_LOAD_OFFSET:
+            in_handle = (r->a < WARP_ARENA_HANDLES) ? handles[r->a] : 0;
+            obj = (void *)(uintptr_t)in_handle;
+            if (!obj || !warp_object_matches(obj, "")) { ok = 0; break; }
+            memcpy(&out_value, (char *)obj + (uint32_t)r->b,
+                   sizeof(out_value));
+            break;
+        default:
+            ok = 0;
+            break;
+        }
+        if (r->b < WARP_ARENA_HANDLES && r->op != WARP_ARENA_CONTAINER_GET
+                && r->op != WARP_ARENA_OBJECT_VALID
+                && r->op != WARP_ARENA_LOAD_OFFSET) {
+            /* FIELD_GET/CALL/DICT 的 b 是输出句柄 */
+            if (r->op == WARP_ARENA_FIELD_GET ||
+                r->op == WARP_ARENA_CALL_REF ||
+                r->op == WARP_ARENA_DICT_GET) {
+                handles[r->b] = ok ? out_value : 0;
+            } else if (r->op == WARP_ARENA_STATIC) {
+                handles[r->b] = ok ? out_value : 0;
+            } else if (r->op == WARP_ARENA_CONTAINER_LEN) {
+                handles[r->b] = ok ? out_value : 0;
+            }
+        }
+        if (r->op == WARP_ARENA_CONTAINER_GET && r->c < WARP_ARENA_HANDLES)
+            handles[r->c] = ok ? out_value : 0;
+        if (r->op == WARP_ARENA_OBJECT_VALID && r->b < WARP_ARENA_HANDLES)
+            handles[r->b] = out_value;
+        if (r->op == WARP_ARENA_LOAD_OFFSET && r->c < WARP_ARENA_HANDLES)
+            handles[r->c] = ok ? out_value : 0;
+        if (!ok)
+            failed++;
+    }
+    free(buf);
+    result.magic = WARP_ARENA_RESULT_MAGIC;
+    result.count = WARP_ARENA_HANDLES;
+    memcpy(result.handles, handles, sizeof(handles));
+    if (!warp_write_addon_file(L"arena_result.bin", &result,
+                               (DWORD)sizeof(result))) {
+        warp_log("arena: 写 arena_result.bin 失败", 0);
+        return WARP_CMD_RES_FAIL;
+    }
+    snprintf(tbuf, sizeof(tbuf), "arena: 完成 %u / 失败 %d", count, failed);
+    warp_log(tbuf, 0);
+    return WARP_CMD_RES_OK;
+}
+
 /* ---- v28：通用 BATCH 执行器 ----
  * Python 写 batch.bin，宿主在主线程一次执行，减少命令往返。
  * 指令只包含字段/容器/字典/字符串等通用对象操作，不含场景语义。
@@ -3343,6 +3648,9 @@ void warp_pump_commands(void)
     case WARP_CMD_SAFE_CALL_REF:
         rc = warp_cmd_safe_call_ref(WARP_CMD_SLOT(type), (int)g_hdr->vars[2],
                                     g_hdr->cmd_text);
+        break;
+    case WARP_CMD_RUN_ARENA:
+        rc = warp_cmd_run_arena();
         break;
     case WARP_CMD_MAKE:
     case WARP_CMD_CALL:

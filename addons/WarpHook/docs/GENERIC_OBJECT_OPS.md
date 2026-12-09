@@ -47,6 +47,7 @@
 | `WARP_CMD_SAFE_CONTAINER_GET` | 41 | 原子：校验后取容器元素 |
 | `WARP_CMD_SAFE_DICT_GET` | 42 | 原子：校验后按 key 取字典值 |
 | `WARP_CMD_SAFE_CALL_REF` | 43 | 原子：校验对象后主线程调用 0 参方法，引用返回落槽 |
+| `WARP_CMD_RUN_ARENA` | 44 | 本地句柄 Arena：一次主线程执行，不写全局对象槽 |
 
 字段查找沿基类链进行，最多 32 层。
 
@@ -75,6 +76,12 @@ host.safe_container_get(list_slot, 0, out_slot)
 host.safe_dict_get(dict_slot, "key", out_slot)
 host.safe_call_ref("BattleUnitModel::GetSkillList", unit_slot,
                    "BattleUnitModel", out_slot)
+host.run_arena([
+    (host.ARENA_STATIC, 0, 0, 0, 0, "SinManager::_instance"),
+    (host.ARENA_FIELD_GET, 0, 1, 0, 0,
+     "SinManager::_sortingSinActionList"),
+    (host.ARENA_CONTAINER_LEN, 1, 2, 0, 0, ""),
+])
 ```
 
 - `field_get_raw` 返回原始 64 位值：引用字段是对象指针，值类型是低 64 位；
@@ -84,6 +91,23 @@ host.safe_call_ref("BattleUnitModel::GetSkillList", unit_slot,
 ## BATCH 指令
 
 `batch.bin` 每条记录 268 字节：`u16 op / u16 flags / u32 a,b,c,d / char text[248]`。
+
+## Arena 指令
+
+`arena.bin` 使用同一记录布局，但句柄只存在于本次命令的本地表（0..63），执行结果写 `arena_result.bin`。
+
+| op | 名称 | 参数 |
+| --- | --- | --- |
+| 1 | `ARENA_STATIC` | `b=out`，`text=类名::静态字段` |
+| 2 | `ARENA_FIELD_GET` | `a=对象句柄`，`b=out`，`text=类名::字段名` |
+| 3 | `ARENA_CONTAINER_LEN` | `a=容器句柄`，`b=out` |
+| 4 | `ARENA_CONTAINER_GET` | `a=容器句柄`，`b=index`，`c=out` |
+| 5 | `ARENA_DICT_GET` | `a=字典句柄`，`b=out`，`c=stride`，`d=value_off`，`text=key` |
+| 6 | `ARENA_CALL_REF` | `a=对象句柄`，`b=out`，`text=期望类|类::方法` |
+| 7 | `ARENA_OBJECT_VALID` | `a=对象句柄`，`b=out`，`text=期望类` |
+| 8 | `ARENA_LOAD_OFFSET` | `a=对象句柄`，`b=偏移`，`c=out` |
+
+所有 Arena 读取在一条主线程命令内完成，中间对象不会被其他插件覆盖。
 
 | op | 名称 | 参数 |
 | --- | --- | --- |

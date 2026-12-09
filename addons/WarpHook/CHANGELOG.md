@@ -1,3 +1,11 @@
+## 1.0.8 - 本地句柄 Arena（2026-12-09）
+
+- 新增 `RUN_ARENA`（44）：一次主线程执行内使用私有句柄表（0..63），中间对象不写入全局对象槽，避免与其他插件抢占槽位。
+- Arena 指令：`STATIC_GET`、`FIELD_GET`、`CONTAINER_LEN`、`CONTAINER_GET`、`DICT_GET`、`CALL_REF`、`OBJECT_VALID`、`LOAD_OFFSET`。
+- 执行结果写入 `arena_result.bin`，Python 通过 `host.run_arena(records)` 读取 64 个句柄值。
+- 旧 BATCH、对象槽、Safe 读命令全部保持不变，旧插件继续兼容。
+- 插件版本 1.0.8，DLL 文件名 `WarpHost_1.0.8.dll`；协议仍为 v28。
+
 ## 1.0.7 - 通用实例字段操作原语（2026-12-09）
 
 - 新增 `FIELD_OFFSET`（27）：按“类名::字段名”沿基类链解析实例字段偏移，插件不再写死 0x??。

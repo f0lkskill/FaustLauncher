@@ -297,3 +297,5 @@ addons/WarpHook/WarpHook_V*.dll
 addons/WarpHook/uilang.bin
 addons/WarpHook/textmap.bin
 addons/WarpHook/datatext.bin
+addons/WarpHook/arena.bin
+addons/WarpHook/arena_result.bin

@@ -181,6 +181,7 @@
 #define WARP_CMD_SAFE_CONTAINER_GET 41
 #define WARP_CMD_SAFE_DICT_GET 42
 #define WARP_CMD_SAFE_CALL_REF 43   /* 校验对象后主线程调用 0 参方法，引用返回落槽 */
+#define WARP_CMD_RUN_ARENA 44       /* 本地句柄 Arena：一次执行，不碰全局对象槽 */
 
 #define WARP_CMD_CODE(t)    ((t) & 0xFF)
 #define WARP_CMD_ARGC(t)    (((t) >> 8) & 0xF)
@@ -330,7 +331,7 @@
 
 /* 外绘标题显示的宿主版本，必须与 addon_info.json 的 version 一致；
  * test_protocol_layout.py 会做回归校验。 */
-#define WARP_HOOK_VERSION_TEXT   "1.0.7"
+#define WARP_HOOK_VERSION_TEXT   "1.0.8"
 #define WARP_OVERLAY_MAX_PANELS  8
 #define WARP_OVERLAY_MAX_ROWS    128
 #define WARP_OVERLAY_TITLE_LEN   64

@@ -154,6 +154,16 @@ CMD_SAFE_CONTAINER_LEN = 40
 CMD_SAFE_CONTAINER_GET = 41
 CMD_SAFE_DICT_GET = 42
 CMD_SAFE_CALL_REF = 43   # 校验对象后主线程调用 0 参方法
+CMD_RUN_ARENA = 44       # 本地句柄 Arena
+
+ARENA_STATIC = 1
+ARENA_FIELD_GET = 2
+ARENA_CONTAINER_LEN = 3
+ARENA_CONTAINER_GET = 4
+ARENA_DICT_GET = 5
+ARENA_CALL_REF = 6
+ARENA_OBJECT_VALID = 7
+ARENA_LOAD_OFFSET = 8
 
 BATCH_OP_STRING = 1
 BATCH_OP_FIELD_GET = 2
@@ -2870,6 +2880,39 @@ class Host:
         result = self._command(CMD_SAFE_CALL_REF, text, timeout, slot=slot,
                                args=(0, 0, int(out_slot)))
         return result == "已执行"
+
+    def run_arena(self, records, timeout=30.0):
+        """执行本地句柄 Arena。
+
+        每条记录：``(op, a, b, c, d, text)``，op 取 ``ARENA_*``。
+        返回 64 个句柄值的列表；失败记录对应句柄为 0。
+        """
+        chunks = []
+        for rec in records:
+            op, a, b, c, d, text = (list(rec) + [0, 0, 0, 0, "", ""])[:6]
+            tb = str(text or "").encode("utf-8")[:247]
+            tb = tb + b"\0"
+            if len(tb) < 248:
+                tb = tb + b"\0" * (248 - len(tb))
+            chunks.append(struct.pack("<HHIIII", int(op), 0, int(a), int(b),
+                                      int(c), int(d)) + tb)
+        path = os.path.join(_warp_dir(), "arena.bin")
+        with open(path, "wb") as fh:
+            fh.write(struct.pack("<III", 0x4E524157, 1, len(chunks)))
+            fh.write(b"".join(chunks))
+        result = self._command(CMD_RUN_ARENA, "", timeout)
+        if result != "已执行":
+            return None
+        rpath = os.path.join(_warp_dir(), "arena_result.bin")
+        try:
+            raw = open(rpath, "rb").read()
+        except OSError:
+            return None
+        if len(raw) < 8 or struct.unpack_from("<I", raw, 0)[0] != 0x53524157:
+            return None
+        count = struct.unpack_from("<I", raw, 4)[0]
+        count = min(count, (len(raw) - 8) // 8)
+        return list(struct.unpack_from("<%dQ" % count, raw, 8))
 
     @_command_transaction
     def call(self, method, slot=None, args=(), ret="int32", out_slot=-1,
