@@ -959,6 +959,21 @@ class Game(Protocol):
         """
         ...
 
+    def stage_link_node(self, source_node_id: int = 910803,
+                        stage_id: int = 990001,
+                        timeout: float = 3.0) -> dict:
+        """复用原节点：把它的 ``stageId`` 指向自定义关卡。
+
+        不新增节点、不改 UI 列表，章节位置和服务器语义都沿用原节点。
+        """
+        ...
+
+    def custom_stage_exit_settle(self, custom_stage_id: int,
+                                 source_stage_id: int,
+                                 timeout: float = 3.0) -> dict:
+        """block ``ExitStoryBattleCommand.Request``，伪造成功响应包并调 callback。"""
+        ...
+
     def custom_stage_server_guard(self, custom_stage_id: int,
                                   source_stage_id: int,
                                   custom_node_id: int | None = None,

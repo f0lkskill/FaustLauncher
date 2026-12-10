@@ -527,18 +527,39 @@ def _deep_clone_stage_on(host, source_id, slot=_SLOT_STAGE, timeout=3.0,
         host.write_int(20, 0x18, 0, timeout=timeout)
         _set_ptr_at(host, slot, off, host.object_ptr(20), timeout)
 
-    if strip_story:
+    story = _ptr_at(host, 26, 0x60, timeout)
+    if story:
+        host.put_slot(21, story)
+        result = host.call('System.Object::MemberwiseClone', slot=21,
+                           ret='ref', out_slot=20, via='invoke',
+                           timeout=timeout)
+        if isinstance(result, str) or not host.object_ptr(20):
+            return {'ok': False, 'reason': result or 'clone story failed'}
+        if strip_story:
+            # Keep a StoryInfo instance so LeaveStageForStoryBattle does not
+            # dereference null, but empty its enter/exit arrays and detail list.
+            for off in (0x10, 0x18):
+                array_ptr = _ptr_at(host, 20, off, timeout)
+                if not array_ptr:
+                    continue
+                host.put_slot(22, array_ptr)
+                array_result = host.call('System.Object::MemberwiseClone',
+                                         slot=22, ret='ref', out_slot=23,
+                                         via='invoke', timeout=timeout)
+                if (not isinstance(array_result, str) and
+                        host.object_ptr(23)):
+                    host.write_int(23, 0x18, 0, timeout=timeout)
+                    _set_ptr_at(host, 20, off, host.object_ptr(23), timeout)
+            others_ptr = _ptr_at(host, 20, 0x20, timeout)
+            if others_ptr:
+                host.put_slot(22, others_ptr)
+                if _clone_list_on(host, 22, 23, clone_items=False,
+                                  timeout=timeout):
+                    host.write_int(23, 0x18, 0, timeout=timeout)
+                    _set_ptr_at(host, 20, 0x20, host.object_ptr(23), timeout)
+        _set_ptr_at(host, slot, 0x60, host.object_ptr(20), timeout)
+    elif strip_story:
         _set_ptr_at(host, slot, 0x60, 0, timeout)
-    else:
-        story = _ptr_at(host, 26, 0x60, timeout)
-        if story:
-            host.put_slot(21, story)
-            result = host.call('System.Object::MemberwiseClone', slot=21,
-                               ret='ref', out_slot=20, via='invoke',
-                               timeout=timeout)
-            if isinstance(result, str) or not host.object_ptr(20):
-                return {'ok': False, 'reason': result or 'clone story failed'}
-            _set_ptr_at(host, slot, 0x60, host.object_ptr(20), timeout)
     host.write_int(slot, 0xA0, 0, timeout=timeout)
     host.write_int(slot, 0xA4, 0, timeout=timeout)
     stage_id = host.read(slot, [{'off': 0x10, 'deref': False}],
@@ -733,9 +754,17 @@ def _chapter_add_node_top_on(host, source_ui, source_sub_id, source_node_id,
     host.write_int(5, 0x50, 0, timeout=timeout)
     host.write_int(5, 0x51, 0, timeout=timeout)
     host.write_int(5, 0x78, 0, timeout=timeout)
+    node_before = host.read(24, [], kind='count', default=0,
+                            timeout=timeout) or 0
     appended = host.list_append(24, 5, timeout=timeout)
     if appended not in ('\u5df2\u6267\u884c', '\u6210\u529f'):
         return {'ok': False, 'reason': appended or 'append StageNodeInfo failed'}
+    # The UI is ordered by the node list, not by the UI wrapper list.  Insert
+    # the clone at index 0 and truncate the appended tail so the custom node
+    # shows at the top without duplicating or dropping original nodes.
+    inserted = host.list_insert(24, 0, 5, timeout=timeout)
+    if inserted in ('\u5df2\u6267\u884c', '\u6210\u529f'):
+        host.write_int(24, 0x18, node_before + 1, timeout=timeout)
 
     result = host.call('System.Object::MemberwiseClone', slot=source_ui,
                        ret='ref', out_slot=17, via='invoke', timeout=timeout)
@@ -1860,6 +1889,43 @@ class Live:
                  f'{stage_id}) -> {result}')
         return result
 
+    def stage_link_node(self, source_node_id=910803, stage_id=990001,
+                        timeout=3.0):
+        """把现有 ``StageNodeInfo`` 的 stageId 指向自定义关卡（复用原节点）。
+
+        不新增节点、不改 UI 列表：章节位置、服务器语义全部沿用原节点，
+        只需要 :meth:`custom_stage_server_guard` 把 stageid 改写回源关卡。
+        这是之前实机验证成功的路线（见 ``tools/dev/link_new_stage.py``）。
+        """
+        host = self.host()
+        node_id = int(source_node_id)
+        result = host.call('StaticDataManager::get_Instance', slot=None,
+                           ret='ref', out_slot=30, via='invoke',
+                           timeout=timeout)
+        if isinstance(result, str) or not host.object_ptr(30):
+            return {'ok': False, 'reason': result or 'StaticDataManager null'}
+        result = host.call('StaticDataManager::get_partList', slot=30,
+                           ret='ref', out_slot=31, via='invoke',
+                           timeout=timeout)
+        if isinstance(result, str) or not host.object_ptr(31):
+            return {'ok': False, 'reason': result or 'partList null'}
+        part_list_ptr = _ptr_at(host, 31, 0x10, timeout)
+        owner = _find_stage_node_list_on(host, node_id, part_list_ptr,
+                                         timeout=timeout)
+        if owner is None:
+            return {'ok': False, 'reason': f'node {node_id} not found'}
+        node_list_ptr, node_index = owner
+        host.put_slot(24, node_list_ptr)
+        host.put_slot(25, 0)
+        host.list_item(24, node_index, 25, timeout=timeout)
+        if not host.object_ptr(25):
+            return {'ok': False, 'reason': 'StageNodeInfo null'}
+        host.write_int(25, 0x1C, int(stage_id), timeout=timeout)
+        result = {'ok': True, 'node_id': node_id, 'stage_id': int(stage_id),
+                  'node_index': node_index}
+        self.log(f'stage_link_node({node_id} -> {stage_id}) -> {result}')
+        return result
+
     def custom_stage_server_guard(self, custom_stage_id, source_stage_id,
                                   custom_node_id=None, source_node_id=None,
                                   custom_subchapter_id=None,
@@ -1909,6 +1975,54 @@ class Live:
                   'source_stage_id': source, 'pairs': pairs,
                   'hooks': len(hooks)}
         self.log(f'custom_stage_server_guard({custom}->{source}) -> {result}')
+        return result
+
+    def custom_stage_exit_settle(self, custom_stage_id, source_stage_id,
+                                 timeout=3.0):
+        """伪造退出结算：block 官方请求，合成成功包并调用原 callback。
+
+        这是 DESIGN.md §25.4 方案 2 的实现：只拦
+        ``ExitStoryBattleCommand.Request``，不动全局 ``PostWebRequest``。
+        用 vars[5] 作总开关，真实结算完成后自动关闭，避免影响普通关卡。
+        """
+        host = self.host()
+        custom = int(custom_stage_id)
+        source = int(source_stage_id)
+        host.set_var(5, 1)
+        hook = host.hook(
+            'LimbusCompany.ChapterStageLibs.ExitStoryBattleCommand',
+            'Request', argc=2, block=True, when=0,
+            guard=(5, 1), cache=(2, 25))
+        host.push()
+
+        def _synthesize(h):
+            if not h.object_ptr(25):
+                self.log('退出结算伪造失败：callback 槽为空')
+                return
+            created = h.call('Server.ResPacket_ExitStageBattle::.ctor',
+                             slot=None, ret='ref', out_slot=20,
+                             via='invoke', timeout=timeout)
+            if isinstance(created, str) or not h.object_ptr(20):
+                self.log(f'退出结算伪造失败：构造响应包 {created}')
+                return
+            h.write_int(20, 0x10, source, timeout=timeout)   # stageid
+            h.write_int(20, 0x14, 1, timeout=timeout)        # iswin
+            h.write_int(20, 0x18, 1, timeout=timeout)        # cleartype
+            h.write_int(20, 0x1C, 0, timeout=timeout)        # addexptouser
+            result = h.call(
+                'System.Action`1<Server.ResPacket_ExitStageBattle>::Invoke',
+                slot=25, args=(('slot', 20),), via='invoke',
+                timeout=timeout)
+            self.log(f'退出结算已伪造：callback -> {result}')
+            h.set_var(5, 0)
+
+        service = getattr(self, '_service', None)
+        if service is not None:
+            service.on_hit(_synthesize, method='Request', once=True,
+                           thread=True)
+        result = {'ok': True, 'custom_stage_id': custom,
+                  'source_stage_id': source, 'hooks': 1}
+        self.log(f'custom_stage_exit_settle({custom}->{source}) -> {result}')
         return result
 
     def stage_bind(self, source_id, slot=_SLOT_STAGE, timeout=3.0):
@@ -2447,6 +2561,17 @@ def chapter_add_top(source_node_id=910803, new_node_id=910804,
                                   stage_id=stage_id,
                                   new_subchapter_id=new_subchapter_id,
                                   timeout=timeout)
+
+
+def stage_link_node(source_node_id=910803, stage_id=990001, timeout=3.0):
+    """复用原节点：把它的 stageId 指向自定义关卡。"""
+    return live().stage_link_node(source_node_id, stage_id, timeout=timeout)
+
+
+def custom_stage_exit_settle(custom_stage_id, source_stage_id, timeout=3.0):
+    """伪造自定义关卡的退出结算回调。"""
+    return live().custom_stage_exit_settle(
+        custom_stage_id, source_stage_id, timeout=timeout)
 
 
 def custom_stage_server_guard(custom_stage_id, source_stage_id,
