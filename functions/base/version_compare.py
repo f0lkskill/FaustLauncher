@@ -42,7 +42,9 @@ def parse_version_key(version):
         return (nums, _RANK_FIX, int(fix.group(1)) if fix else 1, hotfix_no)
     for name in _PRERELEASE_NAMES:
         if name in rest:
-            return (nums, _RANK_PRERELEASE, 0, hotfix_no)
+            pre = re.search(rf'{name}[._\-\s]*(\d+)', rest)
+            return (nums, _RANK_PRERELEASE,
+                    int(pre.group(1)) if pre else 0, hotfix_no)
     return (nums, _RANK_RELEASE, 0, hotfix_no)
 
 def is_newer_version(candidate, current):

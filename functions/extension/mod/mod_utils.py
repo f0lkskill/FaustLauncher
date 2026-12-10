@@ -39,6 +39,7 @@ from functions.base.common.path_utils import get_mod_root_dir
 from functions.web_update.translation_source import get_translation_dir_name as _translation_dir_name
 from subprocess import run, CREATE_NO_WINDOW
 from functions.base.common.json_io import read_json
+from functions.base.common.asset_info import clean_asset_info_files
 
 
 def _decode_output(data):
@@ -653,7 +654,16 @@ class ModManager:
         all_mod_paths = self.get_mod_path()
         if not all_mod_paths:
             print("mods 目录下没有可处理的 mod, 跳过本轮残留清理")
+            self._cleanup_orphan_bank_backups(set())
             return loaded_mods
+        # 载入前先清掉 Mod 源目录里的 Unity 缓存元数据，避免 Installer.bat
+        # 或投放复制把它们带进游戏缓存、覆盖 Unity 自己的 __info 索引。
+        for mod_path in all_mod_paths:
+            removed_info = clean_asset_info_files(mod_path)
+            if removed_info:
+                print(f"[{os.path.basename(mod_path)}] 已清理 "
+                      f"{removed_info} 个资源缓存元数据（__info / *_info）",
+                      flush=True)
         # 仍然存在的 Mod 前缀：它们的旧包不应被当成「陈旧包」误删
         alive_prefixes = {os.path.basename(p) + '_' for p in all_mod_paths}
 
@@ -829,7 +839,91 @@ class ModManager:
         # 投放内容相对上次应用有变化：清单里不保留 __loader__，让 loader 重新应用
         if changed:
             print("Mod 投放内容有变化，通知 loader 重新应用", flush=True)
+
+        # 清理已经没有任何生效 .rebank 引用的 .bank.orig 孤儿备份。
+        # 有活动引用时保留，卸载/还原仍需要它。
+        active_origins = {
+            str(info.get("origin") or "").lower()
+            for info in new_entries.values()
+            if isinstance(info, dict)
+            and info.get("derived") == "rebank"
+            and info.get("origin")
+        }
+        self._cleanup_orphan_bank_backups(active_origins)
         return loaded_mods
+
+    def _cleanup_orphan_bank_backups(self, active_origins: set) -> int:
+        """清理没有被任何生效 ``.rebank`` 引用的 ``.bank.orig`` 备份。
+
+        判定为孤儿后按以下顺序处理：
+
+        1. 目标 bank 已不存在：直接删除备份；
+        2. 目标 bank 与备份内容一致：备份冗余，直接删除；
+        3. 目标 bank 仍是被改写的版本：先用备份还原，再删除备份。
+
+        游戏路径无效或目标目录不存在时不做任何删除，避免误删仍可能需要
+        用于还原的备份。
+
+        Args:
+            active_origins: 当前清单里仍在生效的 ``.rebank`` 源 bank 文件名
+                （小写）。
+
+        Returns:
+            int: 实际清理的备份数量。
+        """
+        target_root = self.get_mod_directory()
+        try:
+            game_path = str(SettingsManager().get_setting('game_path') or '').strip()
+        except Exception:
+            game_path = ''
+        if not game_path or not os.path.isdir(game_path):
+            return 0
+        desktop = os.path.join(game_path, 'LimbusCompany_Data', 'StreamingAssets',
+                               'Assets', 'Sound', 'FMODBuilds', 'Desktop')
+        if not os.path.isdir(desktop):
+            return 0
+
+        try:
+            rebank_names = [name.lower() for name in os.listdir(target_root)
+                            if name.lower().endswith('.rebank')]
+        except OSError:
+            rebank_names = []
+
+        cleaned = 0
+        suffix = '.bank.orig'
+        for name in sorted(os.listdir(target_root)):
+            if not name.lower().endswith(suffix):
+                continue
+            backup = os.path.join(target_root, name)
+            bank_name = name[:-len(suffix)] + '.bank'
+            bank_lower = bank_name.lower()
+            stem = bank_name[:-len('.bank')].lower()
+
+            if bank_lower in active_origins:
+                continue
+            if any(rb.endswith(stem + '.rebank') for rb in rebank_names):
+                continue
+
+            target = os.path.join(desktop, bank_name)
+            try:
+                if not os.path.isfile(target):
+                    os.remove(backup)
+                    print(f"清理孤儿音效备份: {name}（目标 bank 不存在）", flush=True)
+                    cleaned += 1
+                    continue
+                if (os.path.getsize(backup) == os.path.getsize(target)
+                        and self._file_md5(backup) == self._file_md5(target)):
+                    os.remove(backup)
+                    print(f"清理冗余音效备份: {name}（目标已是原版）", flush=True)
+                    cleaned += 1
+                    continue
+                shutil.copy2(backup, target)
+                os.remove(backup)
+                print(f"还原孤儿音效备份: {name} -> {bank_name}", flush=True)
+                cleaned += 1
+            except OSError as exc:
+                print(f"清理孤儿音效备份失败: {name}: {exc}", flush=True)
+        return cleaned
         
     def _sync_bat_install(self, mod_path: str, mod_name: str) -> None:
         """让 bat 类 Mod 的缓存状态与「应当安装」保持一致（只在需要时运行脚本）。

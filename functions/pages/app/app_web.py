@@ -2972,18 +2972,8 @@ class AppApi:
         这些是 Unity 资源缓存元数据，留在 Mod 目录里没有用途。失败静默，
         不影响安装结果。
         """
-        assets = os.path.join(directory, 'Assets')
-        if not os.path.isdir(assets):
-            return
-        for root, _dirs, files in os.walk(assets):
-            for name in files:
-                lower = name.lower()
-                if lower != '__info' and not lower.endswith('_info'):
-                    continue
-                try:
-                    os.remove(os.path.join(root, name))
-                except OSError:
-                    pass
+        from functions.base.common.asset_info import clean_asset_info_files
+        clean_asset_info_files(directory)
 
     @staticmethod
     def _cache_temp_dir(name):

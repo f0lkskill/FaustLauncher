@@ -28,6 +28,13 @@ class VersionCompareTest(unittest.TestCase):
         self.assertTrue(is_newer_version(
             'V0.9.9-release.fix.2.h1', 'V0.9.9-release.fix.2'))
 
+    def test_prerelease_sequence_increases(self):
+        self.assertTrue(is_newer_version('V1.0.0-pre.2', 'V1.0.0-pre.1'))
+        self.assertFalse(is_newer_version('V1.0.0-pre.1', 'V1.0.0-pre.2'))
+        self.assertTrue(is_newer_version('V1.0.0-pre.10', 'V1.0.0-pre.9'))
+        self.assertTrue(is_newer_version('V1.0.0', 'V1.0.0-pre.9'))
+        self.assertTrue(is_newer_version('V1.0.0-pre.1', 'V0.9.9-release.fix.3'))
+
     def test_existing_version_orders_still_work(self):
         self.assertTrue(is_newer_version('V0.9.10', 'V0.9.9'))
         self.assertTrue(is_newer_version('V1.0.0', 'V0.9.99'))

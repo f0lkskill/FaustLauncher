@@ -192,6 +192,16 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
             return _start_game(launcher_mode)
         use_source = False
 
+    # 清掉上一次留下的 loader_state.json，避免进度窗口把旧的 LAUNCH 状态
+    # 当成“本次已启动”而立刻隐藏。
+    try:
+        from functions.base.common.path_utils import get_mod_root_dir
+        state_path = os.path.join(get_mod_root_dir(create=False), "loader_state.json")
+        if os.path.isfile(state_path):
+            os.remove(state_path)
+    except OSError:
+        pass
+
     if use_source:
         print(f"使用内置 mod loader (venv 直跑) 启动, 线程数: {thread_count}"
               + ("，退出时不恢复资源" if no_clean else "")

@@ -5,6 +5,7 @@ from __future__ import annotations
 import json
 import os
 import time
+from datetime import datetime
 
 from functions.base.common.path_utils import get_mod_root_dir, get_web_root
 from functions.base.skin_theme import window_background
@@ -85,13 +86,13 @@ def _parse_progress(raw: str):
             return "stage", int(head.strip()), tail.strip()
     return "unknown", 0, raw
 
-def _read_threads():
-    """内部读取threads。"""
-    data = _read_state().get("threads")
-    if not isinstance(data, dict):
+def _threads_from_state(data):
+    """从已读取的 loader_state.json 数据里构建线程列表。"""
+    threads = data.get("threads") if isinstance(data, dict) else None
+    if not isinstance(threads, dict):
         return []
     out = []
-    for name, info in data.items():
+    for name, info in threads.items():
         info = info if isinstance(info, dict) else {}
         out.append({
             "name": str(name),
@@ -100,6 +101,28 @@ def _read_threads():
             "description": str(info.get("description") or ""),
         })
     return out
+
+
+def _state_is_stale(state, started_at):
+    """判断状态文件是否是上一次加载留下的旧内容。
+
+    ``loader_state.json`` 在上一次加载完成后可能停在 ``LAUNCH``。新进度窗口
+    打开时 loader 往往还没写入第一帧，如果直接读旧状态，会把窗口当成
+    “游戏已启动”立刻隐藏，表现就是进度窗口完全不出现。
+    """
+    updated = str(state.get("updated") or "").strip()
+    if not updated:
+        return False
+    try:
+        stamp = datetime.fromisoformat(updated).timestamp()
+    except (TypeError, ValueError):
+        return False
+    return stamp < float(started_at) - 2.0
+
+
+def _read_threads():
+    """内部读取threads。"""
+    return _threads_from_state(_read_state())
 
 def _log_level(line: str) -> str:
     """内部日志level相关处理。"""
@@ -154,6 +177,13 @@ class ModLoaderApi(WindowChromeBridge):
         self._finished = False
         self._icon = ""
         self._eval_ok = True
+        # 状态/日志文件轮询缓存：loader 日志由多个线程高频写入，
+        # 前端每 200ms 拉一次时不能每次都整段读取、重新解析。
+        self._state_key = None
+        self._state_data = {}
+        self._log_key = None
+        self._log_items = []
+        self._log_read_at = 0.0
 
     def attach(self, window):
         """attach相关处理。"""
@@ -187,9 +217,54 @@ class ModLoaderApi(WindowChromeBridge):
         else:
             self._call_window("destroy")
 
+    def _state_cached(self):
+        """按文件大小/修改时间缓存 loader_state.json，避免每次轮询重复解析。"""
+        try:
+            stat = os.stat(STATE_FILE)
+            key = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            self._state_key = None
+            self._state_data = {}
+            return {}
+
+        if key != self._state_key:
+            self._state_key = key
+            self._state_data = _read_state()
+        return self._state_data
+
+    def _log_cached(self):
+        """按文件变化缓存日志尾部的解析结果。
+
+        loader 的日志由多个线程高频写入，但前端只需要最近 200 行。这里用
+        mtime/size 判断是否真的变化；未变化时直接复用上一帧结果，避免
+        200ms 一次重复读取并重新切分整段日志。
+        """
+        now = time.time()
+        try:
+            stat = os.stat(LOG_FILE)
+            key = (stat.st_mtime_ns, stat.st_size)
+        except OSError:
+            self._log_key = None
+            self._log_items = []
+            return []
+
+        if key == self._log_key or now - self._log_read_at < 0.35:
+            return self._log_items
+
+        self._log_key = key
+        self._log_read_at = now
+        self._log_items = [
+            {"text": line, "level": _log_level(line)}
+            for line in _read_log_tail()
+        ]
+        return self._log_items
+
     def get_state(self):
         """获取状态。"""
-        raw = _read_progress_raw()
+        state = self._state_cached()
+        stale = _state_is_stale(state, self._t0)
+        raw = "" if stale else str(state.get("progress") or "").strip()
+        threads = [] if stale else _threads_from_state(state)
         if raw != self._last_raw:
             self._last_raw = raw
             self._last_change = time.time()
@@ -239,8 +314,8 @@ class ModLoaderApi(WindowChromeBridge):
             "stage_text": stage_text,
             "stages": stages,
             "pct": round(pct, 1),
-            "threads": _read_threads(),
-            "log": [{"text": ln, "level": _log_level(ln)} for ln in _read_log_tail()],
+            "threads": threads,
+            "log": self._log_cached(),
             "elapsed_ms": int((time.time() - self._t0) * 1000),
             "icon": self._icon,
             "done": kind in ("launch", "restore"),
@@ -285,7 +360,7 @@ def run_mod_loader_web(loader_pid=0, debug=False):
             shadow=False,
             background_color=window_background("#0b0e14"),
             on_top=True,
-            hidden=True,
+            hidden=False,
         )
     except Exception as e:
         print(f"[Mod加载器] 创建窗口失败, 回退 tkinter 版: {e}")
@@ -293,7 +368,7 @@ def run_mod_loader_web(loader_pid=0, debug=False):
 
     api.attach(window)
     apply_window_chrome(window, title="Mod 加载器", kind="yisang",
-                        show_when_ready=True, fallback_ms=1500,
+                        show_when_ready=False, fallback_ms=1500,
                         resizable=False)
     try:
         webview.start(debug=debug, icon=window_icon_path("yisang"))
