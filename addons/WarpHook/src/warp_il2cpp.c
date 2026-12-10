@@ -4,6 +4,12 @@
  */
 #include "warp_internal.h"
 
+/* 嵌套类型查找（见 warp_find_class）：在文件前部声明，绑定处可直接赋值。 */
+typedef uint32_t (*fn_image_get_class_count)(void *image);
+typedef void *(*fn_image_get_class)(void *image, uint32_t index);
+static fn_image_get_class_count g_image_get_class_count;
+static fn_image_get_class g_image_get_class;
+
 /* ------------------------------------------------------------------ */
 /* 导出名绑定                                                          */
 /* ------------------------------------------------------------------ */
@@ -93,6 +99,13 @@ int warp_bind_exports(void)
     g_ic.object_get_class           = (fn_object_get_class)find_export(ga, 30);
     g_ic.class_get_name             = (fn_class_get_name)find_export(ga, 31);
 
+    /* 短名兜底（可选，按导出名直接取，不进共享内存布局）。
+     * 取不到时 warp_find_nested_class 自动退化为不支持嵌套类。 */
+    g_image_get_class_count = (fn_image_get_class_count)
+        GetProcAddress(ga, "il2cpp_image_get_class_count");
+    g_image_get_class = (fn_image_get_class)
+        GetProcAddress(ga, "il2cpp_image_get_class");
+
     for (i = 0; i < WARP_EXPORT_COUNT; i++) {
         void *p = find_export(ga, i);
         if (p)
@@ -129,6 +142,53 @@ int warp_bind_exports(void)
 /* 类与方法查询                                                        */
 /* ------------------------------------------------------------------ */
 
+/* 嵌套类/短名兜底：il2cpp_class_get_nested_types 是迭代器接口，签名容易用错，
+ * 这里改用稳定的 image 枚举（image_get_class_count + image_get_class），
+ * 按短名匹配且要求全局唯一，避免撞名。 */
+typedef uint32_t (*fn_image_get_class_count)(void *image);
+typedef void *(*fn_image_get_class)(void *image, uint32_t index);
+static fn_image_get_class_count g_image_get_class_count;
+static fn_image_get_class g_image_get_class;
+
+static void *warp_find_class_by_leaf(void *domain, const char *leaf)
+{
+    size_t asm_count = 0;
+    size_t i;
+    void **asm_list;
+    void *found = NULL;
+
+    if (!leaf || !leaf[0] || !g_image_get_class_count ||
+        !g_image_get_class || !g_ic.domain_get_assemblies ||
+        !g_ic.assembly_get_image || !g_ic.class_get_name)
+        return NULL;
+    asm_list = g_ic.domain_get_assemblies(domain, &asm_count);
+    if (!asm_list)
+        return NULL;
+    for (i = 0; i < asm_count; i++) {
+        void *image = g_ic.assembly_get_image(asm_list[i]);
+        uint32_t j, class_count;
+        if (!image)
+            continue;
+        class_count = g_image_get_class_count(image);
+        for (j = 0; j < class_count; j++) {
+            void *klass = g_image_get_class(image, j);
+            const char *name = klass ? g_ic.class_get_name(klass) : NULL;
+            if (!name || strcmp(name, leaf) != 0)
+                continue;
+            if (found && found != klass)
+                return NULL;  /* 短名撞名：宁可不解析，也不要挂错类 */
+            found = klass;
+        }
+    }
+    return found;
+}
+
+static void *warp_find_nested_class(void *domain, const char *name)
+{
+    const char *dot = strrchr(name, '.');
+    return warp_find_class_by_leaf(domain, dot && dot[1] ? dot + 1 : name);
+}
+
 void *warp_find_class(void *domain, const char *name)
 {
     size_t count = 0;
@@ -137,7 +197,6 @@ void *warp_find_class(void *domain, const char *name)
     char ns_buf[64];
     const char *dot;
     const char *type_name;
-
     if (!name || !name[0])
         return NULL;
 
@@ -195,7 +254,7 @@ void *warp_find_class(void *domain, const char *name)
     }
 
 not_found:
-    return NULL;
+    return warp_find_nested_class(domain, name);
 }
 
 /* 沿继承链找方法：class_get_method_from_name 只查本类 */
