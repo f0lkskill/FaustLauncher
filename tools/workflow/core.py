@@ -106,21 +106,8 @@ def clean_asset_info_files(root) -> int:
     这些是 Unity 资源缓存元数据，不应随 Mod 包发布；打包前静默清理，
     返回删除数量。
     """
-    assets = Path(root) / 'Assets'
-    if not assets.is_dir():
-        return 0
-    removed = 0
-    for path in assets.rglob('*'):
-        if not path.is_file():
-            continue
-        name = path.name.lower()
-        if name == '__info' or name.endswith('_info'):
-            try:
-                path.unlink()
-                removed += 1
-            except OSError:
-                pass
-    return removed
+    from functions.base.common.asset_info import clean_asset_info_files as _clean
+    return _clean(root)
 
 
 def _now_iso() -> str:

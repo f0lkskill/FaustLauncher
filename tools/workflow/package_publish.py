@@ -18,6 +18,7 @@ from datetime import datetime
 
 import core
 from functions.tools import post_extension_tools as pet
+from functions.base.common.asset_info import clean_asset_info_files
 
 # 发布时排除的启动器/工作流运行时标记（只排这些，其余内容统一发布）：
 #   · core.IGNORED_NAMES 里的 job / 进度 / 日志 / manifest 等固定文件名
@@ -309,6 +310,9 @@ def publish(name, log=None, progress=None) -> dict:
         _materialize(name, tmp)
         log("已提取发布内容到临时目录")
         _expand_installer_archives(tmp, log)
+        removed_info = clean_asset_info_files(tmp)
+        if removed_info:
+            log(f"已清理 {removed_info} 个资源缓存元数据（__info / *_info）")
         # 走统一的“测验 → 上传 → 提交审核”流程（publish_mod/addon 内部处理）
         if kind == "addon":
             ok, msg = pet.publish_addon(tmp, log=log, progress=progress)
