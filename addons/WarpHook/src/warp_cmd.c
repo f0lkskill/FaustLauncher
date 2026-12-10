@@ -1991,6 +1991,7 @@ int warp_cmd_safe_call_ref(int slot, int out_slot, const char *text_src)
 #define WARP_ARENA_CALL_INT 9
 #define WARP_ARENA_DICT_ITER 10
 #define WARP_ARENA_INVOKE 11
+#define WARP_ARENA_COPY 12
 
 #pragma pack(push, 1)
 typedef struct _WARP_ARENA_REC {
@@ -2282,9 +2283,12 @@ int warp_cmd_run_arena(void)
             obj = (void *)(uintptr_t)in_handle;
             lstrcpynA(text1, r->text, (int)sizeof(text1));
             bar = strchr(text1, '|');
-            if (!bar || !bar[1] || !obj) { ok = 0; break; }
+            if (!bar || !bar[1]) { ok = 0; break; }
             *bar = '\0';
-            if (!warp_object_matches(obj, text1)) { ok = 0; break; }
+            /* text 以 '|' 开头（对象类名为空）= 静态方法：obj 可为 NULL。 */
+            if (text1[0]) {
+                if (!obj || !warp_object_matches(obj, text1)) { ok = 0; break; }
+            }
             ap = strchr(bar + 1, '|');
             if (ap) *ap = '\0';
             sep = strrchr(bar + 1, ':');
@@ -2367,6 +2371,11 @@ int warp_cmd_run_arena(void)
                 ok = 0;
             break;
         }
+        case WARP_ARENA_COPY:
+            /* 通用句柄复制：把 a 的值写到 b，便于在一条命令里同时保留中间对象。 */
+            out_value = (r->a < WARP_ARENA_HANDLES) ? handles[r->a] : 0;
+            ok = 1;
+            break;
         default:
             ok = 0;
             break;
@@ -2393,7 +2402,8 @@ int warp_cmd_run_arena(void)
             handles[r->c] = ok ? out_value : 0;
         if (r->op == WARP_ARENA_CALL_INT && r->b < WARP_ARENA_HANDLES)
             handles[r->b] = ok ? out_value : 0;
-        if (r->op == WARP_ARENA_INVOKE && r->b < WARP_ARENA_HANDLES)
+        if ((r->op == WARP_ARENA_INVOKE || r->op == WARP_ARENA_COPY)
+                && r->b < WARP_ARENA_HANDLES)
             handles[r->b] = ok ? out_value : 0;
         if (r->op == WARP_ARENA_DICT_ITER && !ok) {
             if (r->c < WARP_ARENA_HANDLES)
