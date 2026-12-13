@@ -789,14 +789,16 @@ class GameLauncher:
         try:
             import subprocess
 
+            achievement_on = True
             try:
-                if self._settings.get_setting("enable_achievement_hook") is False:
-                    print("[AchMonitor] 已关闭成就监测（设置: 启用成就监测与战斗观测）")
-                    return
-                else:
-                    print("[AchMonitor] 已开启成就监测")
+                achievement_on = self._settings.get_setting(
+                    "enable_achievement_hook") is not False
             except Exception:
                 pass
+            if achievement_on:
+                print("[AchMonitor] 已开启成就监测")
+            else:
+                print("[Achievement] 已关闭成就监测：只保活 WarpHook 宿主注入")
 
             from functions.achievement.achievements import LOG_FILE as _player_log_name
             log_dir = os.path.join(os.path.expanduser("~"), "AppData", "LocalLow",
@@ -833,13 +835,22 @@ class GameLauncher:
                 except OSError:
                     pass
 
-            cmd = [
-                sys.executable,
-                main_script,
-                "--achievement-hook",
-                "--log", game_log_path,
-                "--output", hook_log_path,
-            ]
+            if achievement_on:
+                cmd = [
+                    sys.executable,
+                    main_script,
+                    "--achievement-hook",
+                    "--log", game_log_path,
+                    "--output", hook_log_path,
+                ]
+            else:
+                # 成就观测关掉了，但 WarpHook 注入不能跟着停：插件自己的
+                # Service 不一定存在，没人注入宿主，warp 能力就全部空转。
+                cmd = [
+                    sys.executable,
+                    main_script,
+                    "--achievement-keepalive",
+                ]
             child_env = dict(os.environ)
             child_env["FAUST_ACH_TRUNCATED"] = "1"
             child_env["FAUST_NO_FILE_LOG"] = "1"
@@ -861,10 +872,10 @@ class GameLauncher:
                     creationflags=0x08000000 | 0x00004000,
                 )
             except OSError as exc:
-                print(f"[Achievement] 无法启动成就监测子进程: {exc}")
+                print(f"[Achievement] 无法启动成就/WarpHook 子进程: {exc}")
                 return
             self._pump_hook_child_log(proc, hook_log_path)
-            print(f"[Achievement] 成就监测子进程已拉起（launcher pid={proc.pid}；"
+            print(f"[Achievement] 成就/WarpHook 子进程已拉起（launcher pid={proc.pid}；"
                   f"子进程会把自己的 PID 写进 {os.path.basename(pid_file)}）")
             self._watch_hook_child(proc, hook_log_path)
         except Exception as e:

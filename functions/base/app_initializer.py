@@ -5,7 +5,10 @@ import sys, os
 import traceback
 import tkinter as tk
 
-from functions.achievement.hook import run_achievement_hook
+from functions.achievement.hook import (
+    run_achievement_hook,
+    run_achievement_keepalive,
+)
 from functions.pages.tools.nyos_prescript import run_prescript_window
 from functions.pages.tools.mod_manager_window import run_mod_manager_window
 from functions.pages.tools.custom_translation_window import run_custom_translation_window
@@ -160,7 +163,8 @@ def run_yisang_workflow(debug: bool = False) -> int:
 
 
 LAUNCH_MODE = {
-    "--achievement-hook": run_achievement_hook,    
+    "--achievement-hook": run_achievement_hook,
+    "--achievement-keepalive": run_achievement_keepalive,
     "--nyos-window": run_prescript_window,
     "--mod-manager-window": run_mod_manager_window,
     "--custom-translation-window": run_custom_translation_window,
@@ -180,7 +184,9 @@ def _is_plain_child() -> bool:
     套一层 console_log，一行日志里就会出现两层时间戳加一串 ANSI 码（文件里
     就是用户看到的「错误字符」），还会镜像出多余的 logs/*.log。
     """
-    return '--achievement-hook' in sys.argv or '--addon-host' in sys.argv
+    return ('--achievement-hook' in sys.argv
+            or '--achievement-keepalive' in sys.argv
+            or '--addon-host' in sys.argv)
 
 
 def base_load():

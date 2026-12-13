@@ -859,6 +859,47 @@ def run_achievement_hook(debug = False):
             _hook_instance.stop_monitoring()
         log_callback("[AchMonitor] 已停止")
 
+
+def run_achievement_keepalive(debug=False):
+    """关闭成就观测时，只保活 WarpHook 宿主注入的子进程入口。
+
+    成就监测与 WarpHook 注入曾经绑在一起：设置里关掉「成就监测与战斗观测」
+    后，启动器不再拉起子进程，也就没人把 ``warp_host.dll`` 送进游戏，
+    所有依赖 ``warp`` 命名空间的插件会一起失效。这个入口复用同一套子进程
+    与单实例机制，但只做宿主保活，不读游戏日志、不跑成就判定。
+
+    Args:
+        debug: 由 ``--debug`` 透传，保持与其它子进程入口的参数一致。
+
+    Returns:
+        None: 进程在游戏退出或注入失败后自然结束。
+    """
+    del debug  # 保活链路没有额外调试分支，保留参数只为统一入口签名。
+
+    _install_child_diagnostics()
+    _boot("进入 WarpHook 保活主流程")
+
+    pid_file = _default_pid_file()
+    sole, sole_note = _acquire_single_instance(pid_file, on_log=_boot)
+    _boot(f"单实例检查：{sole_note}")
+    if not sole:
+        raise SystemExit(0)
+
+    from functions.achievement.warp_source import run_host_keepalive
+
+    def log_callback(message: str) -> None:
+        """把保活日志写进 stdout，由启动器统一泵进成就日志。"""
+        print(with_timestamp(message), flush=True)
+
+    try:
+        code = run_host_keepalive(log=log_callback)
+    except Exception as exc:  # noqa: BLE001 —— 保活失败不能拖垮启动器
+        log_callback(
+            f"[AchMonitor] WarpHook 保活异常: {type(exc).__name__}: {exc}")
+        code = 1
+    raise SystemExit(code)
+
+
 def _start_hook_index_refresh(log_callback):
     """内部启动钩子索引refresh。"""
     refresh = None

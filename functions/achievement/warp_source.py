@@ -332,6 +332,102 @@ def event_lines(kind, tag, ev, with_buffs=False):
     return []
 
 
+#: 关闭成就观测时保活用的最小钩子表。
+#:
+#: 与 WarpHook 的 ``game.live()`` 基线保持一致：一条 ``StartRound`` 钩子
+#: 就足以让宿主 DLL 把 ``hooked`` 置为 1。依赖 ``warp`` 的插件（例如
+#: SmartP）会先等 ``hooked`` 为真再登记自己的钩子；如果一条钩子都没有，
+#: 宿主虽然注入了，插件仍会一直停在「等待游戏」。
+KEEPALIVE_HOOKS = (
+    {
+        'klass': 'StageController',
+        'method': 'StartRound',
+        'argc': 0,
+        'actions': 0,
+        'event': 34,
+        'when': 1,
+    },
+)
+
+
+def run_host_keepalive(log=None):
+    """只保活 WarpHook 宿主注入，不解析日志、不跑成就判定。
+
+    关闭「成就监测与战斗观测」后，启动器仍然需要有人把 ``warp_host.dll``
+    送进游戏：插件自己的 ``Service`` 并不一定存在（PaneLib、SmartP 默认
+    都不主动注入），一旦没人注入，所有依赖 ``warp`` 的能力都会失效。
+    这里复用成就子进程，但只做三件事：
+
+    1. 登记一条基线钩子，让宿主状态里的 ``hooked`` 变成 1；
+    2. 等待游戏进程并注入当前版本的 ``warp_host.dll``；
+    3. 持续写心跳，游戏退出后返回，交给启动器回收子进程。
+
+    Args:
+        log: 文本日志回调；省略时丢弃日志。
+
+    Returns:
+        int: 退出码，0 表示正常结束，1 表示 WarpHook 不可用或初始化失败。
+    """
+    log = log or (lambda _message: None)
+    factory = WarpSource._host_direct()
+    if factory is None:
+        log('[成就] 没找到 WarpHook，无法保活宿主注入')
+        return 1
+    try:
+        host = factory(addon_name='成就钩子',
+                       hooks=[dict(item) for item in KEEPALIVE_HOOKS],
+                       texts=[])
+    except Exception as exc:              # noqa: BLE001 —— 插件侧异常不能炸启动器
+        log('[成就] 创建 WarpHook 宿主失败：%s' % exc)
+        return 1
+    try:
+        host.push(True)
+    except Exception as exc:              # noqa: BLE001
+        log('[成就] 写入 WarpHook 配置失败：%s' % exc)
+        return 1
+
+    log('[成就] 成就观测已关闭：仅保活 WarpHook 宿主注入')
+    injected = {'ok': False}
+
+    def _inject():
+        """后台等待游戏并注入宿主 DLL。"""
+        try:
+            injected['ok'] = bool(host.inject_now(wait=True))
+        except Exception as exc:          # noqa: BLE001
+            log('[成就] WarpHook 注入异常：%s' % exc)
+
+    inject_thread = threading.Thread(
+        target=_inject, name='warphook-keepalive-inject', daemon=True)
+    inject_thread.start()
+
+    import warphook                        # factory 成功后一定可导入
+    seen_game = False
+    gone_since = None
+    while True:
+        try:
+            pid = warphook.find_game_pid()
+        except Exception:                  # noqa: BLE001
+            pid = None
+        if pid:
+            seen_game = True
+            gone_since = None
+        elif seen_game:
+            if gone_since is None:
+                gone_since = time.time()
+            elif time.time() - gone_since >= 5.0:
+                break
+        if not inject_thread.is_alive() and not injected['ok']:
+            break
+        try:
+            host.beat()
+        except Exception:                  # noqa: BLE001
+            pass
+        time.sleep(0.5)
+
+    log('[成就] WarpHook 保活结束')
+    return 0
+
+
 class _NullDiag:
     """诊断日志的空壳：warphook.diag 导入不了时顶上，接口全空操作。"""
 
