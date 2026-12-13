@@ -220,6 +220,11 @@ def main():
     if lanzou:
         current_data['lanzou_download_url'] = lanzou
         print(f"蓝奏云上传成功: {lanzou}")
+    else:
+        # 蓝奏云只是可选镜像；从 GitHub Actions 访问经常在上传完成前超时。
+        # 绝不能保留上一次版本的旧链接，否则启动器会拿到过期包。
+        current_data.pop('lanzou_download_url', None)
+        print("::warning::蓝奏云镜像更新失败，已移除旧链接；本次下载回退到 UpFile 镜像")
 
     note_.update_note_content(json.dumps(current_data, ensure_ascii=False, indent=4))
     print("更新完成")
