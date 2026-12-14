@@ -462,14 +462,32 @@ class Service:
         return self._host
 
     def _already_running(self, host, pid=None):
-        """确认目标进程实际加载了 DLL；Python 心跳不是 DLL 存活证据。"""
+        """确认目标进程实际加载了 DLL；Python 心跳不是 DLL 存活证据。
+
+        共享内存由启动器进程一直持有，里面的 ``hooked=1`` 可能是**上一局游戏**
+        留下的；只按它判断会把新游戏误认成「宿主已在运行」，从而跳过注入 ——
+        表现就是插件完全没生效，但日志仍写着「注入成功」。
+        """
+        if not self.shared:
+            # 插件自己的 DLL：必须按模块名确认，不能信上一局留在共享内存里的 hooked。
+            try:
+                target = pid if pid is not None else find_game_pid()
+                if target:
+                    dll_name = os.path.basename(host.dll_path()).lower()
+                    names = [str(name).lower() for name in loaded_modules(target)]
+                    if any(name == dll_name for name in names):
+                        return True
+                    if names:
+                        return False
+            except Exception:  # noqa: BLE001
+                pass
         if self.shared:
             try:
-                pid = pid if pid is not None else find_game_pid()
-                if not pid:
+                target = pid if pid is not None else find_game_pid()
+                if not target:
                     return False
                 return any(_is_warp_host_module(name)
-                           for name in loaded_modules(pid))
+                           for name in loaded_modules(target))
             except Exception:  # noqa: BLE001
                 return False
         try:
