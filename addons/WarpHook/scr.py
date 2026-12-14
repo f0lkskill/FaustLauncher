@@ -36,28 +36,14 @@ warphook.bind(
 #: 命名空间是否注册成功；失败通常意味着启动器版本太旧（没有 Namespaces 容器）。
 REGISTERED = warphook.register()
 
-# WarpHook 是 permanent 插件，不会被启动器重载/卸载。在这里先创建共享映射
-# 并持续写心跳，游戏启动时 DLL 才会认为启动器仍在（standalone=0），
-# 运行期也才能从启动器侧更新钩子表。
+# WarpHook 是 permanent 插件，不会被启动器重载/卸载。这里先创建共享映射，
+# 游戏启动时 DLL 才能直接读到插件配置；v29 起不再依赖心跳/standalone。
 _PRELOAD_HOST = None
 try:
-    import threading as _threading
-    import time as _time
     from warphook import host as _host_mod
 
     _PRELOAD_HOST = _host_mod.Host(ADDON_ARG['AddonName'], enabled=False)  # type: ignore[name-defined]
     _PRELOAD_HOST.block()
-
-    def _preload_heartbeat():
-        while True:
-            try:
-                _PRELOAD_HOST.beat()
-            except Exception:
-                pass
-            _time.sleep(0.5)
-
-    _threading.Thread(target=_preload_heartbeat,
-                      name='WarpHook-preload-heartbeat', daemon=True).start()
 except Exception:
     pass
 

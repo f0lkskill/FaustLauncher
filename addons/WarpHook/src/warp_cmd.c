@@ -2056,52 +2056,28 @@ static void *warp_arena_static_ref(const char *text_src)
     return value;
 }
 
-int warp_cmd_run_arena(void)
+/* 执行一串 Arena 记录。data 指向 count 个连续的 WARP_ARENA_REC。
+ * 抽成内核是为了让原生插件（WarpPlugin_RunArena）和 arena.bin 共用同一套
+ * 解释器，避免两份实现慢慢跑偏。必须由游戏主线程调用。 */
+int warp_arena_exec(const uint8_t *data, uint32_t count, uint64_t *handles,
+                    int *out_failed)
 {
-    wchar_t path[512];
-    DWORD size = 0;
-    unsigned char *buf;
-    uint32_t count, i;
-    WARP_ARENA_REC *recs;
-    uint64_t handles[WARP_ARENA_HANDLES];
+    const WARP_ARENA_REC *src = (const WARP_ARENA_REC *)data;
+    uint32_t i;
     int failed = 0;
-    struct {
-        uint32_t magic;
-        uint32_t count;
-        uint64_t handles[WARP_ARENA_HANDLES];
-    } result;
-    char tbuf[128];
 
-    if (!warp_addon_path(L"arena.bin", path,
-                         (DWORD)(sizeof(path) / sizeof(path[0]))))
+    if (!data || !handles || !g_domain || !g_ic_ready)
         return WARP_CMD_RES_FAIL;
-    buf = (unsigned char *)warp_read_file(path, &size);
-    if (!buf) {
-        warp_log("arena: 读取 arena.bin 失败", 0);
-        return WARP_CMD_RES_FAIL;
-    }
-    if (size < 12 || *(uint32_t *)buf != WARP_ARENA_MAGIC ||
-        *(uint32_t *)(buf + 4) != 1u) {
-        warp_log("arena: 头部不匹配", 0);
-        free(buf);
-        return WARP_CMD_RES_FAIL;
-    }
-    count = *(uint32_t *)(buf + 8);
-    if (size < 12 + (size_t)count * sizeof(WARP_ARENA_REC)) {
-        free(buf);
-        return WARP_CMD_RES_FAIL;
-    }
-    recs = (WARP_ARENA_REC *)(buf + 12);
-    memset(handles, 0, sizeof(handles));
     for (i = 0; i < count; i++) {
-        WARP_ARENA_REC *r = &recs[i];
+        WARP_ARENA_REC rec = src[i];
+        WARP_ARENA_REC *r = &rec;
         char text1[WARP_CMD_TEXT_LEN];
         char text2[WARP_CMD_TEXT_LEN];
         uint64_t in_handle = 0, out_value = 0;
         void *obj = NULL;
         int ok = 1;
 
-        recs[i].text[sizeof(recs[i].text) - 1] = '\0';
+        r->text[sizeof(r->text) - 1] = '\0';
         switch (r->op) {
         case WARP_ARENA_STATIC:
             out_value = (uint64_t)(uintptr_t)warp_arena_static_ref(r->text);
@@ -2413,6 +2389,51 @@ int warp_cmd_run_arena(void)
         }
         if (!ok)
             failed++;
+    }
+    if (out_failed)
+        *out_failed = failed;
+    return WARP_CMD_RES_OK;
+}
+
+int warp_cmd_run_arena(void)
+{
+    wchar_t path[512];
+    DWORD size = 0;
+    unsigned char *buf;
+    uint32_t count;
+    uint64_t handles[WARP_ARENA_HANDLES];
+    int failed = 0;
+    struct {
+        uint32_t magic;
+        uint32_t count;
+        uint64_t handles[WARP_ARENA_HANDLES];
+    } result;
+    char tbuf[128];
+
+    if (!warp_addon_path(L"arena.bin", path,
+                         (DWORD)(sizeof(path) / sizeof(path[0]))))
+        return WARP_CMD_RES_FAIL;
+    buf = (unsigned char *)warp_read_file(path, &size);
+    if (!buf) {
+        warp_log("arena: 读取 arena.bin 失败", 0);
+        return WARP_CMD_RES_FAIL;
+    }
+    if (size < 12 || *(uint32_t *)buf != WARP_ARENA_MAGIC ||
+        *(uint32_t *)(buf + 4) != 1u) {
+        warp_log("arena: 头部不匹配", 0);
+        free(buf);
+        return WARP_CMD_RES_FAIL;
+    }
+    count = *(uint32_t *)(buf + 8);
+    if (size < 12 + (size_t)count * sizeof(WARP_ARENA_REC)) {
+        free(buf);
+        return WARP_CMD_RES_FAIL;
+    }
+    memset(handles, 0, sizeof(handles));
+    if (warp_arena_exec(buf + 12, count, handles, &failed)
+            != WARP_CMD_RES_OK) {
+        free(buf);
+        return WARP_CMD_RES_FAIL;
     }
     free(buf);
     result.magic = WARP_ARENA_RESULT_MAGIC;
@@ -3326,11 +3347,14 @@ void warp_pump_ticks(void)
     if (!g_hdr)
         return;
     slot = (void **)((char *)g_hdr + WARP_OBJECTS_OFFSET);
-    if (slot[WARP_SLOT_TICK_MAGIC] != WARP_TICK_MAGIC)
-        return;
-    tick = (void (*)(void))slot[WARP_SLOT_TICK_FN];
-    if (tick)
-        tick();
+    if (slot[WARP_SLOT_TICK_MAGIC] == WARP_TICK_MAGIC) {
+        tick = (void (*)(void))slot[WARP_SLOT_TICK_FN];
+        if (tick)
+            tick();
+    }
+    /* 原生插件注册的回调（WarpPlugin_RegisterTick）走独立表，
+     * 不再抢 objects[30]/[31] 这个单槽。 */
+    warp_plugin_pump_ticks();
 }
 
 /* 诊断：列出某类里同名方法的全部重载签名。

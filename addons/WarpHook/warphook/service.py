@@ -144,8 +144,12 @@ class Runtime:
     # ---------- 日志 ----------
 
     def log(self, message):
-        """按插件前缀打一行日志。"""
-        log(message, self.log_prefix)
+        """按插件前缀打一行日志（插件主动发出的内容，始终保留）。"""
+        log(message, self.log_prefix, important=True)
+
+    def debug(self, message):
+        """WarpHook 内部调试日志：只有「调试模式」开启时输出。"""
+        debug_log(message, self.log_prefix)
 
     # ---------- 设置 ----------
 
@@ -155,7 +159,7 @@ class Runtime:
             try:
                 return self._reader() or {}
             except Exception as exc:  # noqa: BLE001
-                self.log(f"读取设置失败：{exc}")
+                self.debug(f"读取设置失败：{exc}")
                 return {}
         if self._manager is None:
             return {}
@@ -181,7 +185,7 @@ class Runtime:
                 magic_field=self.magic_field, magic_value=self.magic,
                 init=self._init_cfg)
         except Exception as exc:  # noqa: BLE001
-            self.log(f"共享内存不可用：{exc}")
+            self.debug(f"共享内存不可用：{exc}")
             return None
         if self._block is not None and self.exports:
             if self.read_mapped(self._block) < len(self.exports):
@@ -246,9 +250,9 @@ class Runtime:
         ok, message = self.push(enabled)
         if ok:
             # 解除时不要复用 apply 的文案（那说的是「已武装」，容易误导）
-            self.log(f"已开启：{message}" if enabled else "已解除")
+            self.debug(f"已开启：{message}" if enabled else "已解除")
         else:
-            self.log(f"设置失败：{message}")
+            self.debug(f"设置失败：{message}")
         return ok
 
     def arm(self):
@@ -278,7 +282,7 @@ class Runtime:
             try:
                 st.update(self._read(blk) or {})
             except Exception as exc:  # noqa: BLE001
-                self.log(f"读取状态失败：{exc}")
+                self.debug(f"读取状态失败：{exc}")
         return st
 
 
@@ -331,14 +335,14 @@ class Runtime:
 
         if not wait_for_injection_delay(
                 stop_event,
-                on_wait=lambda seconds: self.log(f"注入延时 {seconds:g} 秒")):
-            self.log("注入中止：延时等待已取消")
+                on_wait=lambda seconds: self.debug(f"注入延时 {seconds:g} 秒")):
+            self.debug("注入中止：延时等待已取消")
             return False
 
         with _INJECT_LOCK:
             # 抢到锁之后再确认一次：可能刚被别的插件注入过
             if host_alive(self.block()):
-                self.log("宿主已在运行，跳过重复注入")
+                self.debug("宿主已在运行，跳过重复注入")
                 return True
             ok, message = inject_dll(pid, self.dll_path())
         if not ok:
@@ -444,7 +448,12 @@ class Service:
     # ---------- 基础 ----------
 
     def log(self, message):
-        log(message, prefix=f'[{self.name}]')
+        """插件主动发出的日志：正常模式也保留。"""
+        log(message, prefix=f'[{self.name}]', important=True)
+
+    def debug(self, message):
+        """服务内部调试日志：只有「调试模式」开启时输出。"""
+        debug_log(message, prefix=f'[{self.name}]')
 
     def host(self):
         """本插件与 DLL 之间的通道（惰性创建，第一次真要用时才建）。"""
@@ -495,7 +504,7 @@ class Service:
             return self._sync_cb()
         except Exception:  # noqa: BLE001
             import traceback
-            self.log(f'推送设置失败\n{traceback.format_exc()}')
+            self.debug(f'推送设置失败\n{traceback.format_exc()}')
             return False
 
     # ---------- 状态文案 ----------
@@ -538,7 +547,7 @@ class Service:
         pid = None
         next_probe = next_health = next_error = 0.0
         self._phase = 'waiting_game'
-        self.log(f'阶段=waiting_game 等待游戏启动；DLL={host.dll_path()}')
+        self.debug(f'阶段=waiting_game 等待游戏启动；DLL={host.dll_path()}')
         while not stop.is_set():
             try:
                 now = time.monotonic()
@@ -546,7 +555,7 @@ class Service:
                     found = find_game_pid()
                     next_probe = now + 2.0
                     if found != pid:
-                        self.log(f'进程变化 old_pid={pid} new_pid={found}')
+                        self.debug(f'进程变化 old_pid={pid} new_pid={found}')
                         pid = None
                         self._last_key = None
                         self._hit_seen.clear()
@@ -561,28 +570,28 @@ class Service:
                                 break
                             continue
                         self._phase = 'waiting_gameassembly'
-                        self.log(f'阶段=waiting_gameassembly PID={found}')
+                        self.debug(f'阶段=waiting_gameassembly PID={found}')
                         if not wait_for_gameassembly(found, stop_event=stop):
                             if not stop.is_set():
-                                self.log(f'PID={found} 等待 GameAssembly.dll 超时，将重新检测进程')
+                                self.debug(f'PID={found} 等待 GameAssembly.dll 超时，将重新检测进程')
                                 stop.wait(2.0)
                             continue
                         if stop.is_set():
                             break
                         dll = host.dll_path()
                         if not os.path.isfile(dll):
-                            self.log(f'阶段=inject_failed PID={found} 找不到宿主 DLL：{dll}')
+                            self.debug(f'阶段=inject_failed PID={found} 找不到宿主 DLL：{dll}')
                             stop.wait(5.0)
                             continue
                         self._phase = 'syncing'
                         if self.sync() is False:
-                            self.log(f'PID={found} 配置同步失败，暂不注入，稍后重试')
+                            self.debug(f'PID={found} 配置同步失败，暂不注入，稍后重试')
                             stop.wait(2.0)
                             continue
                         self._phase = 'waiting_inject_delay'
                         if not wait_for_injection_delay(
                                 stop,
-                                on_wait=lambda seconds: self.log(
+                                on_wait=lambda seconds: self.debug(
                                     f'注入延时 {seconds:g} 秒')):
                             break
                         self._phase = 'injecting'
@@ -591,7 +600,7 @@ class Service:
                                 ok, message = True, '宿主已在运行，复用连接'
                             else:
                                 ok, message = inject_dll(found, dll)
-                        self.log(f'游戏已连接 PID={found}' if ok else f'注入失败 PID={found}：{message}')
+                        self.log(f'注入成功（PID {found}）' if ok else f'注入失败 PID={found}：{message}')
                         debug_log(f'注入结果 PID={found} ok={ok} DLL={dll} {message}',
                                   prefix=f'[{self.name}]')
                         if not ok:
@@ -609,8 +618,8 @@ class Service:
                     key = self._state_key(st)
                     if key != self._last_key or now >= next_health:
                         if key != self._last_key:
-                            self.log(f'{self.describe(st)}' +
-                                     (f'（错误 {st.get("last_error")}）' if st.get('last_error') else ''))
+                            self.debug(f'{self.describe(st)}' +
+                                       (f'（错误 {st.get("last_error")}）' if st.get('last_error') else ''))
                         self._last_key = key
                         next_health = now + 30.0
                         debug_log(f'阶段={self._phase} PID={pid} {self.describe(st)} '
@@ -622,12 +631,12 @@ class Service:
                 now = time.monotonic()
                 if now >= next_error:
                     next_error = now + 10.0
-                    self.log(f'后台异常（继续重试）phase={self._phase} PID={pid}\n'
-                             f'{traceback.format_exc()}')
+                    self.debug(f'后台异常（继续重试）phase={self._phase} PID={pid}\n'
+                               f'{traceback.format_exc()}')
             if stop.wait(self.interval):
                 break
         self._phase = 'stopped'
-        self.log('后台连接线程已停止')
+        self.debug('后台连接线程已停止')
 
     # ---------- 钩子命中派发 ----------
 
@@ -657,7 +666,7 @@ class Service:
                     callback(host, event)
                 except Exception:  # noqa: BLE001
                     import traceback
-                    self.log(f'事件回调异常 handler={getattr(callback, "__qualname__", repr(callback))}\n'
+                    self.debug(f'事件回调异常 handler={getattr(callback, "__qualname__", repr(callback))}\n'
                              f'{traceback.format_exc()}')
 
     def on_hit(self, callback, *, method=None, once=False, delay=0.0,
@@ -721,7 +730,7 @@ class Service:
                 callback(host)
             except Exception:  # noqa: BLE001
                 import traceback
-                self.log(f'命中回调异常 handler={getattr(callback, "__qualname__", repr(callback))}\n'
+                self.debug(f'命中回调异常 handler={getattr(callback, "__qualname__", repr(callback))}\n'
                          f'{traceback.format_exc()}')
 
         if use_thread:
@@ -759,15 +768,15 @@ class Service:
             if thread is not threading.current_thread():
                 thread.join(timeout=5.0)
         if thread is not None and thread.is_alive():
-            self.log('停止服务超时：保留线程引用及映射，不执行不安全释放')
+            self.debug('停止服务超时：保留线程引用及映射，不执行不安全释放')
             return False
         self._thread = None
         try:
             if gacha.stop(self.addon_name) is False:
-                self.log('停止抽卡 watcher 未完成：保留服务登记和共享映射')
+                self.debug('停止抽卡 watcher 未完成：保留服务登记和共享映射')
                 return False
         except Exception:  # noqa: BLE001
-            self.log(f'停止抽卡 watcher 异常\n{traceback.format_exc()}')
+            self.debug(f'停止抽卡 watcher 异常\n{traceback.format_exc()}')
             return False
 
         # 共享宿主里保留着本插件的钩子与文案。只停 Python 线程并不会让 DLL
@@ -782,10 +791,10 @@ class Service:
                              host.push(False))[1],
                 )
             except Exception:  # noqa: BLE001
-                self.log(f'清除共享宿主配置异常\n{traceback.format_exc()}')
+                self.debug(f'清除共享宿主配置异常\n{traceback.format_exc()}')
                 return False
             if message == "共享内存不可用":
-                self.log('清除共享宿主配置失败：共享内存不可用；保留服务登记')
+                self.debug('清除共享宿主配置失败：共享内存不可用；保留服务登记')
                 return False
 
         self._closed = True
@@ -802,7 +811,7 @@ class Service:
             return
         try:
             if self._auto_cb is not None and not self._auto_cb():
-                self.log('自动注入已关闭，跳过')
+                self.debug('自动注入已关闭，跳过')
                 return
         except Exception:  # noqa: BLE001
             pass
@@ -824,7 +833,7 @@ class Service:
         if self._closed:
             return False
         self.start()
-        self.log('注入请求已交后台处理（不代表宿主已就绪）')
+        self.debug('注入请求已交后台处理（不代表宿主已就绪）')
         return True
 
     def set_enabled(self, enabled=True):
@@ -832,7 +841,7 @@ class Service:
         self.sync()
         ok = self.host().set_enabled(bool(enabled))
         if ok:
-            self.log('已开启' if enabled else '已关闭')
+            self.debug('已开启' if enabled else '已关闭')
         return ok
 
     def status(self):

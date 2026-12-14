@@ -383,18 +383,9 @@ def _ensure_hooks(host, force=False) -> None:
     但游戏里根本没有那两行。
     """
     global _HOOKS_READY
-    from .host import HF_TEXT_MAP, _tick32
+    from .host import HF_TEXT_MAP
     try:
         host.bind_owner(_HOOKS_OWNER)
-        # 上一局残留的 standalone 会让 push 只读；启动器还活着，这里复位。
-        try:
-            block = host.block()
-            if block is not None:
-                block.cfg.heartbeat = int(_tick32())
-                block.cfg.standalone = 0
-                host._standalone_readonly = False
-        except Exception:
-            pass
         current = host.hooks() or []
         has = any(int(h.get('flags', 0)) & int(HF_TEXT_MAP) for h in current)
         _filelog(f'ensure_hooks: owner={host._current_owner()!r} '

@@ -48,6 +48,19 @@ int warp_open_map(void)
         g_hdr->dedupe_ms = 800;
         warp_log("map created", WARP_MAP_BYTES);
     }
+    /* v29：不再有 standalone 模式；字段保留但始终写 0，避免老 Python 误判。
+     * host_pid 用 v28 的 reserved0 槽，记录映射这块内存的游戏进程 PID。 */
+    g_hdr->version = WARP_VERSION;
+    g_hdr->standalone = 0;
+    if (g_hdr->host_pid != (unsigned int)GetCurrentProcessId()) {
+        g_hdr->host_pid = (unsigned int)GetCurrentProcessId();
+        g_hdr->hooked = 0;
+        g_hdr->hook_installed = 0;
+        g_hdr->hook_total = 0;
+        g_hdr->ga_found = 0;
+        g_hdr->boot_at = 0;
+        g_hdr->status = WARP_ST_IDLE;
+    }
     return 1;
 }
 

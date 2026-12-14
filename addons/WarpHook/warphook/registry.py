@@ -15,6 +15,7 @@ from .base import (
     inject_dll,
     log,
     debug_log,
+    plugin_log,
     is_debug_enabled,
     names_table,
     resolve_exports,
@@ -300,7 +301,7 @@ _NAMESPACES = {
         'CMD_KILL': CMD_KILL,
     },
     'log': {
-        'write': log,
+        'write': plugin_log,
         'debug': debug_log,
         'is_debug_enabled': is_debug_enabled,
     },
@@ -349,6 +350,17 @@ def register():
 
 def on_unload():
     """插件卸载：停掉所有插件的后台流程、门面实例与抽卡循环，关掉共享内存映射。"""
+    # v29 起软锁不再由 DLL 心跳兜底：卸载前先把 HF_SOFT_LOCK 的 guard
+    # 写回放行，避免主菜单/战斗 BGM 锁留在仍运行的游戏进程里。
+    manager = env.ADDON_MANAGER
+    soft_host = getattr(manager, '_warphook_host', None) if manager is not None else None
+    if soft_host is not None:
+        try:
+            released = soft_host.release_soft_locks()
+            if released:
+                log(f'已释放软锁 {released} 条')
+        except Exception as exc:  # noqa: BLE001
+            log(f'释放软锁失败: {type(exc).__name__}: {exc}')
     safe_to_unmap = True
     for label, cleanup in (
             ('live', live.close_all), ('gacha', gacha.stop_all),

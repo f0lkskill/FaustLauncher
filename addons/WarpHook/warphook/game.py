@@ -10,7 +10,7 @@ import time
 import traceback
 
 from .base import log
-from .host import (ACT_POPUP, HF_BLOCK, Host, _owner_of_caller, _tick32,
+from .host import (ACT_POPUP, HF_BLOCK, Host, _owner_of_caller,
                    host_alive)
 from . import env
 
@@ -283,7 +283,7 @@ class Gacha:
         """把「拦 + 弹」整单交给宿主 DLL，Python 只在旁边写配置。
 
         与 :meth:`on_buy` 的区别是**不依赖 Python 存活**：钩子表、参数门、
-        台词都躺在共享内存里，启动器退出后 ``warp_host.dll`` 转入 standalone
+        台词都躺在共享内存里，启动器退出后 ``warp_host.dll``
         照样命中、照样弹。适合「命中即弹窗」这类没有额外判断的插件::
 
             host.configure(texts=["又抽！？瓦夜不想过了？"])

@@ -82,14 +82,15 @@ if (GetModuleHandleW(L"GameAssembly.dll")) {
 
 补充保险：装配失败不会崩（全部判空），失败原因写入 `last_error`，由 Python 侧显示。
 
-### 4.2 线程隔离与 standalone 模式（修 P4）
+### 4.2 线程隔离（原 standalone 模式已移除）
 
 - DLL 在 `DllMain` 里打开并**长期持有**共享内存句柄；启动器进程退出后，只要 DLL 还持着，
   `Local\` 命名映射就继续有效，最后一份配置留在内存里。
 - 文案池、随机数、计数、计时器**全部下沉到 DLL**：Python 只负责一次性灌入文本，
-  之后每次触发由 DLL 自己选一句 —— 启动器死掉也照常换词。
-- 心跳字段：Python 每 2 秒写 `heartbeat = GetTickCount64()`；DLL 发现超过 10 秒没更新，
-  切到 `standalone` 模式（继续跑，只不再接受新配置）。这个状态会体现在状态行里。
+  之后每次触发由 DLL 自己选一句。
+- v29 起不再有 `standalone` 模式：DLL 不检测启动器心跳，也不把宿主切到只读。
+  `WARP_HEADER.heartbeat` 仅作诊断；重新连上的启动器可以直接写入新钩子表。
+- DLL 在头部写 `host_pid`（游戏进程 PID），Python 用它与当前游戏 PID 比较来判断宿主是否还活着。
 
 ## 5. 配置协议（`addon_info.json` 的 `warp` 段）
 
@@ -165,7 +166,7 @@ WarpHook 自身：`warp_host.dll` 约 1200~1500 行 C（现成代码可复用 80
 | --- | --- | --- |
 | S0 | 宿主 DLL 骨架 + Bootstrap 就绪判定 | 冷启动注入不再崩，状态能到「已挂钩」 |
 | S1 | HookTable + RuleEngine + `popup` / `log` | NoGacha 用配置跑通 |
-| S2 | `kill` + `block` + 心跳/standalone | AutoBoom 用配置跑通 |
+| S2 | `kill` + `block` + 线程隔离 | AutoBoom 用配置跑通 |
 | S3 | `panel` + 资源加载 | BattleSnark 用配置跑通 |
 | S4 | 删旧 C 源码，`scr.py` 收敛 | 三个插件目录只剩 py + json + 资源 |
 
@@ -205,9 +206,9 @@ S0–S2 已完成并验证，S3/S4 按用户要求保留 BattleSnark 的自建 U
 协议（`warp_host.c` ↔ `scr.py` 的 `Host`）：
 
 ```
-WARP_HEADER 432B   magic version enabled hooked status last_error heartbeat standalone
+WARP_HEADER 432B   magic version enabled hooked status last_error heartbeat standalone(废弃)
                    evt_count hook_installed hook_total panel_step last_event fired
-                   ga_found popup_ok boot_at(u64) dedupe_ms reserved0 log_tail[48] vars[8]
+                   ga_found popup_ok boot_at(u64) dedupe_ms host_pid log_tail[48] vars[8]
                    cmd_seq cmd_ack cmd_type cmd_result cmd_text[256]   ← 命令槽
 WARP_HOOK   288B×32 klass[48] method[48] argc event_id every chance actions flags
                    hold_ms delay_ms guard_index guard_value
@@ -488,8 +489,9 @@ isCritical, info)` 这类方法有 6 个参数，出手者（attacker）在第 4
 工作线程只做只读元数据查询，一切 `new` 对象/弹窗都在主线程钩子回调里。
 `ga_found` 语义：0 未就绪 / 1 DLL 已映射 / 2 域在加载程序集 / 3 完全就绪。
 
-线程自持（P4）：`warp_host.dll` 自己持有共享内存句柄，心跳超 10s 未更新即置
-`standalone=1`，此时仍按最后一次配置继续工作；启动器退出不影响弹窗与计时。
+线程自持（P4）：`warp_host.dll` 自己持有共享内存句柄，启动器退出不影响弹窗与计时。
+v29 起取消心跳超时后的 `standalone` 只读模式；宿主进程 PID 写在 `host_pid`，
+由 Python 判断是否还连着当前游戏。
 
 ## 11. 命名空间契约（`ADDON_ARG['Namespaces']`）
 

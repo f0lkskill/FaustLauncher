@@ -35,22 +35,6 @@ DWORD WINAPI warp_thread(LPVOID param)
         if (!g_hdr)
             continue;
 
-        /* 心跳：启动器断开后进入 standalone，继续按内存快照跑 */
-        if (g_hdr->heartbeat != 0) {
-            ULONGLONG now = GetTickCount64();
-            DWORD beat = (DWORD)g_hdr->heartbeat;
-            if (now > WARP_HB_STALE_MS && (DWORD)(now - beat) > WARP_HB_STALE_MS) {
-                if (!g_hdr->standalone) {
-                    /* 先放行软锁，再标记 standalone：换曲锁这类锁着的钩子
-                     * 会一直丢弃游戏自己的调用，启动器没了就再没人解锁，
-                     * 战斗里会彻底没有 BGM。拦截类的钩子不受影响。 */
-                    int released = warp_release_soft_locks();
-                    g_hdr->standalone = 1;
-                    warp_log("launcher gone, standalone", released);
-                }
-            }
-        }
-
         if (g_installed) {
             /* 钩子表变了就重装：插件在游戏运行中改配置不该逼用户重开。
                等 400ms 稳定期，避开 Python 端写表的中间状态。 */

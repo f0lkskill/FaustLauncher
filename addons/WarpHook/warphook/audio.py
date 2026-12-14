@@ -501,9 +501,9 @@ LOCK_TARGETS = (
 def guard_hook_defs():
     """锁钩子定义列表（并入门面钩子表、与回合钩子一次 push 共存）。
 
-    ``HF_SOFT_LOCK``：启动器断开后宿主把这些钩子的参数门改写成放行。锁着的
-    时候 Python 没了就再没人解锁（换曲调用全被丢弃、战斗里没有 BGM），所以
-    这把锁只该活到驱动它的进程为止；抽卡那种拦截钩子不加这一位。
+    ``HF_SOFT_LOCK``：v29 起宿主不再在启动器断开时自动放行。启动器正常退出
+    （包括无头模式和强制关闭程序）会走 `warphook.on_unload()`，统一把 guard
+    写回放行；只有崩溃/强杀才会留到游戏重启。抽卡那种拦截钩子不加这一位。
     """
     return [{'klass': k, 'method': m, 'argc': a, 'actions': 0,
              'block': True, 'guard': (LOCK_SLOT, 1),

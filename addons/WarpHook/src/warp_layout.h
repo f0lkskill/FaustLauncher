@@ -59,7 +59,9 @@
 /* 数值转字符串（构建戳用）：warp_log("proto v" WARP_STR(WARP_VERSION)) */
 #define WARP_STR_(x)      #x
 #define WARP_STR(x)       WARP_STR_(x)
-#define WARP_VERSION      28                /* v28：通用实例字段按类名+字段名解析。
+#define WARP_VERSION      29                /* v29：移除 standalone/心跳判定；
+                                             * host_pid 写入原 reserved0 槽。
+                                             * v28：通用实例字段按类名+字段名解析。
                                              * v27：UI 本地化热重载。
                                              * APPLY_UI_LANG(23) 把目标语言文本写回
                                              * TextDataSet._uiList，REFRESH_UI(24) 让
@@ -126,7 +128,6 @@
 #define WARP_INSTALL_DELAY_MS 3000
 #define WARP_HOOK_REINSTALL_GRACE_MS 8000
 #define WARP_HOOK_RETRY_GRACE_MS 8000
-#define WARP_HB_STALE_MS  10000
 #define WARP_VAR_COUNT    8      /* 钩子之间共享的整数槽个数（WARP_HEADER.vars） */
 #define WARP_CMD_SIG_MAX  96   /* 类型签名串上限 */
 #define WARP_CMD_TEXT_LEN 256   /* 命令里的弹窗正文长度 */
@@ -331,7 +332,7 @@
 
 /* 外绘标题显示的宿主版本，必须与 addon_info.json 的 version 一致；
  * test_protocol_layout.py 会做回归校验。 */
-#define WARP_HOOK_VERSION_TEXT   "1.0.18"
+#define WARP_HOOK_VERSION_TEXT   "1.0.21"
 #define WARP_OVERLAY_MAX_PANELS  8
 #define WARP_OVERLAY_MAX_ROWS    128
 #define WARP_OVERLAY_TITLE_LEN   64
@@ -454,8 +455,9 @@ typedef struct _WARP_REWRITE {
 #define WARP_HF_BLOCK   0x01
 #define WARP_HF_ONCE    0x02   /* 只触发一次 */
 #define WARP_HF_DEDUPE  0x04   /* 读链读出来的值没变就不投递事件 */
-/* 软锁：启动器断开（standalone）时把这个钩子的参数门改写成「放行」。
- * 用于换曲锁这类「挡住游戏自身行为」的锁 —— 驱动它的进程没了，锁不该留下。 */
+/* 软锁：保留位。v29 起宿主不再因为启动器断开而自动改写 guard；
+ * 启动器正常退出时由 warphook.on_unload() 统一把 HF_SOFT_LOCK 的 guard
+ * 写回放行，强杀/崩溃仍会留到游戏重启。 */
 #define WARP_HF_SOFT_LOCK 0x08
 /* 参数门反向（v15）：默认「命中值等于 guard_value 就放行」，置这一位后变成
  * 「等于才继续拦」。配合 self 探针（probe_index=-1）做「只对某一个实例生效」：
@@ -496,8 +498,8 @@ typedef struct _WARP_HEADER {
     int  hooked;                   /* 12  */
     int  status;                   /* 16  */
     int  last_error;               /* 20  */
-    int  heartbeat;                /* 24  启动器每 2s 写一次 tick */
-    int  standalone;               /* 28  1 = 启动器已断开，用内存快照继续跑 */
+    int  heartbeat;                /* 24  已废弃：v29 起不再写入/读取（保留布局） */
+    int  standalone;               /* 28  已废弃，v29 起 DLL 始终写 0（保留布局） */
     int  evt_count;                /* 32  钩子命中总次数 */
     int  hook_installed;           /* 36  */
     int  hook_total;               /* 40  */
@@ -508,7 +510,7 @@ typedef struct _WARP_HEADER {
     int  popup_ok;                 /* 60  原版弹窗方法是否解析成功 */
     unsigned long long boot_at;    /* 64  引擎就绪时刻 GetTickCount64，delay_ms 从这儿算 */
     int  dedupe_ms;                /* 72  同回合多钩子的去重窗口 */
-    int  reserved0;                /* 76  */
+    unsigned int host_pid;         /* 76  v29：映射该共享内存的游戏进程 PID */
     char log_tail[WARP_LOG_LEN];   /* 80  */
     int  vars[8];                  /* 128 钩子间共享的整数槽：探针结果、计数 */
     /* ---- 命令槽：让 py 能主动命令游戏做事，而不只是挂钩子等它自己触发 ---- */
@@ -666,3 +668,4 @@ typedef const char *(*fn_class_get_name)(void *klass);
 /* v24：静态字段写前先显式初始化声明类，避免直接访问未完成类初始化的存储。 */
 typedef void (*fn_runtime_class_init)(void *klass);
 typedef void (*fn_field_static_set_value)(void *field, void *value);
+

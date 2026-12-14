@@ -23,8 +23,10 @@
 #include <string>
 #include <vector>
 #include <cstdint>
+#include <atomic>
 
 #include "imgui.h"
+#include "imgui_internal.h"
 #include "backends/imgui_impl_win32.h"
 #include "backends/imgui_impl_dx11.h"
 
@@ -58,6 +60,9 @@ HDC g_mem_dc = nullptr;
 HBITMAP g_dib = nullptr;
 void *g_dib_bits = nullptr;
 bool g_imgui_ready = false;
+// 外绘只允许一个线程处于 NewFrame..Render 之间；重入会直接把 ImGui
+// 的帧状态踩坏，表现就是 g.WithinFrameScope 断言。
+std::atomic_flag g_rendering = ATOMIC_FLAG_INIT;
 bool g_f7_prev = false;
 int g_win_x = 0;
 int g_win_y = 0;
@@ -607,6 +612,15 @@ void present_layered() {
 
 void render(float alpha, bool welcome) {
     if (!g_imgui_ready || !g_rtv) return;
+    if (g_rendering.test_and_set(std::memory_order_acquire)) return;
+    ImGuiContext *ctx = ImGui::GetCurrentContext();
+    if (!ctx) {
+        g_rendering.clear(std::memory_order_release);
+        return;
+    }
+    // 上一次渲染若因异常路径停在帧内，先结束旧帧再开新帧；正常路径这里
+    // WithinFrameScope 已经是 false。
+    if (ctx->WithinFrameScope) ImGui::EndFrame();
     ImGui_ImplDX11_NewFrame();
     ImGui_ImplWin32_NewFrame();
     ImGui::GetIO().DisplaySize = ImVec2((float)g_win_w, (float)g_win_h);
@@ -623,6 +637,7 @@ void render(float alpha, bool welcome) {
     g_ctx->ClearRenderTargetView(g_rtv, clear);
     ImGui_ImplDX11_RenderDrawData(ImGui::GetDrawData());
     present_layered();
+    g_rendering.clear(std::memory_order_release);
 }
 
 float welcome_alpha(ULONGLONG now) {

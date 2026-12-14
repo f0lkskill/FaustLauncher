@@ -105,6 +105,7 @@ extern void *const   g_thunks9[WARP_MAX_HOOKS];
 /* ---- 函数 ---- */
 void warp_pump_commands(void);
 void warp_pump_ticks(void);   /* objects[30]/[31] 共享 tick 槽（battle_snark 淡出） */
+void warp_plugin_pump_ticks(void); /* 原生插件通过 WarpPlugin_RegisterTick 注册的回调 */
 void warp_log(const char *msg, int value);
 void warp_status(int st, int err);
 unsigned int warp_rand(void);
@@ -122,10 +123,6 @@ const char *warp_pick_text(int base);
 /* v8：命中时该钩子要不要改写第 arg 个参数；返回替换指针，NULL = 不改。 */
 void *warp_rewrite_value(int hook_index, int arg_index);
 void warp_fire(int hook_index);
-/* 启动器断开（standalone）时把 WARP_HF_SOFT_LOCK 钩子的参数门改成放行，
- * 返回放行条数。见 warp_action.c 里的说明：挡游戏行为的锁不该比驱动它的
- * 进程活得久，拦截类钩子则不在此列。 */
-int warp_release_soft_locks(void);
 int warp_probe_int(const char *klass_name, const char *method_name, void *obj);
 /* 分发链的遍历：thunk 里按 slot 走一遍所有订阅者（配置行）。
  * 声明成函数而不是宏，是为了让 thunk 生成器只需要认这两个名字。 */
@@ -199,6 +196,9 @@ int warp_cmd_safe_container_get(int slot, int index, int out_slot);
 int warp_cmd_safe_dict_get(int slot, int out_slot, const char *key);
 int warp_cmd_safe_call_ref(int slot, int out_slot, const char *text);
 int warp_cmd_run_arena(void);
+/* 原生插件 WarpPlugin_RunArena 的内核：执行连续 Arena 记录（必须主线程）。 */
+int warp_arena_exec(const uint8_t *data, uint32_t count, uint64_t *handles,
+                    int *out_failed);
 /* v27：按 textmap.bin 把旧文本替换成目标文本；未命中返回 NULL。 */
 void *warp_textmap_lookup(void *il2cpp_string);
 int warp_cmd_write_list(int slot, int index, int value);

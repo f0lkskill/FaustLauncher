@@ -1,10 +1,10 @@
 {
   "name": "WarpHook",
-  "desc": "（请不要试着重装本插件，依赖库由启动器自行维护）这是其他插件使用的底层运行库，不会自行注入或修改游戏。它集中提供游戏进程注入、il2cpp 混淆导出解析、共享内存协议与游戏内 UI 能力。\n\n命名空间：warp.il2cpp（导出解析）、warp.inject（游戏进程注入）、warp.shm（共享内存）、warp.log（统一日志）。依赖此插件的插件在清单中声明 \"requires\": [\"WarpHook\"]。",
+  "desc": "（请不要试着重装本插件，依赖库由启动器自行维护）这是其他插件使用的底层运行库，不会自行注入或修改游戏。它集中提供游戏进程注入、il2cpp 混淆导出解析、共享内存协议与游戏内 UI 能力。\n\n正常模式只显示插件注入成功/失败和插件主动发出的日志；WarpHook 内部阶段日志请开启设置里的「调试模式」。\n\n命名空间：warp.il2cpp（导出解析）、warp.inject（游戏进程注入）、warp.shm（共享内存）、warp.log（统一日志）。依赖此插件的插件在清单中声明 \"requires\": [\"WarpHook\"]。",
   "authors": {
     "FolkSkill": "https://space.bilibili.com/599331034"
   },
-  "version": "1.0.18",
+  "version": "1.0.21",
   "permanent": true,
   "provides": [
     "warp"

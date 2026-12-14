@@ -36,6 +36,7 @@ from .base import (
     inject_dll,
     loaded_modules,
     log,
+    debug_log,
     names_table,
     resolve_exports,
     shm_open,
@@ -51,7 +52,8 @@ from .base import (
 )
 
 HOST_MAGIC = 0x54534857           # "WHST"
-HOST_VERSION = 28                  # v28：通用实例字段按类名+字段名解析。
+HOST_VERSION = 29                  # v29：移除 standalone/心跳判定；host_pid 写入原 reserved0 槽。
+                                   # v28：通用实例字段按类名+字段名解析。
                                    # v23：文案池 256→384 槽，主/辅段各 192 槽。
                                    # v22：钩子支持 self 字段条件改写和 arg2/3/4
                                    # 整数参数改写。
@@ -391,8 +393,8 @@ ACT_KILL = 0x04      # 结束游戏进程
 HF_BLOCK = 0x01      # 跳过原方法（用于「拦截」类插件）
 HF_ONCE = 0x02       # 只触发一次
 HF_DEDUPE = 0x04     # 读链的值没变就不投递事件（配了 reads 才有意义）
-# 启动器断开后自动解锁：宿主转入 standalone 时把这个钩子的参数门改写成
-# 「放行」。给换曲锁这类挡住游戏自身行为的钩子用；拦截类不要加。
+# 保留位：v29 起宿主不再在启动器断开时自动解锁。需要放行的锁由插件
+# 在卸载/停用时自己写回 vars；拦截类不要加。
 HF_SOFT_LOCK = 0x08
 # v15：参数门反向 —— 默认「命中值 == guard_value 就放行」，置位后变成
 # 「相等才继续拦」。配合 probe 读 self（probe_index=-1）就只对某个实例生效。
@@ -495,7 +497,7 @@ class HostHeader(ctypes.Structure):
         ("popup_ok", ctypes.c_int32),
         ("boot_at", ctypes.c_uint64),
         ("dedupe_ms", ctypes.c_int32),
-        ("reserved0", ctypes.c_int32),
+        ("host_pid", ctypes.c_uint32),
         ("log_tail", ctypes.c_char * HOST_LOG_LEN),
         ("vars", ctypes.c_int32 * HOST_VAR_COUNT),
         # ---- 命令槽：不是「配置」，而是「我让你现在做这件事」 ----
@@ -784,14 +786,11 @@ def _encode_read(at, spec, default_arg=1):
 
 
 def host_alive(block):
-    """宿主 DLL 是否已经在目标进程里跑。
+    """宿主 DLL 是否在**当前**游戏进程里跑。
 
-    判据分两种情形：
-    * 正常态：启动器进程活着、在写 heartbeat —— 心跳必须新鲜（10s 内）。
-    * standalone 态：启动器退出后 DLL 独立存活（线程隔离设计），此时**没有
-      心跳写方**，心跳必然过期，只能换证据：hooked=1 且 evt_count 还在推进
-      才算活。别把 standalone 当死 —— 真机实测踩过：进阶后 age 涨到 41 万 ms，
-      host_alive 一律 False，外部诊断脚本连不上。
+    v29 起不再看 heartbeat/standalone：由 DLL 在映射里写 ``host_pid``，
+    这里只比较它和当前游戏进程 PID。游戏重启后旧 PID 对不上，会正确判死，
+    不会出现“共享内存还在，就以为宿主还活着”。
     """
     if block is None:
         return False
@@ -799,17 +798,16 @@ def host_alive(block):
         if int(block.cfg.magic) != HOST_MAGIC:
             return False
         # 版本协商（A3）：DLL 比这份 Python 老 → 它不认识新协议段/新读链步，
-        # 配置写进去会全错，按没活处理。反之 DLL 更新则放行 —— 校验别写死
-        # 等号（立绘淡出那次教训：hdr[1]!=4 一刀切，旧存档直接判死）。
+        # 配置写进去会全错，按没活处理。反之 DLL 更新则放行。
         if int(block.cfg.version) < HOST_VERSION:
             return False
         if not int(block.cfg.ga_found):
             return False
-        if abs(int(_tick32()) - int(block.cfg.heartbeat)) < 10000:
-            return True
-        if int(block.cfg.standalone):
-            return int(block.cfg.hooked) > 0
-        return False
+        host_pid = int(block.cfg.host_pid)
+        if host_pid <= 0:
+            return False
+        game_pid = find_game_pid()
+        return game_pid is not None and int(game_pid) == host_pid
     except Exception:  # noqa: BLE001
         return False
 
@@ -1111,8 +1109,8 @@ class Host:
             if sig != getattr(self, "_dropped_sig", None):
                 self._dropped_sig = sig
                 more = f" 等 {len(dropped)} 条" if len(dropped) > 6 else ""
-                self.log(f"钩子分段容量不够，装不下的钩子被丢弃："
-                         f"{names}{more} —— 检查各插件钩子总数", "warp")
+                self.debug(f"钩子分段容量不够，装不下的钩子被丢弃："
+                           f"{names}{more} —— 检查各插件钩子总数", "warp")
         else:
             self._dropped_sig = None
         bands = tuple(
@@ -1134,7 +1132,12 @@ class Host:
         AutoBoom 格式」）。所以这里按当前 owner 现算前缀。
         """
         owner = owner or self._current_owner()
-        log(message, f"[{owner}]")
+        log(message, f"[{owner}]", important=True)
+
+    def debug(self, message, owner=None):
+        """宿主内部调试日志：只有「调试模式」开启时输出。"""
+        owner = owner or self._current_owner()
+        debug_log(message, f"[{owner}]")
 
     # ---------- 共享内存 ----------
 
@@ -1145,7 +1148,7 @@ class Host:
         if self._block is not None:
             if self._block._view and self._block._handle:
                 return self._block
-            self.log('发现已关闭的共享映射缓存，重新打开')
+            self.debug('发现已关闭的共享映射缓存，重新打开')
             self._block = None
 
         def _init(cfg):
@@ -1153,7 +1156,6 @@ class Host:
             cfg.version = HOST_VERSION
             cfg.enabled = 1 if self.enabled else 0
             cfg.dedupe_ms = self.dedupe_ms
-            cfg.heartbeat = int(_tick32())
 
         self._block = shm_open(
             self.map_name, HOST_MAP_BYTES, HostHeader,
@@ -1172,19 +1174,7 @@ class Host:
                          f"本次不挂钩子 —— 关掉游戏重启（旧进程里跑的还是旧 DLL）")
         else:
             self._protocol_mismatch = False
-        # 游戏在启动器关闭后会把宿主切到 standalone 并继续跑旧钩子。
-        # 重新打开启动器时如果还按新配置写共享内存，DLL 会判定钩子表变化
-        # 并重装，和游戏线程里的旧 thunk 撞车。这里进入只读复用：保留游戏
-        # 内已有配置，等游戏重启后再应用启动器里的新设置。
-        try:
-            if int(self._block.cfg.standalone) == 1:
-                if not getattr(self, "_standalone_readonly", False):
-                    self._standalone_readonly = True
-                    self.log("检测到游戏内 WarpHook 独立运行：只读复用，不重写钩子表")
-        except Exception:
-            pass
-        if not getattr(self, "_standalone_readonly", False):
-            self._write_config(self._block)
+        self._write_config(self._block)
         return self._block
 
     def _write_config(self, block):
@@ -1193,9 +1183,6 @@ class Host:
         v0.9.2 分段协议：只碰本实例 _owners 涉及的段（主段/辅段），别人的段
         一个字节都不动——成就观测子进程与主进程插件各自 push 互不覆盖。
         """
-        if getattr(self, '_standalone_readonly', False):
-            # 游戏内宿主已独立运行：不写配置，避免触发运行时重装钩子。
-            return
         base = block.address
         hdr = block.cfg
         if getattr(self, '_protocol_mismatch', False):
@@ -1566,17 +1553,6 @@ class Host:
             if entry is not None:
                 entry["on"] = bool(enabled)
             self.enabled = bool(enabled)
-        # standalone：游戏里跑的是启动器关闭前那一份配置，不能在这里重写。
-        # 用户新改的设置先留在 Python 侧，重启游戏后随新进程生效。
-        try:
-            if (not getattr(self, "_standalone_readonly", False)
-                    and int(block.cfg.standalone) == 1):
-                self._standalone_readonly = True
-                self.log("检测到游戏内 WarpHook 独立运行：只读复用，不重写钩子表")
-        except Exception:
-            pass
-        if getattr(self, "_standalone_readonly", False):
-            return "游戏内宿主独立运行，配置未重写（重启游戏后应用）"
         self._write_config(block)
         if getattr(self, '_protocol_mismatch', False):
             return "宿主 DLL 协议过旧，请关闭游戏后更新 WarpHook 并重启"
@@ -1634,14 +1610,14 @@ class Host:
                 continue
             try:
                 os.remove(os.path.join(root, name))
-                self.log(f"已清理旧版宿主 DLL {name}")
+                self.debug(f"已清理旧版宿主 DLL {name}")
             except OSError:
                 pass
         legacy = os.path.join(root, HOST_DLL_NAME)
         if keep != HOST_DLL_NAME.lower() and os.path.isfile(legacy):
             try:
                 os.remove(legacy)
-                self.log(f"已清理旧版宿主 DLL {HOST_DLL_NAME}")
+                self.debug(f"已清理旧版宿主 DLL {HOST_DLL_NAME}")
             except OSError:
                 pass
 
@@ -1658,7 +1634,7 @@ class Host:
             if not wait:
                 self.log("注入中止：没有找到运行中的游戏")
                 return False
-            self.log("等待游戏启动…")
+            self.debug("等待游戏启动…")
             pid = wait_for_game(stop_event=stop)
             if pid is None:
                 self.log("注入中止：等待游戏超时")
@@ -1670,8 +1646,8 @@ class Host:
 
         if not wait_for_injection_delay(
                 stop,
-                on_wait=lambda seconds: self.log(f"注入延时 {seconds:g} 秒")):
-            self.log("注入中止：延时等待已取消")
+                on_wait=lambda seconds: self.debug(f"注入延时 {seconds:g} 秒")):
+            self.debug("注入中止：延时等待已取消")
             return False
 
         self.push()
@@ -1687,7 +1663,7 @@ class Host:
             modules = [name for name in loaded_modules(pid)
                        if _is_warp_host_module(name)]
             if any(name.lower() == current.lower() for name in modules):
-                self.log("宿主已在运行，跳过重复注入", owner=owner)
+                self.debug("宿主已在运行，跳过重复注入", owner=owner)
                 return True
             if modules:
                 self.log(
@@ -1701,7 +1677,7 @@ class Host:
             self.log(f"注入失败：{message}")
             return False
 
-        self.log(f"PID={pid} {message}")
+        self.log(f"注入成功：{message}")
         return True
 
     # ---------- 状态 ----------
@@ -1912,7 +1888,7 @@ class Host:
             "hook_total": len(self._view_hooks),
             "ga_found": 0,
             "popup_ok": False,
-            "standalone": False,
+            "host_pid": 0,
             "log_tail": "",
         }
         entry = self._owners.get(owner)
@@ -1934,7 +1910,7 @@ class Host:
             "hook_total": int(cfg.hook_total) or len(self._view_hooks),
             "ga_found": int(cfg.ga_found),
             "popup_ok": bool(cfg.popup_ok),
-            "standalone": bool(cfg.standalone),
+            "host_pid": int(cfg.host_pid),
             "log_tail": _read_fixed(ctypes.addressof(cfg) + HostHeader.log_tail.offset,
                                     HOST_LOG_LEN),
         })
@@ -1953,8 +1929,6 @@ class Host:
             return "宿主未连接"
         if st.get("last_error_text"):
             return f"出错：{st['last_error_text']}"
-        if st.get("standalone"):
-            return f"独立运行中（启动器已退出），命中 {st['evt_count']} 次"
         if st.get("hooked"):
             return (f"{st['status_text']}（{st['hook_installed']}/{st['hook_total']}），"
                     f"命中 {st['evt_count']} 次，触发 {st['fired']} 次")
@@ -1976,16 +1950,42 @@ class Host:
         self._closed = True
         self._block = None
 
-    def beat(self):
-        """写一次心跳。插件自己的线程按它想要的节奏调，宿主据此判断启动器还在不在。"""
+    def release_soft_locks(self):
+        """把所有 `HF_SOFT_LOCK` 钩子的 guard 写回「放行」。
+
+        v29 起 DLL 不再因启动器断开自动释放软锁，所以启动器退出前由这里
+        统一收尾：正常卸载、无头退出、强制关闭程序都会先走一遍插件
+        `on_unload`，避免主菜单/战斗 BGM 锁留在游戏进程里。
+        """
         block = self.block()
         if block is None:
-            return False
-        try:
-            block.cfg.heartbeat = int(_tick32())
-            return True
-        except Exception:  # noqa: BLE001
-            return False
+            return 0
+        released = 0
+        for entry in self._owners.values():
+            if not isinstance(entry, dict):
+                continue
+            for hook in entry.get("hooks", []) or []:
+                if not isinstance(hook, dict):
+                    continue
+                if not (int(hook.get("flags", 0)) & int(HF_SOFT_LOCK)):
+                    continue
+                guard = hook.get("guard")
+                if not guard:
+                    continue
+                try:
+                    slot, value = list(guard)[:2]
+                    slot = int(slot)
+                    value = int(value)
+                except (TypeError, ValueError):
+                    continue
+                if 0 <= slot < HOST_VAR_COUNT:
+                    block.cfg.vars[slot] = value
+                    released += 1
+        return released
+
+    def beat(self):
+        """保留接口：v29 起心跳不再参与存活判定，也不写共享内存。"""
+        return True
 
     def poll(self, owner=None):
         """读一次宿主状态。调不调、多久调一次、怎么播报，都由插件决定。
@@ -3022,7 +3022,7 @@ class Host:
             if "忙" not in str(result):
                 break
             time.sleep(0.15)
-        self.log(f"弹窗没有弹出来：{result}（文案：{text}）")
+        self.debug(f"弹窗没有弹出来：{result}（文案：{text}）")
         return result
 
     def kill_game(self, timeout=2.0):
@@ -3044,10 +3044,10 @@ class Host:
         self._sync_view(owner)
         block = self.block()
         if block is None:
-            self.log("设置失败：共享内存不可用")
+            self.debug("设置失败：共享内存不可用")
             return False
         self._write_config(block)
-        self.log("已开启" if self.enabled else "已解除")
+        self.debug("已开启" if self.enabled else "已解除")
         return True
 
     def arm(self):

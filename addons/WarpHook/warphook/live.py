@@ -2185,8 +2185,8 @@ class Live:
                                  timeout=timeout)
 
     def log(self, message):
-        """带插件名的日志。"""
-        log(message, prefix=f'[{self.owner}]')
+        """插件主动发出的日志：正常模式也保留。"""
+        log(message, prefix=f'[{self.owner}]', important=True)
 
     # ---------- 回调 ----------
 

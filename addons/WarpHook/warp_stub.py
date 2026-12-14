@@ -106,7 +106,7 @@ class Gacha(Protocol):
         """把「拦 + 弹」整单交给宿主 DLL，不需要 Python 参与。
 
         台词先用 ``host.configure(texts=[...])`` 预载；启动器退出后 DLL
-        转入 standalone 仍然照弹。返回推送结果说明，共享内存不可用时为 None。
+        仍然照弹。返回推送结果说明，共享内存不可用时为 None。
         """
 
         ...
@@ -291,7 +291,7 @@ class Host(Protocol):
         ...
 
     def beat(self) -> bool:
-        """写一次心跳。"""
+        """保留接口；v29 起不再写心跳。"""
         ...
 
     def poll(self) -> Dict[str, Any]:

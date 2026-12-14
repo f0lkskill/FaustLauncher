@@ -254,11 +254,20 @@ class _ShareDeleteFileHandler(__import__("logging").Handler):
 
 def debug_log(message, prefix="[WarpHook]", tag="debug"):
     if is_debug_enabled():
-        log(message, prefix=prefix, tag=tag)
+        log(message, prefix=prefix, tag=tag, important=True)
 
 
-def log(message, prefix="[WarpHook]", tag="host"):
+def plugin_log(message, prefix="[WarpHook]", tag="plugin"):
+    """插件通过 ``warp.log.write`` 主动写的日志：正常模式也保留。"""
+    log(message, prefix=prefix, tag=tag, important=True)
+
+
+def log(message, prefix="[WarpHook]", tag="host", important=False):
     """即时输出并保存到统一日志 ``warp.log``（时间、PID、线程、类型、插件前缀）。
+
+    ``important=False`` 的日志只在设置里打开「调试模式」后输出；正常模式只
+    保留注入成功/失败这类必要提示，以及插件通过 Host/Runtime/Service 主动
+    发出的日志（这些调用会传 ``important=True``）。
 
     WarpHook 的落盘日志只有 ``addons/WarpHook/warp.log`` 这一个文件，按
     **进程**分块：每次启动器/进程首次写日志时清空重建，之后只追加。块首的
@@ -268,7 +277,10 @@ def log(message, prefix="[WarpHook]", tag="host"):
         message: 日志正文。
         prefix: 插件名前缀，控制台与文件里都保留。
         tag: 日志类型，``event`` / ``host`` 之外也可以是插件名。
+        important: True 表示不受「调试模式」限制，始终输出。
     """
+    if not important and not is_debug_enabled():
+        return
     global _LOGGER, _LOG_FAILURE_REPORTED
     line = f"{prefix} {message}"
     try:

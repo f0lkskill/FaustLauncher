@@ -38,13 +38,16 @@ Warphook/
 └── il2cpp-api-names.txt     il2cpp 导出名的期望表
 ```
 
-## 调试模式（0.9.50）
+## 调试模式（1.0.21）
 
 在启动器的 WarpHook 插件设置中开启「调试模式」，无需为切换日志开关重启游戏。
-默认关闭：保留连接、实际状态变化、换曲和错误；不再周期输出健康状态、无命中扫描、音库阶段和锁计数。
-开启后，代理插件的注入结果（PID、DLL 路径）、周期宿主状态及 native tail、回合命中和音频阶段进入详细日志。
-插件可使用 `warp.log.debug(message, prefix=...)`，昂贵的诊断读取应先检查 `warp.log.is_debug_enabled()`。
-同一 BGM 自动错误按内容合并，手动恢复等操作始终反馈。
+默认关闭：只保留**插件注入成功/失败**这一类必要提示，以及插件主动通过
+`Host.log` / `Runtime.log` / `Service.log` / `Live.log` / `warp.log.write`
+发出的日志。
+开启后：WarpHook 内部阶段、进程变化、等待/延时、状态轮询、钩子清理、
+il2cpp 解析、音库阶段等完整日志全部输出。
+插件可使用 `warp.log.debug(message, prefix=...)`，昂贵的诊断读取应先检查
+`warp.log.is_debug_enabled()`。
 
 ## 卸载清理与文案池（0.9.83）
 

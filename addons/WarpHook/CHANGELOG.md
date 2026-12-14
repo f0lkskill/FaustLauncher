@@ -1,3 +1,29 @@
+## 1.0.21 - 移除 standalone / 心跳判定（2026-12-14）
+
+- 删除 `warp_host.dll` 的“启动器心跳超时 → standalone”逻辑：宿主不再因为启动器退出而切换到独立运行/只读模式。
+- 共享内存头部 offset 28 的 `standalone` 固定写 0（保留布局兼容）；`host_pid` 写入原 `reserved0` 槽（offset 76），记录映射该块内存的游戏进程 PID。Python 的 `host_alive()` 改为比较 `host_pid` 与当前游戏 PID，不再依赖心跳新鲜度。
+- 重新连上启动器后可以直接写入新钩子表并触发热重装，不再出现“配置未重写（重启游戏后应用）”。
+- `WARP_HF_SOFT_LOCK` 保留为标志位，但宿主不再自动释放；启动器正常退出（包括强制关闭程序）时由 `warphook.on_unload()` 统一把 guard 写回放行，崩溃/强杀仍会留到游戏重启。
+- 日志收敛：正常模式只保留插件注入成功/失败和插件主动发出的日志；WarpHook 内部阶段、状态轮询、等待/延时、清理等全部归入「调试模式」。
+- 协议版本 v28 → v29（头部字段语义变化）；DLL 文件名 `WarpHost_1.0.21.dll`。
+
+## 1.0.20 - 原生插件 ABI（2026-12-14）
+
+- 新增 `include/warp_plugin_api.h`：原生插件 DLL 的稳定 C ABI，插件不再自己解析混淆后的 il2cpp 导出名。
+- 导出 `WarpPlugin_ApiVersion` / `WarpPlugin_HostReady` / `WarpPlugin_MethodPointer`，按类名 + 方法名 + 参数个数直接取 `methodPointer`，交给插件自己的 MinHook 挂钩。
+- 导出 `WarpPlugin_RegisterTick` / `WarpPlugin_UnregisterTick`：原生插件可注册最多 8 个主线程每帧回调，和 `objects[30]/[31]` 的单槽 tick 并存，不再互相抢占。
+- 导出 `WarpPlugin_RunArena`：原生插件可在主线程 tick 里直接执行一串本地句柄 Arena 记录（与 `arena.bin` 同一套解释器），把对象读写留在宿主内，插件不需要重复解析 il2cpp 字段偏移。
+- 共享内存布局与协议版本 v28 不变；仅新增宿主 DLL 导出，老插件不受影响。
+- `warphook.plugin.Runtime.poll()` 接受 `Service` 传入的 `owner=` 参数，避免自建 DLL 的插件重复注入。
+- 版本 1.0.20，DLL 文件名 `WarpHost_1.0.20.dll`。
+
+## 1.0.19 - 修复外绘 ImGui 帧断言（2026-12-13）
+
+- 外绘渲染增加重入保护：同一时刻只允许一个线程处于 `NewFrame..Render`，避免帧状态被并发踩坏。
+- 渲染前检查并结束遗留帧，异常路径不再把 `WithinFrameScope=false` 带到下一次 `Begin`。
+- 发布构建恢复 `-DNDEBUG`，不再把 ImGui 内部断言弹成 Visual C++ 错误对话框。
+- 本版只改外绘生命周期，共享内存协议不变。
+
 ## 1.0.9 - Arena 阵营/字典扩展（2026-12-09）
 
 - Arena 新增 `CALL_INT`（9）：主线程调用返回值类型 getter，读取 boxed int。
