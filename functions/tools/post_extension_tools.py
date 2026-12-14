@@ -583,15 +583,47 @@ def publish_extension(kind, folder, address=None, log=None, progress=None,
     info, err = load_extension_info(kind, folder)
     if err:
         return False, err
+    name = info.get('name')
     payload = {
         'kind': kind,
-        'name': info.get('name'),
+        'name': name,
         'version': info.get('version') or '0.0.1',
         'desc': info.get('desc') or '',
         'authors': info.get('authors') or {},
         'download_url': urls.get('dowload_url') or '',
         'icon_url': urls.get('icon_url') or '',
     }
+    # 依赖/永久启用/提供命名空间等元数据必须随审核提交一起上传。
+    # 之前这里只发了基础字段，服务端审核落库时自然拿不到 requires，
+    # 云端条目就会永远没有依赖数据。
+    requires = info.get('requires')
+    if isinstance(requires, str):
+        requires = [requires]
+    requires = [str(x).strip() for x in (requires or []) if str(x).strip()]
+    if requires:
+        payload['requires'] = requires
+        log(f'{label} {name} 依赖: {", ".join(requires)}\n')
+    if info.get('permanent'):
+        payload['permanent'] = True
+    provides = info.get('provides')
+    if isinstance(provides, str):
+        provides = [provides]
+    provides = [str(x).strip() for x in (provides or []) if str(x).strip()]
+    if provides:
+        payload['provides'] = provides
+    item_tags = normalize_tags(info.get('tags') if tags is None else tags)
+    if item_tags:
+        payload['tags'] = item_tags
+    style_source = tags_style if tags_style is not None else info.get('tags_style')
+    if isinstance(style_source, str) and style_source.strip():
+        try:
+            style_source = json.loads(style_source)
+        except Exception as e:
+            return False, f'tags_style 不是合法 JSON: {e}'
+    if style_source is not None:
+        style = normalize_tags_style(style_source)
+        if style:
+            payload['tags_style'] = style
     if progress:
         progress(100, '提交审核...')
     log('提交审核...')

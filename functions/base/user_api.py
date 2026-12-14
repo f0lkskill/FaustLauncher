@@ -462,8 +462,8 @@ def fetch_avatar(url: str):
     got = _avatar_response(target)
     if not got or got.get("not_modified"):
         return None
-    save_avatar_local(target, got["data"], got["mime"],
-                      got.get("etag", ""), got.get("last_modified", ""))
+    save_avatar_local(target, got["data"], got["mime"], # type: ignore
+                      got.get("etag", ""), got.get("last_modified", "")) # type: ignore
     return got["data"], got["mime"]
 
 
@@ -482,7 +482,7 @@ def check_avatar_update(url: str):
         if isinstance(entry, dict) else ""
     got = _avatar_response(target, etag, modified)
     if got and not got.get("not_modified"):
-        if save_avatar_local(target, got["data"], got["mime"],
+        if save_avatar_local(target, got["data"], got["mime"], # type: ignore
                              got.get("etag", ""), got.get("last_modified", "")): # type: ignore
             return got["data"], got["mime"]
     return load_avatar_local(target)
