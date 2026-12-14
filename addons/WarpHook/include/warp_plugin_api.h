@@ -40,6 +40,9 @@ extern "C" {
 #define WARP_PLUGIN_EXPORT_REGISTER_TICK "WarpPlugin_RegisterTick"
 #define WARP_PLUGIN_EXPORT_UNREGISTER_TICK "WarpPlugin_UnregisterTick"
 #define WARP_PLUGIN_EXPORT_RUN_ARENA     "WarpPlugin_RunArena"
+#define WARP_PLUGIN_EXPORT_READ_ATTACH   "WarpPlugin_ReadArenaAttach"
+#define WARP_PLUGIN_EXPORT_READ_DETACH   "WarpPlugin_ReadArenaDetach"
+#define WARP_PLUGIN_EXPORT_RUN_ARENA_READ "WarpPlugin_RunArenaRead"
 
 /* 每帧回调类型。回调在游戏主线程、WarpHook 的命令泵之后执行；
  * 不要在回调里做阻塞 I/O 或长时间计算。返回 void。 */
@@ -111,6 +114,22 @@ typedef struct WarpPluginArenaRec {
 WARP_PLUGIN_API int WarpPlugin_RunArena(
     const WarpPluginArenaRec *recs, int count, uint64_t *handles, int *failed);
 
+/* ---------------- 后台只读 Arena（原生插件线程） ----------------
+ *
+ * 快照读取通常有上千次字段/方法访问，放在游戏主线程会让渲染卡住。
+ * 这三条导出允许插件在自己的工作线程里执行**只读** Arena：
+ *
+ *   WarpPlugin_ReadArenaAttach();          // 工作线程进入 il2cpp
+ *   WarpPlugin_RunArenaRead(recs,...);     // 只读记录
+ *   WarpPlugin_ReadArenaDetach();          // 线程退出 il2cpp
+ *
+ * 只允许契约里的读操作（字段读取、容器/字典读取、无副作用 getter）。
+ * 写回/UI 同步仍必须走主线程的 WarpPlugin_RunArena。 */
+WARP_PLUGIN_API int WarpPlugin_ReadArenaAttach(void);
+WARP_PLUGIN_API void WarpPlugin_ReadArenaDetach(void);
+WARP_PLUGIN_API int WarpPlugin_RunArenaRead(
+    const WarpPluginArenaRec *recs, int count, uint64_t *handles, int *failed);
+
 /* 可选的导出集合，方便插件一次性保存函数指针。宿主不直接导出这个结构；
  * 插件按上面的导出名 GetProcAddress 后自行填充。 */
 typedef struct WarpPluginApi {
@@ -122,6 +141,10 @@ typedef struct WarpPluginApi {
     int (*unregister_tick)(WarpPluginTickFn fn);
     int (*run_arena)(const WarpPluginArenaRec *recs, int count,
                      uint64_t *handles, int *failed);
+    int (*read_attach)(void);
+    void (*read_detach)(void);
+    int (*run_arena_read)(const WarpPluginArenaRec *recs, int count,
+                          uint64_t *handles, int *failed);
 } WarpPluginApi;
 
 #ifdef __cplusplus

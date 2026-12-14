@@ -1,3 +1,10 @@
+## 1.0.23 - 后台只读 Arena（2026-12-14）
+
+- 新增 `WarpPlugin_ReadArenaAttach` / `WarpPlugin_ReadArenaDetach` / `WarpPlugin_RunArenaRead`：插件可在自己的工作线程里 `il2cpp_thread_attach` 后执行只读 Arena。
+- 快照读取（字段、容器、无副作用 getter）不再必须占用游戏主线程；写回/UI 同步仍走 `WarpPlugin_RunArena` 主线程入口。
+- `warp_find_class` / `warp_find_method` / 字段解析缓存改为全局 SRW 锁，跨线程共享。
+- 协议 v29 不变；版本 1.0.23，DLL 文件名 `WarpHost_1.0.23.dll`。
+
 ## 1.0.22 - Arena 字段/方法解析缓存（2026-12-14）
 
 - `warp_find_class` / `warp_find_method` / `warp_resolve_instance_field` 增加线程本地成功缓存：Arena 记录里的重复「类名+字段名」「类名+方法名」不再每条都扫全程序集。

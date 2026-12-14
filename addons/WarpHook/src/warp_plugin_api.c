@@ -130,3 +130,41 @@ int WarpPlugin_RunArena(const WarpPluginArenaRec *recs, int count,
     return warp_arena_exec((const uint8_t *)recs, (uint32_t)count, handles,
                            failed);
 }
+
+/* ---- 后台只读 Arena：插件工作线程先 attach 再执行 ---------- */
+static __thread int s_read_attached;
+static __thread void *s_read_domain;
+
+int WarpPlugin_ReadArenaAttach(void)
+{
+    if (!g_domain || !g_ic_ready || !g_ic.thread_attach)
+        return 0;
+    if (g_plugin_tick_tid && GetCurrentThreadId() == g_plugin_tick_tid)
+        return 1; /* 主线程本来就在 il2cpp 里 */
+    if (s_read_attached && s_read_domain == g_domain)
+        return 1;
+    g_ic.thread_attach(g_domain);
+    s_read_attached = 1;
+    s_read_domain = g_domain;
+    return 1;
+}
+
+void WarpPlugin_ReadArenaDetach(void)
+{
+    if (s_read_attached && s_read_domain && g_ic.thread_detach)
+        g_ic.thread_detach(s_read_domain);
+    s_read_attached = 0;
+    s_read_domain = NULL;
+}
+
+int WarpPlugin_RunArenaRead(const WarpPluginArenaRec *recs, int count,
+                            uint64_t *handles, int *failed)
+{
+    if (!recs || count < 0 || count > 100000 || !handles)
+        return -1;
+    if (!s_read_attached &&
+        (!g_plugin_tick_tid || GetCurrentThreadId() != g_plugin_tick_tid))
+        return -2;
+    return warp_arena_exec((const uint8_t *)recs, (uint32_t)count, handles,
+                           failed);
+}

@@ -1,4 +1,4 @@
-# 原生插件 DLL 契约（WarpHook 1.0.22 / API v1）
+# 原生插件 DLL 契约（WarpHook 1.0.23 / API v1）
 
 WarpHook 的定位不变：只做注入、il2cpp 解析和主线程调度。插件把大部分逻辑
 放进自己的 DLL，随插件目录分发 `*.c/*.cpp + *.dll`（参考 BattleSnark、
@@ -37,7 +37,7 @@ PLUGIN = _W.plugin.Runtime(
 DLL 内先拿到宿主模块，再按名字取函数：
 
 ```cpp
-HMODULE host = GetModuleHandleW(L"WarpHost_1.0.22.dll"); // 或枚举已加载模块
+HMODULE host = GetModuleHandleW(L"WarpHost_1.0.23.dll"); // 或枚举已加载模块
 auto api_version = (int (*)(void))
     GetProcAddress(host, WARP_PLUGIN_EXPORT_API_VERSION);
 auto method_ptr = (void *(*)(const char *, const char *, int))
@@ -54,6 +54,9 @@ auto register_tick = (int (*)(WarpPluginTickFn))
 | `WarpPlugin_RegisterTick` | 注册主线程每帧回调，返回槽位或 -1 |
 | `WarpPlugin_UnregisterTick` | 反注册；DLL 卸载前必须调用 |
 | `WarpPlugin_RunArena` | 在主线程 tick 里执行一串本地句柄 Arena 记录（同一套 `arena.bin` 解释器） |
+| `WarpPlugin_ReadArenaAttach` | 工作线程进入 il2cpp（`il2cpp_thread_attach`） |
+| `WarpPlugin_RunArenaRead` | 已 attach 的工作线程执行只读 Arena（快照读取） |
+| `WarpPlugin_ReadArenaDetach` | 工作线程退出 il2cpp |
 
 类名支持 `命名空间.类名`、嵌套类 `外层类.嵌套类`、短名；方法查找会沿基类链
 向上找。`argc` 不含 `this`。
@@ -82,4 +85,5 @@ WarpHook 不包含 battle / turn / skill / plan 等场景语义。快照组装�
 SmartP 就是这个模式的实例：Python 只留设置面板/总开关/注入，快照读取、
 写回、指令槽 UI 同步都在 `smartp.dll` 内；决策仍调用
 `SmartPEngine.exe`（插件目录内），避免把 170 KB 的 vendor 决策核心编进 DLL。
+
 

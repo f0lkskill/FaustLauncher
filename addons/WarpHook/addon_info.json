@@ -4,7 +4,7 @@
   "authors": {
     "FolkSkill": "https://space.bilibili.com/599331034"
   },
-  "version": "1.0.22",
+  "version": "1.0.23",
   "permanent": true,
   "provides": [
     "warp"

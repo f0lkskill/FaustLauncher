@@ -265,8 +265,9 @@ typedef struct {
     char name[160];
 } WarpClassCache;
 
-static __thread WarpClassCache s_class_cache[128];
-static __thread int s_class_cache_next;
+static SRWLOCK s_class_cache_lock = SRWLOCK_INIT;
+static WarpClassCache s_class_cache[128];
+static volatile LONG s_class_cache_next;
 
 void *warp_find_class(void *domain, const char *name)
 {
@@ -275,20 +276,27 @@ void *warp_find_class(void *domain, const char *name)
 
     if (!domain || !name || !*name)
         return warp_find_class_uncached(domain, name);
+    AcquireSRWLockShared(&s_class_cache_lock);
     for (i = 0; i < 128; i++) {
         WarpClassCache *entry = &s_class_cache[i];
         if (entry->klass && entry->domain == domain &&
-            strcmp(entry->name, name) == 0)
-            return entry->klass;
+            strcmp(entry->name, name) == 0) {
+            void *klass = entry->klass;
+            ReleaseSRWLockShared(&s_class_cache_lock);
+            return klass;
+        }
     }
+    ReleaseSRWLockShared(&s_class_cache_lock);
     {
         void *klass = warp_find_class_uncached(domain, name);
         if (klass) {
-            slot = s_class_cache_next++ & 127;
+            slot = (int)(InterlockedIncrement(&s_class_cache_next) - 1) & 127;
+            AcquireSRWLockExclusive(&s_class_cache_lock);
             s_class_cache[slot].domain = domain;
             s_class_cache[slot].klass = klass;
             lstrcpynA(s_class_cache[slot].name, name,
                       (int)sizeof(s_class_cache[slot].name));
+            ReleaseSRWLockExclusive(&s_class_cache_lock);
         }
         return klass;
     }
@@ -319,8 +327,9 @@ typedef struct {
     char name[120];
 } WarpMethodCache;
 
-static __thread WarpMethodCache s_method_cache[128];
-static __thread int s_method_cache_next;
+static SRWLOCK s_method_cache_lock = SRWLOCK_INIT;
+static WarpMethodCache s_method_cache[128];
+static volatile LONG s_method_cache_next;
 
 void *warp_find_method(void *klass, const char *name, int argc)
 {
@@ -329,21 +338,28 @@ void *warp_find_method(void *klass, const char *name, int argc)
 
     if (!klass || !name || !*name || argc < 0)
         return warp_find_method_uncached(klass, name, argc);
+    AcquireSRWLockShared(&s_method_cache_lock);
     for (i = 0; i < 128; i++) {
         WarpMethodCache *entry = &s_method_cache[i];
         if (entry->method && entry->klass == klass && entry->argc == argc &&
-            strcmp(entry->name, name) == 0)
-            return entry->method;
+            strcmp(entry->name, name) == 0) {
+            void *method = entry->method;
+            ReleaseSRWLockShared(&s_method_cache_lock);
+            return method;
+        }
     }
+    ReleaseSRWLockShared(&s_method_cache_lock);
     {
         void *method = warp_find_method_uncached(klass, name, argc);
         if (method) {
-            slot = s_method_cache_next++ & 127;
+            slot = (int)(InterlockedIncrement(&s_method_cache_next) - 1) & 127;
+            AcquireSRWLockExclusive(&s_method_cache_lock);
             s_method_cache[slot].klass = klass;
             s_method_cache[slot].method = method;
             s_method_cache[slot].argc = argc;
             lstrcpynA(s_method_cache[slot].name, name,
                       (int)sizeof(s_method_cache[slot].name));
+            ReleaseSRWLockExclusive(&s_method_cache_lock);
         }
         return method;
     }
