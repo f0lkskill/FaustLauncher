@@ -299,11 +299,43 @@ static int warp_sig_match(const void *method, int argc, const char *sig)
     return 1;
 }
 
+/* 带签名的查找原来每次都遍历 class_get_methods —— 一个类上千个方法，
+ * Arena 里的 INVOKE/CALL_* 每回合几十次，直接把游戏主线程拖到秒级。
+ * 这里按 (klass, name, argc, sig) 做一次缓存；类/方法在 il2cpp 里是稳定的。 */
+typedef struct {
+    void *klass;
+    void *method;
+    int argc;
+    char name[96];
+    char sig[32];
+} WarpTypedMethodCache;
+
+static SRWLOCK s_typed_method_cache_lock = SRWLOCK_INIT;
+static WarpTypedMethodCache s_typed_method_cache[192];
+static volatile LONG s_typed_method_cache_next;
+
 static void *warp_find_method_typed(void *klass, const char *name, int argc,
                                     const char *sig)
 {
+    const char *sig_text = sig ? sig : "";
     void *iter = NULL;
     const void *m;
+    int i;
+
+    if (klass && name && *name && argc >= 0) {
+        AcquireSRWLockShared(&s_typed_method_cache_lock);
+        for (i = 0; i < 192; i++) {
+            WarpTypedMethodCache *entry = &s_typed_method_cache[i];
+            if (entry->method && entry->klass == klass &&
+                entry->argc == argc && strcmp(entry->name, name) == 0 &&
+                strcmp(entry->sig, sig_text) == 0) {
+                void *found = entry->method;
+                ReleaseSRWLockShared(&s_typed_method_cache_lock);
+                return found;
+            }
+        }
+        ReleaseSRWLockShared(&s_typed_method_cache_lock);
+    }
 
     if (!g_ic.class_get_methods || !g_ic.method_get_name ||
         !g_ic.method_get_param_count)
@@ -313,8 +345,21 @@ static void *warp_find_method_typed(void *klass, const char *name, int argc,
             continue;
         if ((int)g_ic.method_get_param_count(m) != argc)
             continue;
-        if (warp_sig_match(m, argc, sig))
+        if (warp_sig_match(m, argc, sig)) {
+            if (klass && name && *name && argc >= 0) {
+                int slot = (int)(InterlockedIncrement(&s_typed_method_cache_next) - 1) % 192;
+                AcquireSRWLockExclusive(&s_typed_method_cache_lock);
+                s_typed_method_cache[slot].klass = klass;
+                s_typed_method_cache[slot].method = (void *)m;
+                s_typed_method_cache[slot].argc = argc;
+                lstrcpynA(s_typed_method_cache[slot].name, name,
+                          (int)sizeof(s_typed_method_cache[slot].name));
+                lstrcpynA(s_typed_method_cache[slot].sig, sig_text,
+                          (int)sizeof(s_typed_method_cache[slot].sig));
+                ReleaseSRWLockExclusive(&s_typed_method_cache_lock);
+            }
             return (void *)m;
+        }
     }
     return NULL;
 }
