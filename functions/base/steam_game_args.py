@@ -1,7 +1,8 @@
 """把「高级启动项」设置合成为 Steam LaunchOptions 并写入。
 
-写进 Steam 的固定格式是 ``%command% <参数...>``：``%command%`` 是 Steam 对
-游戏本体启动命令的占位符，后面的参数由 Steam 原样追加给游戏。
+写进 Steam 的格式是 ``%command% <参数...>``：``%command%`` 是 Steam 对
+游戏本体启动命令的占位符，后面的参数由 Steam 原样追加给游戏。参数为空且
+没开 D3D11 时写入**空文本**，不会留下孤零零的 ``%command%``。
 
 两个设置项的分工：
 
@@ -84,21 +85,6 @@ def _current_value():
     return str(got.get("value") or "")
 
 
-def _existing_extra_args(value: str) -> str:
-    """从已有启动项里取 ``%command%`` 之后的参数。
-
-    只认带 ``%command%`` 的写法：别的启动器绑定的命令行、用户手写的其它
-    形式都不去猜，避免把无关内容拼进游戏参数。
-    """
-
-    tokens = str(value or "").split()
-    try:
-        index = tokens.index(COMMAND_TOKEN)
-    except ValueError:
-        return ""
-    return " ".join(tokens[index + 1:])
-
-
 def sync_from_settings(manager=None, *, all_accounts: bool = True,
                        restart_steam: bool = True,
                        kill_timeout: float = 20.0) -> dict:
@@ -125,18 +111,6 @@ def sync_from_settings(manager=None, *, all_accounts: bool = True,
             "steps": [], "message": "",
             "error": "读取 Steam 启动项失败（找不到 localconfig.vdf）",
         }
-
-    if force and not args:
-        # 设置里还没写参数：沿用 VDF 里 %command% 之后用户已有的参数，
-        # 避免一开开关就把它们抹掉；顺手写回设置项，让界面上看得到。
-        inherited = _existing_extra_args(current)
-        if inherited:
-            args = inherited
-            manager.set_setting(ARGS_KEY, args)
-            try:
-                manager.save_settings()
-            except Exception:  # noqa: BLE001 - 写设置失败不影响本次写入
-                pass
 
     target = build_launch_options(args, force)
     current_tokens = current.split()

@@ -82,7 +82,7 @@
         "type": "string",
         "default": "",
         "value": "",
-        "description": "写入 Steam 游戏启动选项的额外参数，空格分隔，不需要写 %command%。\n修改后立刻写入 Steam：会先关闭 Steam，写完再自动重启。\n例如：-nojoy -high",
+        "description": "写入 Steam 游戏启动选项的额外参数，空格分隔，不需要写 %command%。留空表示不写启动项（Steam 里保持空文本）。\n修改后立刻写入 Steam：会先关闭 Steam，写完再自动重启。\n例如：-nojoy -high",
         "page": "通用"
     },
     "user_name": {

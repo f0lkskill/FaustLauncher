@@ -56,9 +56,9 @@ def main():
         assert r['ok'] is True and r['changed'] is False, r
         assert not calls, '目标值一致时不应触发 Steam 重写'
 
-        # --- 参数为空但开着 D3D11: 继承 VDF 里 %command% 之后的参数 ---
+        # --- 参数为空、没开 D3D11: 写空文本, 不留孤零零的 %command% ---
         sga._slo.get_launch_options = lambda: {
-            "ok": True, "value": "%command% -existing"}
+            "ok": True, "value": "%command% -old"}
         written = {}
 
         def _apply(value, **kwargs):
@@ -67,12 +67,26 @@ def main():
                 {"step": "write", "ok": True, "detail": "已写入"}], "value": value}
 
         sga._slo.apply_launch_options = _apply
+        r = sga.sync_from_settings(FakeManager(args='', force=False))
+        assert r['ok'] is True and r['changed'] is True, r
+        assert written['value'] == '', written
+
+        # --- 参数为空、开着 D3D11: 只写 %command% -force-d3d11 (不继承旧参数) ---
+        sga._slo.get_launch_options = lambda: {
+            "ok": True, "value": "%command% -old"}
+        written.clear()
         manager = FakeManager(args='', force=True)
         r = sga.sync_from_settings(manager)
         assert r['ok'] is True and r['changed'] is True, r
-        assert written['value'] == '%command% -existing -force-d3d11', written
-        assert manager.values[sga.ARGS_KEY] == '-existing', manager.values
-        assert manager.saved == 1
+        assert written['value'] == '%command% -force-d3d11', written
+        assert manager.values[sga.ARGS_KEY] == '', '设置项不应被旧 VDF 内容篡改'
+
+        # --- 用户参数 + D3D11: 自己的参数在前, flag 追加在后 ---
+        sga._slo.get_launch_options = lambda: {
+            "ok": True, "value": "%command% -old"}
+        written.clear()
+        sga.sync_from_settings(FakeManager(args='-nojoy', force=True))
+        assert written['value'] == '%command% -nojoy -force-d3d11', written
 
         # --- 只用用户参数: 关掉 D3D11 后不留下 flag ---
         sga._slo.get_launch_options = lambda: {
@@ -96,8 +110,8 @@ def main():
         r = sga.sync_from_settings(FakeManager(args='-x', force=False))
         assert r['ok'] is False and r['error'], r
 
-        print("Passed steam launch options: %command% format, d3d11 append, "
-              "inherit existing args, skip unchanged, keep custom content")
+        print("Passed steam launch options: %command% format, empty stays empty, "
+              "d3d11 append, skip unchanged, keep custom content")
     finally:
         sga._slo.get_launch_options = original_get
         sga._slo.apply_launch_options = original_apply
