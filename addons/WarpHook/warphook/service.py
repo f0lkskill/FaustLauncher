@@ -618,8 +618,14 @@ class Service:
                     key = self._state_key(st)
                     if key != self._last_key or now >= next_health:
                         if key != self._last_key:
-                            self.debug(f'{self.describe(st)}' +
-                                       (f'（错误 {st.get("last_error")}）' if st.get('last_error') else ''))
+                            line = (f'{self.describe(st)}' +
+                                    (f'（错误 {st.get("last_error")}）'
+                                     if st.get('last_error') else ''))
+                            # 出错必须让用户看见；普通状态变化只在调试模式输出。
+                            if st.get('last_error'):
+                                self.log(line)
+                            else:
+                                self.debug(line)
                         self._last_key = key
                         next_health = now + 30.0
                         debug_log(f'阶段={self._phase} PID={pid} {self.describe(st)} '
