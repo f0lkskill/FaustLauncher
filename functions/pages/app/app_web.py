@@ -955,6 +955,8 @@ _RUNTIME = {
     "tray": None,
     "win32_show": None,
     "headless": False,
+    # 用户明确选择「关闭程序」时置位：即使游戏在跑，_terminate_now 也不再转无头。
+    "force_exit": False,
 }
 """启动器运行期对象。无头模式要靠它重新找回窗口/托盘，而不是重建进程。"""
 
@@ -1192,10 +1194,31 @@ def _handoff_addons():
     _ADDON_HANDOFF["manager"] = None
 
 
-def _terminate_now():
-    """内部结束now。游戏还在跑时改为转入无头，不结束进程。"""
+def _should_headless_on_exit() -> bool:
+    """结束进程前是否转入无头。
 
-    if _request_exit_or_headless():
+    无头只用于用户没有明确选择退出时保住插件线程；窗口关闭事件里选择
+    「关闭程序」会先置位 ``_RUNTIME['force_exit']``，这里消费掉该标记并
+    返回 False，让调用方继续真正的退出流程。
+
+    Returns:
+        bool: True 表示已经进入无头，调用方不要再结束进程。
+    """
+
+    if bool(_RUNTIME.pop("force_exit", False)):
+        return False
+    return _request_exit_or_headless()
+
+
+def _terminate_now():
+    """结束进程：游戏在跑时默认转无头保活，用户明确关闭时强制退出。
+
+    无头模式是为了留住插件线程，但不能覆盖「退出后操作」设置。用户在
+    窗口关闭时选择「关闭程序」后，:data:`_RUNTIME` 里的 ``force_exit``
+    会让本函数跳过无头判断，直接走完整退出流程。
+    """
+
+    if _should_headless_on_exit():
         # 无头状态下可能从 webview 结束路径走到这里；主线程不能直接返回，
         # 否则进程会自然退出。停在这里等游戏结束或界面被唤回。
         while _RUNTIME.get("headless"):
@@ -5428,21 +5451,22 @@ def run_web_ui(debug: bool = False):
                      name="faust-show-requests").start()
 
     def _on_closing():
-        """内部响应closing。游戏在跑时任何关闭都转无头，不结束进程。"""
+        """响应窗口关闭：按「退出后操作」设置决定驻留托盘还是真正退出。
+
+        无头模式只负责在用户没有明确选择退出时保住插件线程；它不能反过来
+        覆盖设置。之前只要游戏在跑就无条件转无头，导致选「最小化到系统
+        托盘」时托盘也一起消失，用户无法再把界面叫回来。
+        """
         try:
             if _is_system_shutting_down():
                 threading.Thread(target=_terminate_now, daemon=True).start()
                 return True
-            # 关闭窗口 / Alt+F4 都算退出事件：只要游戏还在跑，就进入完全
-            # 无头模式（窗口与托盘一起消失），插件线程和连接原样保留。
-            if _should_headless():
-                threading.Thread(target=_enter_headless, daemon=True).start()
-                return False
             try:
                 hide_to_tray = int(core.settings_manager.get_setting("after_gui_exit") or 0) == 0
             except Exception:
                 hide_to_tray = True
             if hide_to_tray:
+                # 设置 = 最小化到系统托盘：只隐藏窗口，托盘留在原地。
                 def _hide():
                     """内部隐藏相关操作。"""
                     try:
@@ -5468,6 +5492,9 @@ def run_web_ui(debug: bool = False):
                 except Exception:
                     pass
                 return False
+            # 设置 = 关闭程序：X 就是退出。哪怕游戏在跑也不转无头，
+            # 交给 webview 关闭后的 _terminate_now 走完整退出流程。
+            _RUNTIME["force_exit"] = True
         except Exception:
             pass
         try:

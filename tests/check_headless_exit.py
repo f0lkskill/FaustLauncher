@@ -31,6 +31,7 @@ def main():
     }
     old_handoff = app_web._ADDON_HANDOFF["manager"]
     old_headless = app_web._RUNTIME["headless"]
+    old_force_exit = app_web._RUNTIME.get("force_exit", False)
 
     game = {"running": True}
     entered = {"count": 0}
@@ -66,6 +67,15 @@ def main():
         app_web._is_system_shutting_down = lambda: True
         assert app_web._request_exit_or_headless() is False
 
+        # 用户明确选择「关闭程序」：游戏在跑也直接退出，不能再转无头。
+        app_web._is_system_shutting_down = lambda: False
+        game["running"] = True
+        app_web._RUNTIME["force_exit"] = True
+        before = entered["count"]
+        assert app_web._should_headless_on_exit() is False
+        assert entered["count"] == before, "force_exit 不应触发无头"
+        assert app_web._RUNTIME.get("force_exit") is not True, "force_exit 应被消费"
+
         # 重复打开 exe：写唤回请求 + 激活已有窗口。
         folder = tempfile.mkdtemp(prefix="faust-show-")
         show_file = os.path.join(folder, "launcher.show")
@@ -93,6 +103,7 @@ def main():
         addon_host.game_running = old["game_running"]
         app_web._ADDON_HANDOFF["manager"] = old_handoff
         app_web._RUNTIME["headless"] = old_headless
+        app_web._RUNTIME["force_exit"] = old_force_exit
 
 
 if __name__ == "__main__":
