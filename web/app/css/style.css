@@ -2157,6 +2157,40 @@ html body .skin-list,
 html body .res-list,
 html body #term-body { scrollbar-color: auto !important; }
 
+/* ---------- #main 覆盖式滚动条 ----------
+   原生滚动条会占掉 12px 宽度, 而且只在内容超过一屏时才出现 —— 出现的那一刻
+   所有设置行/卡片会被挤窄, 右侧按钮被推到滚动条底下。这里把 #main 的原生
+   滚动条彻底隐藏, 改由 js/ui/scrollbar.js 在内容右侧画一条悬浮胶囊:
+   它浮在 padding 区域上方, 出现/消失都不参与布局, 任何页面都不会被挤。 */
+#main {
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+}
+#main::-webkit-scrollbar { width: 0; height: 0; display: none; }
+
+.overlay-scrollbar {
+  position: fixed; z-index: 30; width: 12px;
+  border-radius: 99px; pointer-events: none;
+  opacity: 0; transition: opacity .18s ease;
+  touch-action: none;
+}
+.overlay-scrollbar.on { opacity: 1; }
+.overlay-scrollbar .overlay-scrollbar-thumb {
+  position: absolute; left: 3px; width: 6px; min-height: 40px;
+  border-radius: 99px; background: rgba(140, 155, 178, .3);
+  pointer-events: auto; cursor: default;
+  transition: background .15s ease, width .15s ease, left .15s ease;
+}
+.overlay-scrollbar:hover .overlay-scrollbar-thumb,
+.overlay-scrollbar .overlay-scrollbar-thumb:hover {
+  background: rgba(160, 176, 200, .52);
+  width: 8px; left: 2px;
+}
+.overlay-scrollbar.dragging .overlay-scrollbar-thumb {
+  background: rgba(var(--accent-rgb), .68);
+  width: 8px; left: 2px;
+}
+
 /* ---------- 关于页 (滚动切换 + 贡献者) ---------- */
 #page-about.active {
   display: flex; align-items: center; justify-content: center;
