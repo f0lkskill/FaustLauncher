@@ -6,6 +6,8 @@
 import os
 import sys
 import tempfile
+import threading
+import time
 
 root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, root)
@@ -91,8 +93,28 @@ def main():
         app_web._find_main_hwnd = lambda: 0
         assert app_web.check_single_instance() is False
 
+        # UI 线程判断：只认记录下来的那个线程，避免在消息循环线程上阻塞。
+        saved_ident = app_web._UI_THREAD["ident"]
+        app_web._UI_THREAD["ident"] = threading.get_ident()
+        assert app_web._is_ui_thread() is True
+        app_web._UI_THREAD["ident"] = None
+        assert app_web._is_ui_thread() is False
+        app_web._UI_THREAD["ident"] = saved_ident
+
+        # 插件卸载卡死也必须按时返回：退出流程不能挂在插件的 hide()/Invoke
+        # 上，否则进程会留在后台既不退也不响应。
+        class StuckManager:
+            def unload_all_addons(self):
+                time.sleep(30)
+
+        app_web._ADDON_HANDOFF["manager"] = StuckManager()
+        started = time.time()
+        app_web._unload_addons_for_exit(timeout=0.2)
+        waited = time.time() - started
+        assert waited < 3, f"插件卸载卡死时退出流程应立即放弃等待（实际 {waited:.1f}s）"
+
         print("Passed headless exit: game keeps process, shutdown still exits, "
-              "relaunch requests restore")
+              "relaunch requests restore, stuck unload never blocks exit")
     finally:
         app_web._should_headless = old["should_headless"]
         app_web._enter_headless = old["enter_headless"]

@@ -957,11 +957,41 @@ _RUNTIME = {
     "headless": False,
     # 用户明确选择「关闭程序」时置位：即使游戏在跑，_terminate_now 也不再转无头。
     "force_exit": False,
+    # 退出流程只允许跑一次，避免托盘/关闭事件重复触发时互相踩。
+    "terminating": False,
+    # webview 的消息循环结束（webview.start 返回）后置位：此后剩余窗口
+    # 即使还可见也不会再处理消息，必须当成僵尸窗口处理。
+    "gui_stopped": False,
 }
 """启动器运行期对象。无头模式要靠它重新找回窗口/托盘，而不是重建进程。"""
 
+_UI_THREAD = {"ident": None}
+"""pywebview 窗口消息循环所在线程的 ``threading.get_ident()``。
+
+winforms 后端的 ``closing`` 事件是同步执行的，回调就跑在这个线程上；在
+这里调用 ``evaluate_js`` 或长时间 ``sleep`` 会把全部窗口一起卡死，所以
+凡是可能落到这个线程上的操作都要先转到后台线程。
+"""
+
 _HEADLESS_POLL = 2.0
 """无头模式下检查游戏进程的间隔（秒）。"""
+
+
+def _remember_ui_thread(*_unused, **_kwargs):
+    """记录 pywebview 的 UI 线程（由 ``before_show`` 在窗口创建时回调）。"""
+
+    _UI_THREAD["ident"] = threading.get_ident()
+
+
+def _is_ui_thread() -> bool:
+    """当前线程是不是 pywebview 的窗口消息循环线程。
+
+    Returns:
+        bool: True 表示正跑在 UI 线程上，任何阻塞调用都必须先转后台。
+    """
+
+    ident = _UI_THREAD.get("ident")
+    return ident is not None and threading.get_ident() == ident
 
 
 def _show_request_path() -> str:
@@ -1016,6 +1046,124 @@ def _show_main_window() -> None:
             _clear_layered(hwnd)
     except Exception:
         pass
+
+
+def _hide_process_windows() -> None:
+    """把本进程所有顶层窗口异步隐藏，用于消息循环已经结束的收尾阶段。
+
+    消息循环结束后 ``ShowWindow`` 会因为等不到窗口线程而阻塞，所以这里只用
+    投递消息就返回的 ``ShowWindowAsync``。留着不隐藏的窗口既不能重绘也不会
+    响应鼠标，Windows 会把它标成「未响应」——正是工作台窗口看起来卡死的样子。
+    """
+
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        user32 = ctypes.windll.user32
+        SW_HIDE = 0
+        pid = os.getpid()
+        keep = 0
+        try:
+            keep = int(_win32_hwnd(_RUNTIME.get("window")))
+        except Exception:
+            keep = 0
+        found = []
+
+        enum_proc_type = ctypes.WINFUNCTYPE(
+            wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        user32.GetWindowThreadProcessId.argtypes = [
+            wintypes.HWND, ctypes.POINTER(wintypes.DWORD)]
+        user32.GetWindowThreadProcessId.restype = wintypes.DWORD
+        user32.ShowWindowAsync.argtypes = [wintypes.HWND, ctypes.c_int]
+        user32.ShowWindowAsync.restype = wintypes.BOOL
+        user32.EnumWindows.argtypes = [enum_proc_type, wintypes.LPARAM]
+        user32.EnumWindows.restype = wintypes.BOOL
+
+        def _visit(hwnd, _lparam):
+            """收集属于当前进程的顶层窗口。"""
+            owner = wintypes.DWORD()
+            user32.GetWindowThreadProcessId(hwnd, ctypes.byref(owner))
+            if owner.value == pid and int(hwnd) != keep:
+                found.append(hwnd)
+            return True
+
+        callback = enum_proc_type(_visit)
+        user32.EnumWindows(callback, 0)
+        for hwnd in found:
+            user32.ShowWindowAsync(hwnd, SW_HIDE)
+    except Exception:
+        pass
+
+
+_JS_QUEUE = {"queue": None}
+_JS_QUEUE_LOCK = threading.Lock()
+_JS_QUEUE_MAX = 512
+
+
+def _js_queue():
+    """取得（必要时创建）单线程 JS 推送队列。"""
+
+    with _JS_QUEUE_LOCK:
+        queue_obj = _JS_QUEUE["queue"]
+        if queue_obj is None:
+            import queue as _queue
+            queue_obj = _queue.Queue(maxsize=_JS_QUEUE_MAX)
+            _JS_QUEUE["queue"] = queue_obj
+            threading.Thread(target=_js_pump, args=(queue_obj,),
+                             name="faust-js-push", daemon=True).start()
+        return queue_obj
+
+
+def _js_pump(queue_obj) -> None:
+    """在唯一一个后台线程里执行排队中的 JS 推送。"""
+
+    while True:
+        task = queue_obj.get()
+        try:
+            task()
+        except Exception:
+            pass
+
+
+def _defer_js(task) -> None:
+    """把一次 JS 推送排到后台线程；队列满时直接丢弃。
+
+    Args:
+        task: 无参可调用对象；通常是一次 ``window.evaluate_js``。
+    """
+
+    try:
+        _js_queue().put_nowait(task)
+    except Exception:
+        pass
+
+
+def _push_js_to(win, code, quiet: bool = True) -> None:
+    """把一段脚本排进 JS 队列，在独立线程里推给指定窗口。
+
+    Args:
+        win: pywebview 窗口；None 时静默跳过。
+        code: 要执行的 JavaScript。
+        quiet: 失败时是否写 stderr（不能用 print，会触发日志钩子递归）。
+    """
+
+    if win is None:
+        return
+
+    def _run() -> None:
+        """真正的推送动作。"""
+        try:
+            win.evaluate_js(code)
+        except Exception as exc:  # noqa: BLE001 - 页面未就绪属于正常情况
+            if not quiet:
+                try:
+                    if sys.__stderr__ is not None:
+                        sys.__stderr__.write(f"执行JS代码失败: {exc}\n")
+                except Exception:
+                    pass
+
+    _defer_js(_run)
 
 
 def _stop_tray() -> None:
@@ -1074,6 +1222,10 @@ def _enter_headless() -> bool:
         return True
     _RUNTIME["headless"] = True
     _hide_main_window()
+    if _RUNTIME.get("gui_stopped"):
+        # 消息循环已经结束：剩下的工作台等窗口再也收不到消息，留着只会
+        # 变成一块「未响应」的僵尸窗口。异步隐藏，绝不阻塞。
+        _hide_process_windows()
     _stop_tray()
     print("[Headless] 游戏运行中，启动器进入无头模式。")
     alive = any(
@@ -1119,17 +1271,48 @@ def _watch_game_headless() -> None:
         return
 
 
+def _unload_addons_for_exit(timeout: float = 6.0) -> None:
+    """退出前尽力让插件走一遍 ``on_unload``，但绝不允许它拖住退出。
+
+    Args:
+        timeout: 等待插件收尾的最长秒数；超时后照常结束进程。
+    """
+
+    manager = _ADDON_HANDOFF.get("manager")
+    _ADDON_HANDOFF["manager"] = None
+    if manager is None:
+        return
+
+    # 先直接释放一次软锁：此时所有插件的钩子配置都还在，不依赖
+    # unload_all_addons 的卸载顺序；WarpHook.on_unload 里还会再兜一次。
+    soft_host = getattr(manager, "_warphook_host", None)
+    if soft_host is not None and hasattr(soft_host, "release_soft_locks"):
+        try:
+            soft_host.release_soft_locks()
+        except Exception:
+            pass
+
+    def _unload():
+        """在后台线程里执行插件卸载。"""
+        try:
+            manager.unload_all_addons()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Exit] 卸载插件时出错: {type(exc).__name__}: {exc}")
+
+    worker = threading.Thread(target=_unload, name="faust-exit-unload", daemon=True)
+    worker.start()
+    worker.join(timeout)
+    if worker.is_alive():
+        # 典型场景：插件在 on_unload 里对已经结束的 webview 调 hide()/evaluate_js，
+        # 那些 Invoke 永远不会被消息循环处理。放弃等待，直接退出。
+        print(f"[Exit] 插件卸载超过 {timeout:.0f}s 未完成，跳过收尾直接退出")
+
+
 def _exit_headless() -> None:
     """游戏已退出、仍处于无头：回收插件并结束进程。"""
 
     print("[Headless] 游戏已退出，无头进程安全退出")
-    manager = _ADDON_HANDOFF.get("manager")
-    _ADDON_HANDOFF["manager"] = None
-    if manager is not None:
-        try:
-            manager.unload_all_addons()
-        except Exception as exc:  # noqa: BLE001
-            print(f"[Headless] 卸载插件时出错: {type(exc).__name__}: {exc}")
+    _unload_addons_for_exit()
     _goodbye_to_console()
     os._exit(0)
 
@@ -1216,14 +1399,36 @@ def _terminate_now():
     无头模式是为了留住插件线程，但不能覆盖「退出后操作」设置。用户在
     窗口关闭时选择「关闭程序」后，:data:`_RUNTIME` 里的 ``force_exit``
     会让本函数跳过无头判断，直接走完整退出流程。
+
+    注意：本函数会长时间等待，绝不能在 pywebview 的 UI 线程上跑——那样
+    窗口消息循环停摆，主窗口和镜像幻化工作台会一起变成「未响应」。
     """
+
+    if _is_ui_thread():
+        threading.Thread(target=_terminate_now, name="faust-terminate",
+                         daemon=True).start()
+        return
+    if _RUNTIME.get("terminating"):
+        return
+    _RUNTIME["terminating"] = True
 
     if _should_headless_on_exit():
         # 无头状态下可能从 webview 结束路径走到这里；主线程不能直接返回，
         # 否则进程会自然退出。停在这里等游戏结束或界面被唤回。
         while _RUNTIME.get("headless"):
+            if not _should_headless():
+                # 游戏已经退出了却没人叫醒无头进程：这里兜底真正退出，
+                # 否则会留下一个既没有窗口也不结束的僵尸进程。
+                _RUNTIME["headless"] = False
+                break
             time.sleep(1.0)
-        return
+        else:
+            _RUNTIME["terminating"] = False
+            return
+    # 强制退出前先让插件走一遍正常卸载：否则 TerminateProcess 会跳过
+    # on_unload，WarpHook 的软锁 guard（主菜单/战斗 BGM）会留在游戏进程里，
+    # 直到游戏重启才恢复。卸载带超时，插件卡住也必须让进程退掉。
+    _unload_addons_for_exit()
     _handoff_addons()
     _goodbye_to_console()
     try:
@@ -1233,6 +1438,7 @@ def _terminate_now():
     except Exception:
         pass
     os._exit(0)
+
 
 def _is_system_shutting_down():
     """内部判断systemshuttingdown。"""
@@ -5000,7 +5206,7 @@ def _monitor_game_process(window_ref):
             if win is None:
                 return
             payload = json.dumps(data or {}, ensure_ascii=False)
-            win.evaluate_js(f"window.__onEvent({json.dumps(event)}, {payload})")
+            _push_js_to(win, f"window.__onEvent({json.dumps(event)}, {payload})")
         except Exception:
             pass
 
@@ -5073,9 +5279,9 @@ def _start_game_state_watcher(window_ref):
     def _push(win):
         """内部推送相关操作。"""
         try:
-            win.evaluate_js("window.__onEvent('game_state', %s)"
-                            % json.dumps({"game_alive": bool(_game_state["alive"]),
-                                          "game_busy": bool(_game_state["busy"])}))
+            _push_js_to(win, "window.__onEvent('game_state', %s)"
+                        % json.dumps({"game_alive": bool(_game_state["alive"]),
+                                      "game_busy": bool(_game_state["busy"])}))
             return True
         except Exception:
             return False
@@ -5247,22 +5453,15 @@ def run_web_ui(debug: bool = False):
     page_ready = {"value": False}
 
     def _evaluate_js(code, quiet=True):
-        """内部evaluate脚本相关处理。"""
-        win = window_holder.get("win")
-        if win is None:
-            return
-        try:
-            win.evaluate_js(code)
-        except Exception as e:
-            # 这里绝对不能 print：print 会走 console_log 的行钩子，
-            # 行钩子又会调 _push_log -> _evaluate_js，形成无限递归。
-            # 页面 ready 之前 __onLog 尚不存在属于正常情况，静默跳过。
-            if not quiet:
-                try:
-                    assert sys.__stderr__ is not None
-                    sys.__stderr__.write(f"执行JS代码失败: {e}\n")
-                except Exception:
-                    pass
+        """把脚本推给主窗口执行。
+
+        ``evaluate_js`` 内部是「同步 Invoke + 无超时等信号量」。如果在
+        pywebview 自己的 UI 线程上调用（例如在某次 ``print`` 的日志钩子里），
+        Invoke 会原地执行、随后永久等一个只能由该线程自己完成的回调——
+        整个界面就此卡死。统一排队到唯一的后台线程执行，既避开这个死锁，
+        也保证推送顺序。
+        """
+        _push_js_to(window_holder.get("win"), code, quiet=quiet)
 
     global _translate_source_pusher
     _translate_source_pusher = lambda: _evaluate_js(
@@ -5386,6 +5585,12 @@ def run_web_ui(debug: bool = False):
         hidden=True,
     )
     window_holder["win"] = window
+    try:
+        # before_show 是同步事件，回调必定跑在 pywebview 的 UI 线程上，
+        # 正好用来记住那个线程的 ident。
+        window.events.before_show += _remember_ui_thread
+    except Exception:
+        pass
     startup_state = {"shown": False}
     startup_lock = threading.Lock()
     _start_game_state_watcher(window_holder)
@@ -5457,6 +5662,7 @@ def run_web_ui(debug: bool = False):
         覆盖设置。之前只要游戏在跑就无条件转无头，导致选「最小化到系统
         托盘」时托盘也一起消失，用户无法再把界面叫回来。
         """
+        _remember_ui_thread()
         try:
             if _is_system_shutting_down():
                 threading.Thread(target=_terminate_now, daemon=True).start()
@@ -5556,5 +5762,10 @@ def run_web_ui(debug: bool = False):
             pass
         _msgbox("FaustLauncher", f"无法启动窗口:\n{type(e).__name__}: {e}")
         raise SystemExit(1)
+    finally:
+        # 消息循环已经结束。此后任何 pywebview 窗口都不会再处理消息，
+        # 无头保活时必须把它们藏起来，否则会留下一块「未响应」的僵尸窗口。
+        _RUNTIME["gui_stopped"] = True
+        _UI_THREAD["ident"] = None
 
     _terminate_now()
