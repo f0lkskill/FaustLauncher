@@ -301,8 +301,12 @@ class Runtime:
             return False
         return True
 
-    def poll(self):
-        """读一次状态（等同 ``status()``，名字与 Host 对齐）。"""
+    def poll(self, *_args, **_kwargs):
+        """读一次状态（等同 ``status()``，名字与 Host 对齐）。
+
+        ``Service`` 会按 ``Host`` 的签名传 ``owner=``；Runtime 自己就是
+        单插件通道，忽略额外参数即可。
+        """
         return self.status()
 
     def close(self):
@@ -511,6 +515,18 @@ class Service:
 
     # ---------- 后台流程 ----------
 
+    def _bind_owner(self, host):
+        """把握手/回调线程的写入认领到本插件名下。
+
+        共享宿主（``Host``）才有 owner 概念；插件自带 DLL 的 ``Runtime``
+        是单插件通道，没有也不需要 ``bind_owner``。直接调用会让 SmartP、
+        BattleSnark 这类 ``shared=False`` 的后台线程一启动就抛
+        ``AttributeError``。
+        """
+        bind = getattr(host, 'bind_owner', None)
+        if callable(bind):
+            bind(self.addon_name)
+
     def _worker(self, stop):
         # 等待超时、注入失败、游戏退出都不能终结自动连接线程。
         # gamestart 可能先于进程创建发出，且游戏可以脱离启动器再次启动。
@@ -518,7 +534,7 @@ class Service:
         host = self.host()
         # 这条线程没有插件的栈帧，先认领身份：之后所有 configure/push/计数
         # 都算在本插件名下，而不是算到「最先载入的那个插件」头上。
-        host.bind_owner(self.addon_name)
+        self._bind_owner(host)
         pid = None
         next_probe = next_health = next_error = 0.0
         self._phase = 'waiting_game'
@@ -701,7 +717,7 @@ class Service:
             try:
                 if delay > 0 and stop.wait(delay):
                     return
-                host.bind_owner(self.addon_name)
+                self._bind_owner(host)
                 callback(host)
             except Exception:  # noqa: BLE001
                 import traceback
