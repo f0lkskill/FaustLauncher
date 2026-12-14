@@ -593,6 +593,8 @@ function renderSettings(schema) {
   const groups = {};
   Object.keys(schema).forEach(key => {
     const s = schema[key];
+    // UNABLE_TO_EDIT 是纯只读/内部状态项: 设置页里完全略过, 不占一行。
+    if (s.type === 'UNABLE_TO_EDIT' || s.type === 'unable_to_edit') return;
     const page = s.page || '系统';
     if (page != '系统'){
       if (!groups[page]) groups[page] = [];
