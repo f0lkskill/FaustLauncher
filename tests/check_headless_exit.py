@@ -78,6 +78,13 @@ def main():
         assert entered["count"] == before, "force_exit 不应触发无头"
         assert app_web._RUNTIME.get("force_exit") is not True, "force_exit 应被消费"
 
+        # 真正进入无头前再确认一次游戏：判断阶段结束后游戏退出，就不能进无头，
+        # 否则会留下一个没有游戏可等的无头进程。
+        game["running"] = False
+        app_web._RUNTIME["headless"] = False
+        assert old["enter_headless"]() is False, "游戏已退出时不应进入无头"
+        assert app_web._RUNTIME["headless"] is False, "未进入无头就不能置位"
+
         # 重复打开 exe：写唤回请求 + 激活已有窗口。
         folder = tempfile.mkdtemp(prefix="faust-show-")
         show_file = os.path.join(folder, "launcher.show")

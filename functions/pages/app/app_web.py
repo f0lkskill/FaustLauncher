@@ -1216,10 +1216,20 @@ def _should_headless() -> bool:
 
 
 def _enter_headless() -> bool:
-    """进入无头：隐藏窗口、移除托盘、进程与插件原样保留。"""
+    """进入无头：隐藏窗口、移除托盘、进程与插件原样保留。
+
+    调用方在判断阶段之后、真正隐藏窗口之前可能隔了一小段时间，游戏完全可能
+    在这期间退出。这里再确认一次：游戏已经不在运行就不要进无头，返回 False
+    让调用方继续正常退出，避免留下一个没有游戏可等的无头进程。
+
+    Returns:
+        bool: True 表示已经进入无头；False 表示游戏已退出，无需保活。
+    """
 
     if _RUNTIME.get("headless"):
         return True
+    if not _should_headless():
+        return False
     _RUNTIME["headless"] = True
     _hide_main_window()
     if _RUNTIME.get("gui_stopped"):
@@ -1235,6 +1245,7 @@ def _enter_headless() -> bool:
         threading.Thread(target=_watch_game_headless, daemon=True,
                          name="faust-headless-watch").start()
     return True
+
 
 
 def _main_window_visible() -> bool:
@@ -1257,18 +1268,18 @@ def _watch_game_headless() -> None:
     except Exception:
         return
     while True:
-        time.sleep(_HEADLESS_POLL)
-        if addon_host.game_running():
-            continue
         if not _RUNTIME.get("headless"):
             return
-        # 用户可能刚好在这个空档重开了启动器（窗口已被单实例逻辑显示出来）：
-        # 那就别退出，恢复托盘继续用。
-        if _main_window_visible():
-            _restore_from_headless()
+        # 先检查再等待：进入无头的那一刻游戏可能刚好退出，没必要多等一个轮询周期。
+        if not addon_host.game_running():
+            # 用户可能刚好在这个空档重开了启动器（窗口已被单实例逻辑显示出来）：
+            # 那就别退出，恢复托盘继续用。
+            if _main_window_visible():
+                _restore_from_headless()
+                return
+            _exit_headless()
             return
-        _exit_headless()
-        return
+        time.sleep(_HEADLESS_POLL)
 
 
 def _unload_addons_for_exit(timeout: float = 6.0) -> None:
