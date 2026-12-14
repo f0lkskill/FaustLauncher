@@ -219,15 +219,15 @@
         "type": "boolean",
         "default": false,
         "value": false,
-        "description": "开启后立刻把 -force-d3d11 追加到高级启动项参数末尾，并写入 Steam 高级启动项（会重启 Steam）。",
+        "description": "开启后将追加补充 -force-d3d11 的游戏运行参数。",
         "page": "启动"
     },
     "steam_launch_args": {
-        "name": "高级启动项参数",
+        "name": "高级启动项",
         "type": "string",
         "default": "",
         "value": "",
-        "description": "写入 Steam 游戏启动选项的额外参数，空格分隔，不需要写 %command%。留空表示不写启动项（Steam 里保持空文本）。\n修改后立刻写入 Steam：会先关闭 Steam，写完再自动重启。\n例如：-nojoy -high",
+        "description": "Steam 高级启动项运行参数，空格分隔。",
         "page": "启动"
     },
     "ai_app_key": {
