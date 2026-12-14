@@ -69,6 +69,22 @@
         "description": "是否启用终端打字机输入效果功能，启用后, 终端文本将逐渐显示。",
         "page": "通用"
     },
+    "steam_force_d3d11": {
+        "name": "强制 D3D11 渲染",
+        "type": "boolean",
+        "default": false,
+        "value": false,
+        "description": "开启后立刻把 -force-d3d11 追加到高级启动项参数末尾，并写入 Steam 高级启动项（会重启 Steam）。",
+        "page": "通用"
+    },
+    "steam_launch_args": {
+        "name": "高级启动项参数",
+        "type": "string",
+        "default": "",
+        "value": "",
+        "description": "写入 Steam 游戏启动选项的额外参数，空格分隔，不需要写 %command%。\n修改后立刻写入 Steam：会先关闭 Steam，写完再自动重启。\n例如：-nojoy -high",
+        "page": "通用"
+    },
     "user_name": {
         "name": "用户名",
         "type": "string",
@@ -177,7 +193,7 @@
         "default": true,
         "value": true,
         "description": "是否在启动的时候加载视觉效果 Mod。",
-        "page": "Mod"
+        "page": "启动"
     },
     "mod_loader_threads": {
         "name": "Mod 加载线程数",
@@ -188,7 +204,7 @@
         "max": 10,
         "step": 1,
         "description": "carra2 解压和 rebank 处理使用的最大线程数。",
-        "page": "Mod"
+        "page": "启动"
     },
     "hide_mod_load": {
         "name": "隐藏Mod加载窗口",
@@ -196,7 +212,7 @@
         "default": true,
         "value": true,
         "description": "启动游戏时是否隐藏 Mod 加载窗口",
-        "page": "Mod"
+        "page": "启动"
     },
     "extra_mod_loader": {
         "name": "外置的mod加载器",
@@ -204,7 +220,7 @@
         "default": "",
         "value": "",
         "description": "如果为空, 则使用启动器自带的改装后的mod加载器加载mod并启动游戏.\n否则使用存储路径处的外部mod加载器进行启动操作.",
-        "page": "Mod"
+        "page": "启动"
     },
     "mod_loader_no_clean": {
         "name": "退出时不恢复Mod资源",
@@ -212,7 +228,7 @@
         "default": true,
         "value": true,
         "description": "游戏退出时不再探测并自动恢复资源文件，除非 mod 文件清单发生变化。",
-        "page": "Mod"
+        "page": "启动"
     },
     "ai_app_key": {
         "name": "翻译 AI 密钥",

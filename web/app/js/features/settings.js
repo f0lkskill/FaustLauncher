@@ -453,11 +453,39 @@ function saveControlValue(key, value, restore) {
 
 let settingsActiveTab = null;   // 当前激活的设置分区 tab (重渲染后保留)
 
+// ---- Steam 高级启动项写入 ----
+// 开关/参数改动先落设置, 再由这里把 ``%command% <参数>`` 写进 Steam 的
+// localconfig.vdf。后端写入要关 Steam 再重开, 所以:
+//   · 串行化: 连续调几次也只按顺序一个一个写, 不会并发杀 Steam;
+//   · 只在用户真正改完 (change 事件 / 开关拨动) 时触发, 不做逐键写入。
+let steamOptionsSync = null;
+
+function syncSteamLaunchOptions() {
+  if (!api) return null;
+  const run = async () => {
+    toast('正在写入 Steam 高级启动项（需要重启 Steam）…', 'info', 5000);
+    const r = await api.sync_steam_launch_options()
+      .catch(e => ({ ok: false, error: String(e) }));
+    if (!r || !r.ok) {
+      toast('Steam 高级启动项写入失败: ' + ((r && r.error) || '未知错误'), 'error', 6000);
+      return;
+    }
+    if (r.changed) {
+      toast('已更新 Steam 高级启动项: ' + (r.value || '（已清空）'), 'success', 5000);
+    } else {
+      toast(r.message || 'Steam 高级启动项无需改动', 'info', 4000);
+    }
+  };
+  steamOptionsSync = (steamOptionsSync || Promise.resolve()).then(run, run);
+  return steamOptionsSync;
+}
+
 // 设置项即时生效副作用 (重置单项后手动触发, 与 buildControl 中保持一致)
 function applySettingSideEffect(key, v) {
   if (!BOOT || !BOOT.settings_schema) return;
   const s = BOOT.settings_schema[key];
-  if (key === 'glass_enabled') { BOOT.settings_schema[key].value = v; applyHwAccel(); }
+  if (key === 'steam_force_d3d11' || key === 'steam_launch_args') syncSteamLaunchOptions();
+  else if (key === 'glass_enabled') { BOOT.settings_schema[key].value = v; applyHwAccel(); }
   else if (key === 'translate_source') updateSourceChip();
   else if (key === 'user_name') updateHeroUser();
   else if (key === 'page_layout') {
@@ -541,6 +569,8 @@ async function resetAllSettings() {
     const fresh = await api.get_bootstrap();
     BOOT.settings_schema = fresh.settings_schema;
     applyCharacterSetting();                        // 小人开关是即时生效项, 恢复默认后要跟着装卸
+    // 高级启动项也恢复成默认(空参数/关闭 D3D11): 需要同步回 Steam 的 vdf
+    if (schema && (schema.steam_force_d3d11 || schema.steam_launch_args)) syncSteamLaunchOptions();
     renderSettings(BOOT.settings_schema);           // 重渲染(会重建按钮), 各分区重播进入动画
     if (blocked.length) {
       toast('已恢复默认设置，但以下项受限未重置：' + blocked.join('、'), 'warn', 6000);
@@ -569,7 +599,7 @@ function renderSettings(schema) {
       groups[page].push({ key, s });
     }
   });
-  const order = ['通用', '美化', 'Mod', '翻译', '其它', '系统'];
+  const order = ['通用', '美化', '启动', '翻译', '其它', '系统'];
   const pages = Object.keys(groups).sort((a, b) => {
     const ia = order.indexOf(a), ib = order.indexOf(b);
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);
@@ -796,6 +826,7 @@ function buildControl(key, s) {
     }
     if (key === 'game_path') updatePathChip();   // 主页游戏路径实时同步
     if (key === 'user_name') { updateBootSetting(key, inp.value); updateHeroUser(); }   // 主页称呼立即同步
+    if (key === 'steam_launch_args') syncSteamLaunchOptions();   // 改完参数立刻写入 Steam
   };
   wrap.appendChild(inp);
   return wrap;

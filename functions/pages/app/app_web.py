@@ -2430,6 +2430,29 @@ class AppApi:
             return {"ok": False, "limited": True, "error": blocked}
         return True
 
+    def sync_steam_launch_options(self):
+        """把「高级启动项」设置写进 Steam 的 LaunchOptions。
+
+        前端在开关或参数变化后调用。真正写入走 Steam 的完整流程（关 Steam →
+        写 localconfig.vdf → 重启 Steam），所以本方法可能耗时十几秒；pywebview
+        的 API 调用本身跑在后台线程，不会卡住界面。
+
+        Returns:
+            dict: ``ok`` / ``changed`` / ``value`` / ``message`` / ``error``。
+        """
+
+        try:
+            from functions.base import steam_game_args
+            result = steam_game_args.sync_from_settings(self.core.settings_manager)
+            if result.get("ok"):
+                print(f"[SteamOptions] {result.get('message') or '已同步 Steam 高级启动项'}")
+            else:
+                print(f"[SteamOptions] 同步失败: {result.get('error')}")
+            return result
+        except Exception as exc:  # noqa: BLE001
+            print(f"[SteamOptions] 同步异常: {type(exc).__name__}: {exc}")
+            return {"ok": False, "error": str(exc)}
+
     def get_restrictions(self):
         """获取restrictions。"""
         from functions.base.user_system import get_restrictions
