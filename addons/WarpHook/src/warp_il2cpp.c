@@ -189,7 +189,7 @@ static void *warp_find_nested_class(void *domain, const char *name)
     return warp_find_class_by_leaf(domain, dot && dot[1] ? dot + 1 : name);
 }
 
-void *warp_find_class(void *domain, const char *name)
+static void *warp_find_class_uncached(void *domain, const char *name)
 {
     size_t count = 0;
     void **asm_list;
@@ -257,8 +257,45 @@ not_found:
     return warp_find_nested_class(domain, name);
 }
 
+/* 类名解析缓存：Arena 每条 FIELD_GET/INVOKE 都会按名字找类，不缓存时
+ * 每次都要扫全程序集。缓存只保存成功结果，类没加载时下次仍会重试。 */
+typedef struct {
+    void *domain;
+    void *klass;
+    char name[160];
+} WarpClassCache;
+
+static __thread WarpClassCache s_class_cache[128];
+static __thread int s_class_cache_next;
+
+void *warp_find_class(void *domain, const char *name)
+{
+    int i;
+    int slot;
+
+    if (!domain || !name || !*name)
+        return warp_find_class_uncached(domain, name);
+    for (i = 0; i < 128; i++) {
+        WarpClassCache *entry = &s_class_cache[i];
+        if (entry->klass && entry->domain == domain &&
+            strcmp(entry->name, name) == 0)
+            return entry->klass;
+    }
+    {
+        void *klass = warp_find_class_uncached(domain, name);
+        if (klass) {
+            slot = s_class_cache_next++ & 127;
+            s_class_cache[slot].domain = domain;
+            s_class_cache[slot].klass = klass;
+            lstrcpynA(s_class_cache[slot].name, name,
+                      (int)sizeof(s_class_cache[slot].name));
+        }
+        return klass;
+    }
+}
+
 /* 沿继承链找方法：class_get_method_from_name 只查本类 */
-void *warp_find_method(void *klass, const char *name, int argc)
+static void *warp_find_method_uncached(void *klass, const char *name, int argc)
 {
     void *cur = klass;
     int depth = 0;
@@ -273,6 +310,43 @@ void *warp_find_method(void *klass, const char *name, int argc)
         depth++;
     }
     return NULL;
+}
+
+typedef struct {
+    void *klass;
+    void *method;
+    int argc;
+    char name[120];
+} WarpMethodCache;
+
+static __thread WarpMethodCache s_method_cache[128];
+static __thread int s_method_cache_next;
+
+void *warp_find_method(void *klass, const char *name, int argc)
+{
+    int i;
+    int slot;
+
+    if (!klass || !name || !*name || argc < 0)
+        return warp_find_method_uncached(klass, name, argc);
+    for (i = 0; i < 128; i++) {
+        WarpMethodCache *entry = &s_method_cache[i];
+        if (entry->method && entry->klass == klass && entry->argc == argc &&
+            strcmp(entry->name, name) == 0)
+            return entry->method;
+    }
+    {
+        void *method = warp_find_method_uncached(klass, name, argc);
+        if (method) {
+            slot = s_method_cache_next++ & 127;
+            s_method_cache[slot].klass = klass;
+            s_method_cache[slot].method = method;
+            s_method_cache[slot].argc = argc;
+            lstrcpynA(s_method_cache[slot].name, name,
+                      (int)sizeof(s_method_cache[slot].name));
+        }
+        return method;
+    }
 }
 
 void *warp_method_pointer(void *method)

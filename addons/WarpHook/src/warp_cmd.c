@@ -1415,6 +1415,14 @@ static void *warp_find_class_any(const char *name)
     return NULL;
 }
 
+typedef struct {
+    void *field;
+    char key[WARP_CMD_TEXT_LEN];
+} WarpFieldCache;
+
+static __thread WarpFieldCache s_field_cache[96];
+static __thread int s_field_cache_next;
+
 static void *warp_resolve_instance_field(const char *text_src)
 {
     char text[WARP_CMD_TEXT_LEN];
@@ -1422,11 +1430,17 @@ static void *warp_resolve_instance_field(const char *text_src)
     const char *fname;
     void *klass, *cur, *field = NULL;
     int depth;
+    int cache_i;
 
     if (!text_src)
         return NULL;
     if (!g_ic.class_get_field_from_name || !g_ic.class_get_parent)
         return NULL;
+    for (cache_i = 0; cache_i < 96; cache_i++) {
+        WarpFieldCache *entry = &s_field_cache[cache_i];
+        if (entry->field && strcmp(entry->key, text_src) == 0)
+            return entry->field;
+    }
     lstrcpynA(text, text_src, (int)sizeof(text));
     sep = strstr(text, "::");
     if (!sep || sep == text || !sep[2])
@@ -1440,8 +1454,13 @@ static void *warp_resolve_instance_field(const char *text_src)
         return NULL;
     for (cur = klass, depth = 0; cur && depth < 32; depth++) {
         field = g_ic.class_get_field_from_name(cur, fname);
-        if (field)
+        if (field) {
+            int slot = s_field_cache_next++ % 96;
+            s_field_cache[slot].field = field;
+            lstrcpynA(s_field_cache[slot].key, text_src,
+                      (int)sizeof(s_field_cache[slot].key));
             return field;
+        }
         cur = g_ic.class_get_parent(cur);
     }
     return NULL;
