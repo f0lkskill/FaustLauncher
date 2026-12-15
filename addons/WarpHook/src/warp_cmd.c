@@ -14,6 +14,7 @@
 #include <setjmp.h>
 
 #include "warp_internal.h"
+#include "warp_prof.h"
 
 /* ------------------------------------------------------------------ */
 /* 命令泵                                                              */
@@ -1527,10 +1528,12 @@ static void *warp_resolve_instance_field(const char *text_src)
         if (entry->field && strcmp(entry->key, text_src) == 0) {
             void *cached = entry->field;
             ReleaseSRWLockShared(&s_field_cache_lock);
+            warp_prof_inc(WARP_PROF_CACHE_FIELD_HIT);
             return cached;
         }
     }
     ReleaseSRWLockShared(&s_field_cache_lock);
+    warp_prof_inc(WARP_PROF_CACHE_FIELD_MISS);
     lstrcpynA(text, text_src, (int)sizeof(text));
     sep = strstr(text, "::");
     if (!sep || sep == text || !sep[2])
@@ -2139,6 +2142,7 @@ static void *warp_arena_static_ref(const char *text_src)
     char *sep;
     const char *fname;
     void *klass, *cur, *field = NULL, *value = NULL;
+    LARGE_INTEGER t0, t1;
     int depth;
 
     if (!text_src || !g_ic.class_get_field_from_name ||
@@ -2150,9 +2154,13 @@ static void *warp_arena_static_ref(const char *text_src)
         return NULL;
     *sep = '\0';
     fname = sep + 2;
+    QueryPerformanceCounter(&t0);
     klass = warp_find_class(g_domain, text);
+    QueryPerformanceCounter(&t1);
+    warp_prof_record(WARP_PROF_STATIC_CLASS, t1.QuadPart - t0.QuadPart, 1);
     if (!klass)
         return NULL;
+    QueryPerformanceCounter(&t0);
     for (cur = klass, depth = 0; cur && depth < 32; depth++) {
         field = g_ic.class_get_field_from_name(cur, fname);
         if (field)
@@ -2161,6 +2169,8 @@ static void *warp_arena_static_ref(const char *text_src)
             break;
         cur = g_ic.class_get_parent(cur);
     }
+    QueryPerformanceCounter(&t1);
+    warp_prof_record(WARP_PROF_STATIC_FIELD, t1.QuadPart - t0.QuadPart, 1);
     if (!field)
         return NULL;
     g_ic.field_static_get_value(field, &value);
@@ -2176,10 +2186,13 @@ int warp_arena_exec(const uint8_t *data, uint32_t count, uint64_t *handles,
     const WARP_ARENA_REC *src = (const WARP_ARENA_REC *)data;
     uint32_t i;
     int failed = 0;
+    LARGE_INTEGER prof_total0, prof_total1;
 
     if (!data || !handles || !g_domain || !g_ic_ready)
         return WARP_CMD_RES_FAIL;
+    QueryPerformanceCounter(&prof_total0);
     for (i = 0; i < count; i++) {
+        LARGE_INTEGER prof_t0, prof_t1;
         WARP_ARENA_REC rec = src[i];
         WARP_ARENA_REC *r = &rec;
         char text1[WARP_CMD_TEXT_LEN];
@@ -2188,6 +2201,7 @@ int warp_arena_exec(const uint8_t *data, uint32_t count, uint64_t *handles,
         void *obj = NULL;
         int ok = 1;
 
+        QueryPerformanceCounter(&prof_t0);
         r->text[sizeof(r->text) - 1] = '\0';
         switch (r->op) {
         case WARP_ARENA_STATIC:
@@ -2204,15 +2218,33 @@ int warp_arena_exec(const uint8_t *data, uint32_t count, uint64_t *handles,
                 char *sep = strstr(text1, "::");
                 void *field;
                 unsigned char value[16];
+                LARGE_INTEGER pt0, pt1;
                 if (!sep || sep == text1 || !sep[2]) { ok = 0; break; }
                 *sep = '\0';
+                QueryPerformanceCounter(&pt0);
                 if (!warp_object_matches(obj, text1) ||
-                    !g_ic.field_get_value) { ok = 0; break; }
+                    !g_ic.field_get_value) {
+                    QueryPerformanceCounter(&pt1);
+                    warp_prof_record(WARP_PROF_FIELD_MATCH,
+                                     pt1.QuadPart - pt0.QuadPart, 1);
+                    ok = 0; break;
+                }
+                QueryPerformanceCounter(&pt1);
+                warp_prof_record(WARP_PROF_FIELD_MATCH,
+                                 pt1.QuadPart - pt0.QuadPart, 1);
+                QueryPerformanceCounter(&pt0);
                 field = warp_resolve_instance_field(text2);
+                QueryPerformanceCounter(&pt1);
+                warp_prof_record(WARP_PROF_FIELD_RESOLVE,
+                                 pt1.QuadPart - pt0.QuadPart, 1);
                 if (!field) { ok = 0; break; }
+                QueryPerformanceCounter(&pt0);
                 memset(value, 0, sizeof(value));
                 g_ic.field_get_value(obj, field, value);
                 memcpy(&out_value, value, sizeof(out_value));
+                QueryPerformanceCounter(&pt1);
+                warp_prof_record(WARP_PROF_FIELD_READ,
+                                 pt1.QuadPart - pt0.QuadPart, 1);
             } else {
                 char *bar = strchr(text1, '|');
                 char *sep;
@@ -2242,8 +2274,14 @@ int warp_arena_exec(const uint8_t *data, uint32_t count, uint64_t *handles,
                 ((r->a < WARP_ARENA_HANDLES) ? handles[r->a] : 0);
             if (!obj || !warp_object_matches(obj, "")) { ok = 0; break; }
             {
-                const char *name = warp_object_class_name(obj);
+                LARGE_INTEGER pt0, pt1;
+                const char *name;
                 int n = -1;
+                QueryPerformanceCounter(&pt0);
+                name = warp_object_class_name(obj);
+                QueryPerformanceCounter(&pt1);
+                warp_prof_record(WARP_PROF_CONTAINER_CLASS,
+                                 pt1.QuadPart - pt0.QuadPart, 1);
                 if (!name) { ok = 0; break; }
                 if (strstr(name, "Dictionary")) {
                     int total = *(int *)((char *)obj + 0x20);
@@ -2262,9 +2300,15 @@ int warp_arena_exec(const uint8_t *data, uint32_t count, uint64_t *handles,
                 ((r->a < WARP_ARENA_HANDLES) ? handles[r->a] : 0);
             if (!obj || !warp_object_matches(obj, "")) { ok = 0; break; }
             {
-                const char *name = warp_object_class_name(obj);
+                LARGE_INTEGER pt0, pt1;
+                const char *name;
                 int index = (int)r->b;
                 void *value = NULL;
+                QueryPerformanceCounter(&pt0);
+                name = warp_object_class_name(obj);
+                QueryPerformanceCounter(&pt1);
+                warp_prof_record(WARP_PROF_CONTAINER_CLASS,
+                                 pt1.QuadPart - pt0.QuadPart, 1);
                 if (!name) { ok = 0; break; }
                 if (strstr(name, "List")) {
                     void *items = *(void **)((char *)obj + 0x10);
@@ -2287,11 +2331,17 @@ int warp_arena_exec(const uint8_t *data, uint32_t count, uint64_t *handles,
                 ((r->a < WARP_ARENA_HANDLES) ? handles[r->a] : 0);
             if (!obj || !warp_object_matches(obj, "")) { ok = 0; break; }
             {
-                const char *name = warp_object_class_name(obj);
+                LARGE_INTEGER pt0, pt1;
+                const char *name;
                 wchar_t wide[256];
                 int wlen, n, stride = (int)r->c, value_off = (int)r->d;
                 void *entries, *value = NULL;
                 int j;
+                QueryPerformanceCounter(&pt0);
+                name = warp_object_class_name(obj);
+                QueryPerformanceCounter(&pt1);
+                warp_prof_record(WARP_PROF_CONTAINER_CLASS,
+                                 pt1.QuadPart - pt0.QuadPart, 1);
                 if (!name || !strstr(name, "Dictionary")) { ok = 0; break; }
                 wlen = MultiByteToWideChar(CP_UTF8, 0, r->text, -1, wide, 256);
                 if (wlen <= 0) { ok = 0; break; }
@@ -2336,26 +2386,66 @@ int warp_arena_exec(const uint8_t *data, uint32_t count, uint64_t *handles,
             char *bar, *sep;
             const char *mname;
             void *klass, *method, *exc = NULL, *ret = NULL;
+            LARGE_INTEGER pt0, pt1;
             in_handle = (r->a < WARP_ARENA_HANDLES) ? handles[r->a] : 0;
             obj = (void *)(uintptr_t)in_handle;
             lstrcpynA(text1, r->text, (int)sizeof(text1));
             bar = strchr(text1, '|');
             if (!bar || !bar[1] || !obj) { ok = 0; break; }
             *bar = '\0';
-            if (!warp_object_matches(obj, text1)) { ok = 0; break; }
+            QueryPerformanceCounter(&pt0);
+            if (!warp_object_matches(obj, text1)) {
+                QueryPerformanceCounter(&pt1);
+                warp_prof_record(WARP_PROF_CALL_MATCH,
+                                 pt1.QuadPart - pt0.QuadPart, 1);
+                ok = 0; break;
+            }
+            QueryPerformanceCounter(&pt1);
+            warp_prof_record(WARP_PROF_CALL_MATCH,
+                             pt1.QuadPart - pt0.QuadPart, 1);
             sep = strrchr(bar + 1, ':');
             if (!sep || sep == bar + 1 || sep[-1] != ':') { ok = 0; break; }
             sep[-1] = '\0';
             mname = sep + 1;
+            QueryPerformanceCounter(&pt0);
             klass = warp_find_class(g_domain, bar + 1);
             method = klass ? warp_find_method(klass, mname, 0) : NULL;
+            QueryPerformanceCounter(&pt1);
+            warp_prof_record(WARP_PROF_CALL_LOOKUP,
+                             pt1.QuadPart - pt0.QuadPart, 1);
             if (!method) { ok = 0; break; }
             {
-                uintptr_t raw = warp_fast_call(method, obj, 0, NULL, 0);
+                uintptr_t raw;
+                QueryPerformanceCounter(&pt0);
+                raw = warp_fast_call(method, obj, 0, NULL, 0);
+                QueryPerformanceCounter(&pt1);
+                warp_prof_record(WARP_PROF_CALL_RAW,
+                                 pt1.QuadPart - pt0.QuadPart, 1);
+                if (!warp_method_pointer(method)) {
+                    QueryPerformanceCounter(&pt0);
+                    if (!g_ic.runtime_invoke) {
+                        QueryPerformanceCounter(&pt1);
+                        warp_prof_record(WARP_PROF_CALL_FALLBACK,
+                                         pt1.QuadPart - pt0.QuadPart, 1);
+                        ok = 0; break;
+                    }
+                    ret = warp_safe_invoke(method, obj, NULL, &exc);
+                    QueryPerformanceCounter(&pt1);
+                    warp_prof_record(WARP_PROF_CALL_FALLBACK,
+                                     pt1.QuadPart - pt0.QuadPart, 1);
+                    if (!ret || exc) { ok = 0; break; }
+                    out_value = (uint64_t)(uint32_t)
+                        *(int32_t *)((char *)ret + 0x10);
+                    break;
+                }
+                QueryPerformanceCounter(&pt0);
                 if (warp_return_is_bool(method))
                     out_value = (uint64_t)(raw & 1u);
                 else
                     out_value = (uint64_t)(uint32_t)(int32_t)raw;
+                QueryPerformanceCounter(&pt1);
+                warp_prof_record(WARP_PROF_CALL_RETBOOL,
+                                 pt1.QuadPart - pt0.QuadPart, 1);
                 break;
             }
         }
@@ -2436,14 +2526,20 @@ int warp_arena_exec(const uint8_t *data, uint32_t count, uint64_t *handles,
                 break;
             }
         }
-        case WARP_ARENA_DICT_ITER: {            const char *name;
+        case WARP_ARENA_DICT_ITER: {
+            LARGE_INTEGER pt0, pt1;
+            const char *name;
             void *entries;
             int n, nth = (int)r->b;
             int j;
             in_handle = (r->a < WARP_ARENA_HANDLES) ? handles[r->a] : 0;
             obj = (void *)(uintptr_t)in_handle;
             if (!obj || !warp_object_matches(obj, "")) { ok = 0; break; }
+            QueryPerformanceCounter(&pt0);
             name = warp_object_class_name(obj);
+            QueryPerformanceCounter(&pt1);
+            warp_prof_record(WARP_PROF_CONTAINER_CLASS,
+                             pt1.QuadPart - pt0.QuadPart, 1);
             if (!name || !strstr(name, "Dictionary")) { ok = 0; break; }
             entries = *(void **)((char *)obj + 0x18);
             n = *(int *)((char *)obj + 0x20);
@@ -2508,9 +2604,20 @@ int warp_arena_exec(const uint8_t *data, uint32_t count, uint64_t *handles,
             if (r->d < WARP_ARENA_HANDLES)
                 handles[r->d] = 0;
         }
-        if (!ok)
+        if (!ok) {
             failed++;
+            warp_prof_fail((int)r->op, r->text);
+        }
+        QueryPerformanceCounter(&prof_t1);
+        warp_prof_record((r->op >= 1 && r->op <= 12) ? (int)r->op
+                         : WARP_PROF_OP_UNKNOWN,
+                         prof_t1.QuadPart - prof_t0.QuadPart, ok);
     }
+    QueryPerformanceCounter(&prof_total1);
+    warp_prof_add_time(WARP_PROF_TOTAL,
+                       prof_total1.QuadPart - prof_total0.QuadPart);
+    warp_prof_inc(WARP_PROF_RUNS);
+    warp_prof_flush_if_due();
     if (out_failed)
         *out_failed = failed;
     return WARP_CMD_RES_OK;

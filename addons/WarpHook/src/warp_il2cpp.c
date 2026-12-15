@@ -3,6 +3,7 @@
  * 由 warp_host.c 拆分而来（原第 341-415 行）。
  */
 #include "warp_internal.h"
+#include "warp_prof.h"
 
 /* 嵌套类型查找（见 warp_find_class）：在文件前部声明，绑定处可直接赋值。 */
 typedef uint32_t (*fn_image_get_class_count)(void *image);
@@ -283,10 +284,12 @@ void *warp_find_class(void *domain, const char *name)
             strcmp(entry->name, name) == 0) {
             void *klass = entry->klass;
             ReleaseSRWLockShared(&s_class_cache_lock);
+            warp_prof_inc(WARP_PROF_CACHE_CLASS_HIT);
             return klass;
         }
     }
     ReleaseSRWLockShared(&s_class_cache_lock);
+    warp_prof_inc(WARP_PROF_CACHE_CLASS_MISS);
     {
         void *klass = warp_find_class_uncached(domain, name);
         if (klass) {
@@ -345,10 +348,12 @@ void *warp_find_method(void *klass, const char *name, int argc)
             strcmp(entry->name, name) == 0) {
             void *method = entry->method;
             ReleaseSRWLockShared(&s_method_cache_lock);
+            warp_prof_inc(WARP_PROF_CACHE_METHOD_HIT);
             return method;
         }
     }
     ReleaseSRWLockShared(&s_method_cache_lock);
+    warp_prof_inc(WARP_PROF_CACHE_METHOD_MISS);
     {
         void *method = warp_find_method_uncached(klass, name, argc);
         if (method) {

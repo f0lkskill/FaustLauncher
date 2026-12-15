@@ -1,3 +1,11 @@
+## 1.0.24 - Arena 解释器分项耗时与失败样本统计（2026-12-15）
+
+- `warp_arena_exec` 增加按 op 累计的 QPC 耗时、次数与失败数统计，约每秒向 `warp.log` 输出一行 `arena prof op` 汇总。
+- 细分关键子阶段耗时：`FIELD_GET` 的对象校验/字段解析/字段读取，`CALL_INT` 的对象校验/类方法查找/直调/返回值 bool 查询/回退 invoke，`STATIC` 的类查找/静态字段查找，容器 op 的类名查询。
+- 增加类、方法、字段解析缓存命中/未命中计数；失败记录按 op + 文本去重保留最多 8 个样本，随汇总输出 `arena prof fail`。
+- `CALL_INT` 在 `methodPointer` 为空时回退 `runtime_invoke` 并读取返回值，避免这些调用直接失败。
+- 协议与 ABI 不变；版本 1.0.24，DLL 文件名 `WarpHost_1.0.24.dll`。
+
 ## 1.0.23 - 后台只读 Arena（2026-12-14）
 
 - 新增 `WarpPlugin_ReadArenaAttach` / `WarpPlugin_ReadArenaDetach` / `WarpPlugin_RunArenaRead`：插件可在自己的工作线程里 `il2cpp_thread_attach` 后执行只读 Arena。
