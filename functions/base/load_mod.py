@@ -15,7 +15,9 @@ FILE_MODE_FLAG = "--file-mode"
 
 _settings = get_settings_manager()
 _MOD_FOLDER = os.path.join(os.getenv("APPDATA", ""), "LimbusCompanyMods")
-_MOD_SUFFIXES = (".zip", ".carra", ".carra2", ".bank", ".rebank", ".bank.orig")
+# 与 mod loader 的 MOD_FILE_SUFFIXES 对齐：只有这些文件会被真正加载。
+# .zip 是待转换的源包、.bank.orig 是 rebank 的备份，都不算「已投放的 Mod」。
+_MOD_SUFFIXES = (".carra", ".carra2", ".bank", ".rebank")
 
 
 def _has_loader_mods():
@@ -133,8 +135,12 @@ def launch_game_process():
     launcher_mode = is_launcher_mode()
 
     if not _settings.get_setting("enable_mods"):
-        if _has_loader_mods() or _has_game_residue():
-            print("设置项禁用了 mod 加载功能, 但仍需进行资源清理。")
+        # 只看游戏缓存里是否真的有 __original 备份。投放目录里躺着 Mod 包
+        # 不代表游戏资源被改过：包不会被加载，也没有东西需要还原。以前这里
+        # 用 _has_loader_mods() 一并判断，投放目录只要还有任何 Mod 包，每次
+        # 启动都会跑一遍 --only-clean，看起来就是「永远需要清理资源」。
+        if _has_game_residue():
+            print("设置项禁用了 mod 加载功能, 但游戏资源仍残留上次的补丁, 先还原再进入游戏...")
             return _start_with_mod_loader(launcher_mode, only_clean=True)
         print("设置项禁用了 mod 加载功能, 直接启动游戏...")
         return _start_game(launcher_mode)

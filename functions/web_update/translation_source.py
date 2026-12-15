@@ -5,6 +5,8 @@
 的判断都走这里，避免下载链路和游戏启动链路各自猜路径。
 """
 
+from __future__ import annotations
+
 import os
 
 from functions.base.settings_manager import get_settings_manager
