@@ -1503,6 +1503,41 @@ def _replace_with_retry(src, dst, attempts=6, delay=0.25):
         raise last
 
 
+def _copy_tree_with_retry(src, dst, attempts=8, delay=0.35):
+    """把暂存目录复制到安装位置，遇到共享冲突时退避重试。
+
+    安装时直接 ``os.replace`` 目录需要源目录里的每个文件都能被删除/重命名；
+    只要杀毒软件、游戏进程或资源管理器短暂持有其中一个句柄，就会抛
+    ``WinError 5 拒绝访问``。复制只需要读权限，配合重试能避开绝大多数
+    瞬时的占用。失败时由调用方清理半成品目录。
+
+    Args:
+        src: 暂存目录（cache 下的解包结果）。
+        dst: 安装目录；可以已经存在，会按文件覆盖。
+        attempts: 最多尝试次数。
+        delay: 每次重试间隔秒数。
+
+    Returns:
+        None；失败时抛出最后一次 ``OSError``。
+    """
+
+    import shutil
+
+    last = None
+    for index in range(max(1, attempts)):
+        try:
+            shutil.copytree(src, dst, dirs_exist_ok=True)
+            return
+        except OSError as exc:
+            last = exc
+            if not _is_sharing_violation(exc):
+                raise
+            if index + 1 < attempts:
+                time.sleep(delay)
+    if last is not None:
+        raise last
+
+
 def _is_sharing_violation(exc):
     """Windows 文件被占用/拒绝访问（目录里有打开的文件）。
 
@@ -3279,7 +3314,19 @@ class AppApi:
             if cancelled and cancelled():
                 return False
             if not os.path.lexists(dest):
-                os.replace(target, dest)
+                # 不要直接 os.replace 目录：源目录里任一文件被扫描/占用都会
+                # 让整个安装报 WinError 5。复制 + 退避重试更稳，也避免把
+                # cache 暂存目录跨目录移动后留下悬空句柄。
+                try:
+                    _copy_tree_with_retry(target, dest)
+                except OSError as exc:
+                    shutil.rmtree(dest, ignore_errors=True)
+                    if _is_sharing_violation(exc):
+                        raise OSError(
+                            f'安装目录被其它进程占用（可能是杀毒软件正在扫描，'
+                            f'或游戏/资源管理器打开着文件），已重试仍失败，'
+                            f'请关闭游戏后重试: {exc}') from exc
+                    raise
                 if kind == 'mod':
                     self._cleanup_asset_info(dest)
                 return True
