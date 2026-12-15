@@ -668,11 +668,15 @@ class AddonManager:
             menu_before = list(self.menu_items)
             custom_before = list(self.custom_tray_items)
             source_before = list(self.extend_translate_source)
+            conflict_tops, conflict_modules = self._stash_foreign_modules(
+                addon_name, addon_path)
             set_current_owner(addon_name)
             try:
                 exec(compile(addon_scr, scr_path, 'exec'), module_globals)
             finally:
                 clear_current_owner()
+                self._restore_foreign_modules(
+                    addon_path, conflict_tops, conflict_modules)
                 self._record_addon_side_effects(
                     addon_name, menu_before, custom_before, source_before)
                 if not hasattr(self, 'gamestart_owners'):
@@ -730,6 +734,118 @@ class AddonManager:
                     print(f"插件 {addon_name} 的禁用回调已执行")
                 except Exception as e:
                     print(f"执行插件 {addon_name} 的禁用回调失败: {e}")
+
+    @staticmethod
+    def _addon_python_names(addon_path: str) -> set:
+        """收集插件目录树下可能被 ``import xxx`` 当作顶层模块名使用的名字。
+
+        只要目录里存在 ``xxx.py`` 或含 ``__init__.py`` 的包目录，就认为
+        插件可能 ``import xxx``。扫描整棵目录树，覆盖插件把子目录塞进
+        ``sys.path`` 的写法（例如 ``engine/panel.py`` 被 import 成 ``panel``）。
+
+        Args:
+            addon_path: 插件根目录。
+
+        Returns:
+            set: 顶层模块名集合（已排除 ``scr`` / ``__init__``）。
+        """
+
+        names = set()
+        for root, dirs, files in os.walk(addon_path):
+            dirs[:] = [d for d in dirs
+                       if d not in ('__pycache__', 'node_modules', '.git')]
+            for folder in dirs:
+                if os.path.isfile(os.path.join(root, folder, '__init__.py')):
+                    names.add(folder)
+            for filename in files:
+                if not filename.endswith('.py'):
+                    continue
+                stem = filename[:-3]
+                if stem not in ('__init__', 'scr'):
+                    names.add(stem)
+        return names
+
+    def _module_foreign_addon(self, module, addon_path: str) -> str:
+        """模块文件属于另一个插件时返回该插件目录名，否则返回空串。"""
+
+        file_path = getattr(module, '__file__', None)
+        if not file_path:
+            return ''
+        try:
+            raw_file = os.path.abspath(file_path)
+            raw_addons = os.path.abspath(self.addons_dir)
+            current = os.path.normcase(raw_file)
+            addons_root = os.path.normcase(raw_addons)
+            own_root = os.path.normcase(os.path.abspath(addon_path))
+        except (OSError, TypeError):
+            return ''
+        prefix = addons_root + os.sep
+        if not current.startswith(prefix):
+            return ''
+        if current == own_root or current.startswith(own_root + os.sep):
+            return ''
+        return raw_file[len(raw_addons) + 1:].split(os.sep, 1)[0] or '?'
+
+    def _stash_foreign_modules(self, addon_name: str, addon_path: str):
+        """载入插件前，把与它同名的其它插件模块从 sys.modules 里临时挪走。
+
+        插件普遍用 ``import panel`` / ``import rules`` 这种扁平顶层名，而
+        ``sys.modules`` 是全进程共享的：先载入的插件占住 ``panel`` 后，后载入
+        的插件会直接拿到别人的模块。这里只在当前插件载入期间隐藏冲突项，
+        载入完再恢复并移除本插件临时放进去的那些，既避免串用，又不破坏
+        其它插件已经持有的模块引用。
+
+        Args:
+            addon_name: 正在载入的插件名。
+            addon_path: 插件目录。
+
+        Returns:
+            tuple: (冲突顶层名集合, 被临时挪走的 {模块全名: 模块对象})。
+        """
+
+        local_names = {name for name in self._addon_python_names(addon_path)
+                       if name.isidentifier()}
+        conflicts = {}
+        owners = set()
+        for module_name, module in list(sys.modules.items()):
+            top = module_name.split('.', 1)[0]
+            if top not in local_names:
+                continue
+            owner = self._module_foreign_addon(module, addon_path)
+            if not owner:
+                continue
+            conflicts[module_name] = module
+            owners.add(owner)
+        tops = {name.split('.', 1)[0] for name in conflicts}
+        if conflicts:
+            print(f"[插件隔离] {addon_name} 与 {', '.join(sorted(owners))} 存在同名顶层"
+                  f"模块 {', '.join(sorted(tops))}；载入期间临时隔离，避免互相串用")
+            for module_name in conflicts:
+                sys.modules.pop(module_name, None)
+        return tops, conflicts
+
+    def _restore_foreign_modules(self, addon_path: str, tops: set,
+                                 conflicts: dict) -> None:
+        """载入结束后移除本插件抢先注册的同名模块，并恢复其它插件的模块。"""
+
+        if not tops:
+            return
+        root = os.path.normcase(os.path.abspath(addon_path))
+        prefix = root + os.sep
+        for module_name, module in list(sys.modules.items()):
+            if module_name.split('.', 1)[0] not in tops:
+                continue
+            file_path = getattr(module, '__file__', None)
+            if not file_path:
+                continue
+            try:
+                current = os.path.normcase(os.path.abspath(file_path))
+            except (OSError, TypeError):
+                continue
+            if current == root or current.startswith(prefix):
+                sys.modules.pop(module_name, None)
+        for module_name, module in conflicts.items():
+            sys.modules[module_name] = module
 
     def _purge_addon_modules(self, addon_name: str) -> None:
         """移除插件目录下的模块缓存和 sys.path 条目，保证重载能读到新代码。"""
