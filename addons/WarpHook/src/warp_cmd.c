@@ -1892,53 +1892,73 @@ int warp_cmd_array_set_ref(int slot, const char *barrier_name)
 
 /* ---- v28：对象指针/类名校验 ---- */
 
-/* ---- 页可读性缓存 ----
+/* ---- 内存区域可读性缓存 ----
  * 游戏进程里 VirtualQuery 单次开销很高，而 Arena 每条记录都会对对象指针与
  * 类元数据指针做可读性校验。这里在一次 warp_arena_exec 调用期间启用线程
- * 本地页缓存：同一 4KB 页只查询一次；调用开始时递增代号使旧条目失效，
- * 避免跨调用复用可能已经被回收/解除提交的页面信息。 */
-#define WARP_PAGE_CACHE_SIZE 64
+ * 本地缓存：查询成功时直接记住 VirtualQuery 返回的整个可读区域（跨多个页），
+ * 区域内任意地址都命中；调用开始时递增代号使旧条目失效，避免跨调用复用
+ * 可能已经被回收/解除提交的页面信息。 */
+#define WARP_REGION_CACHE_SIZE 64
 typedef struct {
-    uintptr_t page;
+    uintptr_t base;
+    uintptr_t end;
     unsigned int gen;
     unsigned char readable;
-} WarpPageCacheEnt;
+} WarpRegionCacheEnt;
 
-static __thread WarpPageCacheEnt s_page_cache[WARP_PAGE_CACHE_SIZE];
-static __thread unsigned int s_page_cache_gen = 1;
-static __thread int s_page_cache_active;
+static __thread WarpRegionCacheEnt s_region_cache[WARP_REGION_CACHE_SIZE];
+static __thread unsigned int s_region_gen = 1;
+static __thread int s_region_active;
+static __thread unsigned int s_region_next;
 
-static int warp_query_page(uintptr_t page)
+static int warp_query_addr(uintptr_t addr, uintptr_t *base, uintptr_t *end)
 {
     MEMORY_BASIC_INFORMATION mbi;
-    if (VirtualQuery((const void *)page, &mbi, sizeof(mbi)) != sizeof(mbi))
+    uintptr_t b, e;
+
+    if (VirtualQuery((const void *)addr, &mbi, sizeof(mbi)) != sizeof(mbi)) {
+        *base = addr & ~(uintptr_t)0xFFF;
+        *end = *base + 0x1000;
         return 0;
-    if (mbi.State != MEM_COMMIT)
+    }
+    b = (uintptr_t)mbi.BaseAddress;
+    if (mbi.State != MEM_COMMIT ||
+        (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))) {
+        /* 不可读区域只缓存被查询的 4KB 页，避免误伤同区域后续页状态变化 */
+        *base = addr & ~(uintptr_t)0xFFF;
+        *end = *base + 0x1000;
         return 0;
-    if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))
-        return 0;
+    }
+    e = b + (uintptr_t)mbi.RegionSize;
+    if (e <= b)
+        e = b + 1;
+    *base = b;
+    *end = e;
     return 1;
 }
 
-static int warp_page_readable(uintptr_t addr)
+static int warp_region_readable(uintptr_t addr)
 {
-    uintptr_t page = addr & ~(uintptr_t)0xFFF;
-    WarpPageCacheEnt *ent;
-    int ok;
+    int i;
+    WarpRegionCacheEnt *ent;
 
-    if (!s_page_cache_active)
-        return warp_query_page(page);
-    ent = &s_page_cache[(page >> 12) & (WARP_PAGE_CACHE_SIZE - 1)];
-    if (ent->gen == s_page_cache_gen && ent->page == page) {
-        warp_prof_inc(WARP_PROF_PAGE_HIT);
-        return ent->readable;
+    if (!s_region_active) {
+        uintptr_t base, end;
+        return warp_query_addr(addr, &base, &end);
+    }
+    for (i = 0; i < WARP_REGION_CACHE_SIZE; i++) {
+        ent = &s_region_cache[i];
+        if (ent->gen == s_region_gen && addr >= ent->base && addr < ent->end) {
+            warp_prof_inc(WARP_PROF_PAGE_HIT);
+            return ent->readable;
+        }
     }
     warp_prof_inc(WARP_PROF_PAGE_MISS);
-    ok = warp_query_page(page);
-    ent->page = page;
-    ent->gen = s_page_cache_gen;
-    ent->readable = (unsigned char)ok;
-    return ok;
+    ent = &s_region_cache[s_region_next++ % WARP_REGION_CACHE_SIZE];
+    ent->gen = s_region_gen;
+    ent->readable = (unsigned char)warp_query_addr(addr, &ent->base,
+                                                   &ent->end);
+    return ent->readable;
 }
 
 static int warp_readable_ptr(const void *p, size_t size)
@@ -1950,10 +1970,10 @@ static int warp_readable_ptr(const void *p, size_t size)
     end = addr + size - 1;
     if (end < addr)
         return 0;
-    if (!warp_page_readable(addr))
+    if (!warp_region_readable(addr))
         return 0;
     if ((end & ~(uintptr_t)0xFFF) != (addr & ~(uintptr_t)0xFFF) &&
-        !warp_page_readable(end))
+        !warp_region_readable(end))
         return 0;
     return 1;
 }
@@ -2260,10 +2280,10 @@ int warp_arena_exec(const uint8_t *data, uint32_t count, uint64_t *handles,
 
     if (!data || !handles || !g_domain || !g_ic_ready)
         return WARP_CMD_RES_FAIL;
-    s_page_cache_gen++;
-    if (!s_page_cache_gen)
-        s_page_cache_gen = 1;
-    s_page_cache_active = 1;
+    s_region_gen++;
+    if (!s_region_gen)
+        s_region_gen = 1;
+    s_region_active = 1;
     QueryPerformanceCounter(&prof_total0);
     for (i = 0; i < count; i++) {
         LARGE_INTEGER prof_t0, prof_t1;
@@ -2692,7 +2712,7 @@ int warp_arena_exec(const uint8_t *data, uint32_t count, uint64_t *handles,
                        prof_total1.QuadPart - prof_total0.QuadPart);
     warp_prof_inc(WARP_PROF_RUNS);
     warp_prof_flush_if_due();
-    s_page_cache_active = 0;
+    s_region_active = 0;
     if (out_failed)
         *out_failed = failed;
     return WARP_CMD_RES_OK;
