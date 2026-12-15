@@ -408,8 +408,7 @@ def process_all_json_files(game_path: str, gradient_rate: float = 2.0) -> bool:
         else:
             print(f"文件不存在: {file_path}")
     
-    print(f"\n处理完成: {success_count}/{len(json_files)} 个文件成功处理")
-    print(f"渐变度设置: {gradient_rate}")
+    print(f"处理完成: {success_count}/{len(json_files)} 个文件成功处理")
     return success_count > 0
 
 _COLOR_TAG_PATTERN = re.compile(r'<color=#([0-9a-fA-F]{3,8})>(.*?)</color>', re.DOTALL)

@@ -125,7 +125,7 @@ class GameLauncher:
 
     def launch(self):
         """启动相关操作。"""
-        print("启动游戏流水线作业开始")
+        print("启动游戏流水线作业开始。")
 
         steps = [
             ("复制汉化文件",      "CopyTranslation", "🚀", self._prepare_translation),
@@ -151,7 +151,7 @@ class GameLauncher:
                     except Exception:
                         pass
 
-        print("启动游戏流水线作业结束\n\n")
+        print("启动游戏流水线作业结束。")
 
     def _prepare_translation(self):
         """内部准备翻译。"""
@@ -476,7 +476,7 @@ class GameLauncher:
                 continue
             is_mods = (kind == 'mods')
             if is_mods and mods_off:
-                print("[TextPatch] 设置里关闭了 Mod 功能: 不应用 mods 的文本补丁")
+                print("[TextPatch] 设置里关闭了 Mod 功能，跳过应用模组文本补丁")
             for res_dir in sorted(os.listdir(kind)):
                 info_path = os.path.join(kind, res_dir, f"{kind[:-1]}_info.json")
                 if not os.path.isfile(info_path):
@@ -600,7 +600,7 @@ class GameLauncher:
 
         gc = self._gc_changes_backups(lang_data_dir, skip_folder=cur_folder)
         if gc["entries"]:
-            print(f"[TextPatch] 已回收 {gc['entries']} 份永远无法再还原的旧快照"
+            print(f"[TextPatch] 已回收 {gc['entries']} 份旧快照"
                   f"（{gc['freed'] / 1048576:.1f} MB，剩 {gc['kept']} 份可用）")
         else:
             print(f"[TextPatch] 文本改动快照: {gc['kept']} 份可用，无需回收")
@@ -796,9 +796,9 @@ class GameLauncher:
             except Exception:
                 pass
             if achievement_on:
-                print("[AchMonitor] 已开启成就监测")
+                print("[AchMonitor] 准许挂起成就观测进程...")
             else:
-                print("[Achievement] 已关闭成就监测：只保活 WarpHook 宿主注入")
+                print("[Achievement] 成就观测已关闭。")
 
             from functions.achievement.achievements import LOG_FILE as _player_log_name
             log_dir = os.path.join(os.path.expanduser("~"), "AppData", "LocalLow",
@@ -872,14 +872,13 @@ class GameLauncher:
                     creationflags=0x08000000 | 0x00004000,
                 )
             except OSError as exc:
-                print(f"[Achievement] 无法启动成就/WarpHook 子进程: {exc}")
+                print(f"[Hook] WarpHook 子进程: {exc}")
                 return
             self._pump_hook_child_log(proc, hook_log_path)
-            print(f"[Achievement] 成就/WarpHook 子进程已拉起（launcher pid={proc.pid}；"
-                  f"子进程会把自己的 PID 写进 {os.path.basename(pid_file)}）")
+            print(f"[Hook] WarpHook 子进程已拉起 (pid={proc.pid})")
             self._watch_hook_child(proc, hook_log_path)
         except Exception as e:
-            print(f"[Achievement] 启动成就监测失败 (不影响游戏启动): {e}")
+            print(f"[Hook] WarpHook 子进程拉起失败: {e}")
             traceback.print_exc()
 
     def _pump_hook_child_log(self, proc, hook_log_path: str) -> None:
@@ -936,14 +935,10 @@ class GameLauncher:
                 size = -1
             code = proc.poll()
             if code is not None:
-                print(f"[Achievement] 成就监测子进程已退出（exit={code}）→ 看 {hook_log_path}"
-                      f" 与 cache/achievement/hook_boot.log")
+                print(f"[Achievement] 成就监测子进程已退出（exit={code}）")
                 return
             if size <= 3:
-                print("[Achievement] 成就监测子进程在跑，但成就日志没有任何内容"
-                      "（成就解锁与战斗观测都不会生效）→ 现场: "
-                      f"{hook_log_path}（含子进程 stdout/stderr）/ "
-                      "cache/achievement/hook_boot.log / cache/achievement/hook_fatal.log")
+                print("[Achievement] 成就监测子进程无输出，怀疑卡死。")
 
         try:
             import threading
@@ -981,8 +976,7 @@ class GameLauncher:
         if not _is_own_interpreter_image(image):
             return
         if age is not None and age < STALE_HOOK_MIN_AGE:
-            print(f"[Achievement] 上一个成就监测子进程（PID {pid}）只启动了 {age:.0f}s，"
-                  f"疑似重复启动留下的 → 本次不收它（避免掐死新子进程）")
+            print(f"[Achievement] 残留成就监测子进程（PID {pid}）运行了 {age:.0f}s。")
             return
         try:
             os.kill(pid, 9)

@@ -345,7 +345,7 @@ def create_config_file(game_path):
         with open(config_path, 'w', encoding='utf-8') as f:
             f.write(config_content)
         
-        print(f"配置文件已创建: {config_path}")
+        print(f"[base] 配置文件已创建: {config_path}")
         return True
         
     except Exception as e:
@@ -514,11 +514,11 @@ def _find_refer_root() -> str:
 
     game_path = _gsm().get_setting('game_path')
     if game_path:
-        candidate = os.path.join(game_path, 'LimbusCompany_Data', 'Lang', get_translation_dir_name())
+        candidate = os.path.join(game_path, 'LimbusCompany_Data', 'Lang', get_translation_dir_name()) # type: ignore
         if os.path.isdir(candidate):
             return candidate
         for d in ("LLC_zh-CN", "OurPlayHanHua"):
-            p = os.path.join(game_path, 'LimbusCompany_Data', 'Lang', d)
+            p = os.path.join(game_path, 'LimbusCompany_Data', 'Lang', d) # type: ignore
             if os.path.isdir(p):
                 return p
     candidate = os.path.abspath(get_translation_dir())

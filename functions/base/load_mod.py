@@ -82,18 +82,18 @@ def _forget_loader_manifest():
 def _game_exe_path() -> str:
     """内部游戏程序路径相关处理。"""
     game_path = _settings.get_setting('game_path') or ''
-    return os.path.join(game_path, GAME_EXE)
+    return os.path.join(game_path, GAME_EXE) # type: ignore
 
 
 def _run_game_exe():
     """绕过 Steam 直接拉起游戏 exe（异步，不等它退出）。"""
     game_path = _settings.get_setting('game_path') or ''
-    exe = os.path.join(game_path, GAME_EXE)
+    exe = os.path.join(game_path, GAME_EXE) # type: ignore
     if not os.path.isfile(exe):
         print(f"找不到游戏 exe: {exe}")
         return False
     print(f"直接启动游戏进程: {exe}")
-    subprocess.Popen([exe], cwd=game_path or None)
+    subprocess.Popen([exe], cwd=game_path or None) # type: ignore
     return True
 
 
@@ -134,10 +134,9 @@ def launch_game_process():
 
     if not _settings.get_setting("enable_mods"):
         if _has_loader_mods() or _has_game_residue():
-            print("启动器设置项禁用了 mod 加载功能, 但检测到已安装 Mod 或上次残留的补丁, "
-                  "先清理资源再进入游戏...\n (如有需要, 请在设置项启用 mod 加载功能)")
+            print("设置项禁用了 mod 加载功能, 但仍需进行资源清理。")
             return _start_with_mod_loader(launcher_mode, only_clean=True)
-        print("启动器设置项禁用了 mod 加载功能, 直接启动游戏...\n (如有需要, 请在设置项启用 mod 加载功能)")
+        print("设置项禁用了 mod 加载功能, 直接启动游戏...")
         return _start_game(launcher_mode)
 
     print("加载 mod 到游戏目录...")
@@ -161,7 +160,7 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
         _forget_loader_manifest()
     game_path = _settings.get_setting('game_path') or ''
     extra_mod_loader = _settings.get_setting('extra_mod_loader') or ''
-    game_exe = os.path.join(game_path, GAME_EXE)
+    game_exe = os.path.join(game_path, GAME_EXE) # type: ignore
 
     thread_count = _settings.get_setting('mod_loader_threads') or 5
 
@@ -203,7 +202,7 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
         pass
 
     if use_source:
-        print(f"使用内置 mod loader (venv 直跑) 启动, 线程数: {thread_count}"
+        print(f"使用内置 mod loader 启动, 线程数: {thread_count}"
               + ("，退出时不恢复资源" if no_clean else "")
               + ("，仅清理不加载 Mod" if only_clean else ""))
         proc = subprocess.Popen(
@@ -216,8 +215,8 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
     if external_available:
         print(f"使用外部 mod loader 启动: {extra_mod_loader}, 线程数: {thread_count}")
         flags = subprocess.CREATE_NO_WINDOW if _settings.get_setting("hide_mod_load") else 0
-        subprocess.Popen([extra_mod_loader, game_exe, f"--threads={thread_count}", *mode_args, *clean_args],
-                         creationflags=flags)
+        subprocess.Popen([extra_mod_loader, game_exe, f"--threads={thread_count}", *mode_args, *clean_args], # type: ignore
+                         creationflags=flags) # type: ignore
         return
 
     builtin_exe = os.path.join(root, "resources", "mod_loader", "yisangModLoader.exe")
