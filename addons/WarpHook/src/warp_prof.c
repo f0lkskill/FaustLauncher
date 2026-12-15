@@ -218,6 +218,12 @@ void warp_prof_flush_if_due(void)
     prof_append(buf, sizeof(buf), &len, " cont_cls=%.1f/%ld",
                 prof_ms(s_slots[WARP_PROF_CONTAINER_CLASS].qpc, freq),
                 (long)s_slots[WARP_PROF_CONTAINER_CLASS].count);
+    prof_append(buf, sizeof(buf), &len, " om_ptr=%.1f/%ld",
+                prof_ms(s_slots[WARP_PROF_OM_PTR].qpc, freq),
+                (long)s_slots[WARP_PROF_OM_PTR].count);
+    prof_append(buf, sizeof(buf), &len, " om_chain=%.1f/%ld",
+                prof_ms(s_slots[WARP_PROF_OM_CHAIN].qpc, freq),
+                (long)s_slots[WARP_PROF_OM_CHAIN].count);
     buf[len < sizeof(buf) ? len : sizeof(buf) - 1] = '\0';
     warp_log(buf, 0);
 
@@ -225,13 +231,15 @@ void warp_prof_flush_if_due(void)
     len = 0;
     prof_append(buf, sizeof(buf), &len,
                 "arena prof cache hit/miss: class=%ld/%ld method=%ld/%ld "
-                "field=%ld/%ld | total=%.1fms runs=%ld",
+                "field=%ld/%ld page=%ld/%ld | total=%.1fms runs=%ld",
                 (long)s_slots[WARP_PROF_CACHE_CLASS_HIT].count,
                 (long)s_slots[WARP_PROF_CACHE_CLASS_MISS].count,
                 (long)s_slots[WARP_PROF_CACHE_METHOD_HIT].count,
                 (long)s_slots[WARP_PROF_CACHE_METHOD_MISS].count,
                 (long)s_slots[WARP_PROF_CACHE_FIELD_HIT].count,
                 (long)s_slots[WARP_PROF_CACHE_FIELD_MISS].count,
+                (long)s_slots[WARP_PROF_PAGE_HIT].count,
+                (long)s_slots[WARP_PROF_PAGE_MISS].count,
                 prof_ms(s_slots[WARP_PROF_TOTAL].qpc, freq),
                 (long)s_slots[WARP_PROF_RUNS].count);
     buf[len < sizeof(buf) ? len : sizeof(buf) - 1] = '\0';

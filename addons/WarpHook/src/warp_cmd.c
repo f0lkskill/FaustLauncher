@@ -1892,16 +1892,68 @@ int warp_cmd_array_set_ref(int slot, const char *barrier_name)
 
 /* ---- v28：对象指针/类名校验 ---- */
 
-static int warp_readable_ptr(const void *p, size_t size)
+/* ---- 页可读性缓存 ----
+ * 游戏进程里 VirtualQuery 单次开销很高，而 Arena 每条记录都会对对象指针与
+ * 类元数据指针做可读性校验。这里在一次 warp_arena_exec 调用期间启用线程
+ * 本地页缓存：同一 4KB 页只查询一次；调用开始时递增代号使旧条目失效，
+ * 避免跨调用复用可能已经被回收/解除提交的页面信息。 */
+#define WARP_PAGE_CACHE_SIZE 64
+typedef struct {
+    uintptr_t page;
+    unsigned int gen;
+    unsigned char readable;
+} WarpPageCacheEnt;
+
+static __thread WarpPageCacheEnt s_page_cache[WARP_PAGE_CACHE_SIZE];
+static __thread unsigned int s_page_cache_gen = 1;
+static __thread int s_page_cache_active;
+
+static int warp_query_page(uintptr_t page)
 {
     MEMORY_BASIC_INFORMATION mbi;
-    if (!p || size == 0)
-        return 0;
-    if (VirtualQuery(p, &mbi, sizeof(mbi)) != sizeof(mbi))
+    if (VirtualQuery((const void *)page, &mbi, sizeof(mbi)) != sizeof(mbi))
         return 0;
     if (mbi.State != MEM_COMMIT)
         return 0;
     if (mbi.Protect & (PAGE_NOACCESS | PAGE_GUARD))
+        return 0;
+    return 1;
+}
+
+static int warp_page_readable(uintptr_t addr)
+{
+    uintptr_t page = addr & ~(uintptr_t)0xFFF;
+    WarpPageCacheEnt *ent;
+    int ok;
+
+    if (!s_page_cache_active)
+        return warp_query_page(page);
+    ent = &s_page_cache[(page >> 12) & (WARP_PAGE_CACHE_SIZE - 1)];
+    if (ent->gen == s_page_cache_gen && ent->page == page) {
+        warp_prof_inc(WARP_PROF_PAGE_HIT);
+        return ent->readable;
+    }
+    warp_prof_inc(WARP_PROF_PAGE_MISS);
+    ok = warp_query_page(page);
+    ent->page = page;
+    ent->gen = s_page_cache_gen;
+    ent->readable = (unsigned char)ok;
+    return ok;
+}
+
+static int warp_readable_ptr(const void *p, size_t size)
+{
+    uintptr_t addr = (uintptr_t)p;
+    uintptr_t end;
+    if (!p || size == 0)
+        return 0;
+    end = addr + size - 1;
+    if (end < addr)
+        return 0;
+    if (!warp_page_readable(addr))
+        return 0;
+    if ((end & ~(uintptr_t)0xFFF) != (addr & ~(uintptr_t)0xFFF) &&
+        !warp_page_readable(end))
         return 0;
     return 1;
 }
@@ -1911,12 +1963,22 @@ static int warp_object_matches(void *obj, const char *expected_class)
     void *klass;
     int depth;
     const char *short_name = expected_class;
+    LARGE_INTEGER pt0, pt1;
 
-    if (!obj || !warp_readable_ptr(obj, 8))
+    QueryPerformanceCounter(&pt0);
+    if (!obj || !warp_readable_ptr(obj, 8)) {
+        QueryPerformanceCounter(&pt1);
+        warp_prof_record(WARP_PROF_OM_PTR, pt1.QuadPart - pt0.QuadPart, 1);
         return 0;
+    }
     klass = *(void **)obj;
-    if (!klass || !warp_readable_ptr(klass, 0x20))
+    if (!klass || !warp_readable_ptr(klass, 0x20)) {
+        QueryPerformanceCounter(&pt1);
+        warp_prof_record(WARP_PROF_OM_PTR, pt1.QuadPart - pt0.QuadPart, 1);
         return 0;
+    }
+    QueryPerformanceCounter(&pt1);
+    warp_prof_record(WARP_PROF_OM_PTR, pt1.QuadPart - pt0.QuadPart, 1);
     if (!expected_class || !expected_class[0] || !g_ic.class_get_name)
         return 1;
     /* 允许调用方写「命名空间.类名」；il2cpp class_get_name 只返回短名。 */
@@ -1925,15 +1987,23 @@ static int warp_object_matches(void *obj, const char *expected_class)
         if (dot && dot[1])
             short_name = dot + 1;
     }
-    for (depth = 0; klass && depth < 32; depth++) {
-        const char *name = g_ic.class_get_name(klass);
-        if (name && strcmp(name, short_name) == 0)
-            return 1;
-        if (!g_ic.class_get_parent)
-            break;
-        klass = g_ic.class_get_parent(klass);
+    QueryPerformanceCounter(&pt0);
+    {
+        int matched = 0;
+        for (depth = 0; klass && depth < 32; depth++) {
+            const char *name = g_ic.class_get_name(klass);
+            if (name && strcmp(name, short_name) == 0) {
+                matched = 1;
+                break;
+            }
+            if (!g_ic.class_get_parent)
+                break;
+            klass = g_ic.class_get_parent(klass);
+        }
+        QueryPerformanceCounter(&pt1);
+        warp_prof_record(WARP_PROF_OM_CHAIN, pt1.QuadPart - pt0.QuadPart, 1);
+        return matched;
     }
-    return 0;
 }
 
 int warp_cmd_object_valid(int slot, const char *expected_class)
@@ -2190,6 +2260,10 @@ int warp_arena_exec(const uint8_t *data, uint32_t count, uint64_t *handles,
 
     if (!data || !handles || !g_domain || !g_ic_ready)
         return WARP_CMD_RES_FAIL;
+    s_page_cache_gen++;
+    if (!s_page_cache_gen)
+        s_page_cache_gen = 1;
+    s_page_cache_active = 1;
     QueryPerformanceCounter(&prof_total0);
     for (i = 0; i < count; i++) {
         LARGE_INTEGER prof_t0, prof_t1;
@@ -2618,6 +2692,7 @@ int warp_arena_exec(const uint8_t *data, uint32_t count, uint64_t *handles,
                        prof_total1.QuadPart - prof_total0.QuadPart);
     warp_prof_inc(WARP_PROF_RUNS);
     warp_prof_flush_if_due();
+    s_page_cache_active = 0;
     if (out_failed)
         *out_failed = failed;
     return WARP_CMD_RES_OK;

@@ -1,3 +1,10 @@
+## 1.0.25 - Arena 页可读性缓存（2026-12-15）
+
+- 实测每条记录的主要耗时为 `warp_object_matches` 内的 `VirtualQuery` 页可读性校验；新增每次 `warp_arena_exec` 调用期间有效的线程本地页缓存，同一 4KB 页只查询一次，调用开始时代号递增使旧条目失效。
+- `warp_readable_ptr` 同时校验跨页区间末尾页，避免跨页读取落在未提交页。
+- 统计新增 `om_ptr` / `om_chain` 子阶段与页缓存命中/未命中计数，继续观察剩余热点。
+- 协议与 ABI 不变；版本 1.0.25，DLL 文件名 `WarpHost_1.0.25.dll`。
+
 ## 1.0.24 - Arena 解释器分项耗时与失败样本统计（2026-12-15）
 
 - `warp_arena_exec` 增加按 op 累计的 QPC 耗时、次数与失败数统计，约每秒向 `warp.log` 输出一行 `arena prof op` 汇总。

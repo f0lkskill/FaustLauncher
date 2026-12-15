@@ -32,7 +32,11 @@ enum {
     WARP_PROF_CACHE_METHOD_MISS = 30,
     WARP_PROF_CACHE_FIELD_HIT = 31,
     WARP_PROF_CACHE_FIELD_MISS = 32,
-    WARP_PROF_BUCKETS = 33
+    WARP_PROF_OM_PTR = 33,         /* object_matches：对象/类指针可读性校验 */
+    WARP_PROF_OM_CHAIN = 34,       /* object_matches：类名与继承链比较 */
+    WARP_PROF_PAGE_HIT = 35,       /* 页可读性缓存命中 */
+    WARP_PROF_PAGE_MISS = 36,      /* 页可读性缓存未命中（真正调用 VirtualQuery） */
+    WARP_PROF_BUCKETS = 37
 };
 
 /* 记录一次带耗时的桶事件。
