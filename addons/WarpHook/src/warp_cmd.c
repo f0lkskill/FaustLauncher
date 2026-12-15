@@ -54,6 +54,45 @@ static LONG CALLBACK warp_invoke_veh(EXCEPTION_POINTERS *ep)
     longjmp(s_invoke_jmp, 1);
 }
 
+/* 直接按 il2cpp 原生 ABI 调用 methodPointer：(self,) args..., MethodInfo*。
+ * runtime_invoke 走统一反射入口，每次调用都有可观开销；快照一回合几百次
+ * 调用会累计到秒级。玻璃窗 v2.2 的 SafeCall 就是直接调 methodPointer。
+ * 这里只接受指针/整数参数（Arena 只支持 h/i），返回值按整数寄存器读取。 */
+uintptr_t warp_fast_call(void *method, void *target, int is_static,
+                           const uintptr_t *args, int argc)
+{
+    typedef uintptr_t (*WarpRawFn)(uintptr_t, uintptr_t, uintptr_t,
+                                   uintptr_t, uintptr_t, uintptr_t,
+                                   uintptr_t, uintptr_t);
+    void *fp;
+    uintptr_t a[8] = {0};
+    int n = 0, i;
+
+    if (!method || argc < 0 || argc > 6)
+        return 0;
+    fp = warp_method_pointer(method);
+    if (!fp)
+        return 0;
+    if (!is_static)
+        a[n++] = (uintptr_t)target;
+    for (i = 0; i < argc && n < 7; i++)
+        a[n++] = args ? args[i] : 0;
+    if (n < 8)
+        a[n] = (uintptr_t)method;
+    return ((WarpRawFn)fp)(a[0], a[1], a[2], a[3], a[4], a[5], a[6], a[7]);
+}
+
+static int warp_return_is_bool(void *method)
+{
+    void *type;
+    const char *name;
+    if (!method || !g_ic.method_get_return_type || !g_ic.type_get_name)
+        return 0;
+    type = g_ic.method_get_return_type(method);
+    name = type ? g_ic.type_get_name(type) : NULL;
+    return name && strcmp(name, "System.Boolean") == 0;
+}
+
 void *warp_safe_invoke(void *method, void *target, void **params, void **exc)
 {
     void *ret = NULL;
@@ -2188,9 +2227,13 @@ int warp_arena_exec(const uint8_t *data, uint32_t count, uint64_t *handles,
                 mname = sep + 1;
                 klass = warp_find_class(g_domain, bar + 1);
                 method = klass ? warp_find_method(klass, mname, 0) : NULL;
-                if (!method || !g_ic.runtime_invoke) { ok = 0; break; }
-                out_value = (uint64_t)(uintptr_t)
-                    warp_safe_invoke(method, obj, NULL, &exc);
+                if (!method) { ok = 0; break; }
+                out_value = (uint64_t)warp_fast_call(method, obj, 0, NULL, 0);
+                if (!out_value) {
+                    if (!g_ic.runtime_invoke) { ok = 0; break; }
+                    out_value = (uint64_t)(uintptr_t)
+                        warp_safe_invoke(method, obj, NULL, &exc);
+                }
                 ok = out_value != 0 && exc == NULL;
             }
             break;
@@ -2306,12 +2349,15 @@ int warp_arena_exec(const uint8_t *data, uint32_t count, uint64_t *handles,
             mname = sep + 1;
             klass = warp_find_class(g_domain, bar + 1);
             method = klass ? warp_find_method(klass, mname, 0) : NULL;
-            if (!method || !g_ic.runtime_invoke) { ok = 0; break; }
-            ret = warp_safe_invoke(method, obj, NULL, &exc);
-            if (!ret || exc) { ok = 0; break; }
-            out_value = (uint64_t)(uint32_t)
-                *(int32_t *)((char *)ret + 0x10);
-            break;
+            if (!method) { ok = 0; break; }
+            {
+                uintptr_t raw = warp_fast_call(method, obj, 0, NULL, 0);
+                if (warp_return_is_bool(method))
+                    out_value = (uint64_t)(raw & 1u);
+                else
+                    out_value = (uint64_t)(uint32_t)(int32_t)raw;
+                break;
+            }
         }
         case WARP_ARENA_INVOKE: {
             /* 通用方法调用：text = "ObjClass|DeclClass::Method|h<句柄>|i<整数>..."
@@ -2346,15 +2392,18 @@ int warp_arena_exec(const uint8_t *data, uint32_t count, uint64_t *handles,
             klass = warp_find_class(g_domain, bar + 1);
             if (!klass) { ok = 0; break; }
             if (ap) ap++;
+            uintptr_t raw_args[6];
             for (k = 0; k < 6 && ap && *ap; k++) {
                 next = strchr(ap, '|');
                 if (next) *next = '\0';
                 if (ap[0] == 'h') {
                     int h = atoi(ap + 1);
                     if (h < 0 || h >= WARP_ARENA_HANDLES) { ok = 0; break; }
-                    params[argc] = (void *)(uintptr_t)handles[h];
+                    raw_args[argc] = (uintptr_t)handles[h];
+                    params[argc] = (void *)raw_args[argc];
                 } else if (ap[0] == 'i') {
                     ival[argc] = atoi(ap + 1);
+                    raw_args[argc] = (uintptr_t)(intptr_t)ival[argc];
                     params[argc] = &ival[argc];
                 } else {
                     ok = 0; break;
@@ -2370,22 +2419,22 @@ int warp_arena_exec(const uint8_t *data, uint32_t count, uint64_t *handles,
                 break;
             }
             method = warp_find_method(klass, mname, argc);
-            if (!method || !g_ic.runtime_invoke) { ok = 0; break; }
-            ret = warp_safe_invoke(method, obj, argc ? params : NULL, &exc);
-            if (exc) { ok = 0; break; }
-            if (retkind == 1) {
-                if (!ret) { ok = 0; break; }
-                out_value = (uint64_t)(uint32_t)*(int32_t *)((char *)ret + 0x10);
-            } else if (retkind == 3) {
-                if (!ret) { ok = 0; break; }
-                out_value = (uint64_t)(uint32_t)*(uint8_t *)((char *)ret + 0x10);
-            } else if (retkind == 2) {
-                if (!ret) { ok = 0; break; }
-                out_value = (uint64_t)(uintptr_t)ret;
-            } else {
-                out_value = 1;
+            if (!method) { ok = 0; break; }
+            {
+                int is_static = text1[0] == '\0' ? 1 : 0;
+                uintptr_t raw = warp_fast_call(
+                    method, is_static ? NULL : obj, is_static,
+                    raw_args, argc);
+                if (retkind == 1)
+                    out_value = (uint64_t)(uint32_t)(int32_t)raw;
+                else if (retkind == 3)
+                    out_value = (uint64_t)(raw & 1u);
+                else if (retkind == 2)
+                    out_value = (uint64_t)raw;
+                else
+                    out_value = 1;
+                break;
             }
-            break;
         }
         case WARP_ARENA_DICT_ITER: {            const char *name;
             void *entries;
