@@ -108,7 +108,7 @@ function ovStatHtml(label, value, sub, tone) {
 
 const OV_LUNACY_CAP = 10000;
 const OV_MODULE_CAP = 150;
-const OV_RES_STACK_LAYERS = 6;
+const OV_RES_STACK_LAYERS = 5;
 const OV_STAMINA_CAP_TABLE = [
   [1, 60], [8, 80], [21, 105], [50, 130],
   [86, 145], [100, 150], [300, 216],
@@ -337,8 +337,9 @@ function ovResourceCardHtml(res, data) {
   const isStamina = key === 'stamina';
   let layers = 0;
   if (Number(count) > 0 && max > 0) {
-    layers = Math.max(1, Math.min(OV_RES_STACK_LAYERS,
-      Math.ceil(percent / 100 * OV_RES_STACK_LAYERS - 1e-9)));
+    const maxLayers = key === 'modules' ? 3 : OV_RES_STACK_LAYERS;
+    layers = Math.max(1, Math.min(maxLayers,
+      Math.ceil(percent / 100 * maxLayers - 1e-9)));
   }
   const src = key === 'lunacy' ? 'assets/item/luancy.png'
     : (key === 'modules' ? 'assets/item/enkephalin_module.png' : '');
