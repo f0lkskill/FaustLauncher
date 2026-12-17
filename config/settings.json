@@ -427,7 +427,7 @@
         "default": true,
         "value": true,
         "description": "是否开启成就监测功能，（只进行游戏数据读取）以解锁战斗类成就。",
-        "page": "其它"
+        "page": "云端"
     },
     "achievement_log_verbose": {
         "name": "成就日志记录全部战斗事件",
@@ -435,7 +435,7 @@
         "default": false,
         "value": false,
         "description": "成就监控是否输出更详细的日志内容。",
-        "page": "其它"
+        "page": "云端"
     },
     "ui_mode": {
         "name": "界面模式",

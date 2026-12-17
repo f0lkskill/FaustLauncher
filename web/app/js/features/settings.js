@@ -601,7 +601,7 @@ function renderSettings(schema) {
       groups[page].push({ key, s });
     }
   });
-  const order = ['通用', '美化', '启动', '翻译', '其它', '系统'];
+  const order = ['通用', '美化', '启动', '翻译', '其它', '云端', '系统'];
   const pages = Object.keys(groups).sort((a, b) => {
     const ia = order.indexOf(a), ib = order.indexOf(b);
     return (ia < 0 ? 99 : ia) - (ib < 0 ? 99 : ib);

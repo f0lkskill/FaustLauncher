@@ -88,7 +88,9 @@ class SettingsPage:
         self.notebook.pack(fill=tk.BOTH, expand=True, padx=2, pady=(0, 8))
 
         settings_by_page = self.group_settings_by_page()
-        page_names = list(settings_by_page.keys())
+        page_names = [name for name in settings_by_page if name != "云端"]
+        if "云端" in settings_by_page:
+            page_names.append("云端")
         for page_name in page_names:
             page_frame = tk.Frame(self.notebook, bg=self.bg_color)
             self.notebook.add(page_frame, text=page_name)
