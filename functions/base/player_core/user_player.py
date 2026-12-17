@@ -136,11 +136,27 @@ class PlayerReader:
         data = self.snapshot()
         return data.summary() if data else None
 
+    def get_item(self, item_id):
+        data = self.snapshot()
+        if not data or data.resources is None:
+            return None
+        key = {2: "lunacy", 11: "modules"}.get(item_id, f"item:{item_id}")
+        return dict(data.resources).get(key)
+
+
+def _running():
+    from functions.extension.addon.addon_host import game_running
+    return game_running()
+
 
 class PlayerManager:
-    def __init__(self, *, fetch_official=None):
+    def __init__(self, *, fetch_official=None, game_running=_running):
         # 提供器负责校验账号绑定，仅返回该账号的官方全量响应。
         self._fetch_official = fetch_official
+        self._game_running = game_running
+        self._playing = False
+        self._started = False
+        self._cycle = 0
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="player")
         self._lock = threading.Lock()
         self._generation = 0
@@ -157,6 +173,19 @@ class PlayerManager:
         if event not in ("startup", "account", "game_start", "game_exit"):
             raise ValueError(event)
         with self._lock:
+            if event == "startup":
+                if self._started:
+                    return None
+                self._started = True
+            if event == "game_start":
+                self._playing = True
+                self._cycle += 1
+                return None
+            if event == "game_exit":
+                if not self._playing:
+                    return None
+                self._playing = False
+            cycle = self._cycle
             if event == "account":
                 self._generation += 1
                 self._snapshot = None
@@ -164,10 +193,13 @@ class PlayerManager:
         if not _enabled():
             print("[Player] 本地玩家数据已关闭")
             return None
-        return self._pool.submit(self._refresh, event, generation)
+        return self._pool.submit(self._refresh, event, generation, cycle)
 
-    def _refresh(self, event, generation):
+    def _refresh(self, event, generation, cycle):
         try:
+            with self._lock:
+                if generation != self._generation or not _enabled():
+                    return None
             user = user_system.load_user()
             key = _account(user)
             path = Path(user_system.user_dir()) / "player.db"
@@ -175,6 +207,14 @@ class PlayerManager:
             refresh = event != "startup" or get_settings_manager().get_setting(
                 "refresh_player_on_start") is not False
             response = None
+            if refresh or event == "startup":
+                running = self._game_running()
+                with self._lock:
+                    if generation != self._generation or cycle != self._cycle:
+                        return None
+                    if event == "startup" and running:
+                        self._playing = True
+                    refresh = refresh and not (running or self._playing)
             if refresh and self._fetch_official is not None:
                 try:
                     response = self._fetch_official(key, event)
