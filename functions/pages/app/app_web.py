@@ -1835,6 +1835,15 @@ class AppApi:
         from functions.base.player_core.user_system import get_user_info
         return get_user_info(self.core.settings_manager)
 
+    def get_player_overview(self):
+        """读取当前账号的官方玩家数据快照（只读，不触发联网）。"""
+        try:
+            from functions.base.player_core.player_view import get_player_overview
+            return get_player_overview()
+        except Exception as exc:  # noqa: BLE001
+            return {"ok": False, "available": False, "enabled": True,
+                    "error": f"{type(exc).__name__}: {exc}"}
+
     @staticmethod
     def _avatar_data_uri(got):
         """内部avatar数据uri相关处理。"""

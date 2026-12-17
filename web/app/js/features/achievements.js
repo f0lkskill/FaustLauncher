@@ -1,25 +1,22 @@
 /* ==============================================================================
- * js/features/achievements.js — 用户页内的成就区
+ * js/features/achievements.js — 用户页「成就」选项卡
  * ------------------------------------------------------------------------------
  * 职责:
  *   · 列出全部成就与**本地**完成状态 (后端 get_achievements: 只读本地用户文件)
- *   · 分区: 已完成 / 未完成 (左) + 搜索 + 分页, 卡片排列沿用下载中心/资源管理的 res-* 样式
+ *   · 搜索 + 分页, 卡片排列沿用下载中心/资源管理的 res-* 样式
  *   · 刷新时机: 切入用户页时 / 窗口重新聚焦且停在用户页时 / 点右上角"云端同步刷新"。
- *     现阶段这几种刷新**都是本地刷新**; 云端同步那一步等接口就位后再挂上去。
  * 本文件提供:
- *  状态: achTab / achPage / achItems
+ *  状态: achPage / achItems
  *  函数: enterAchievementPage / bindAchievementEvents / refreshAchievements /
- *        syncAchievementsOnFocus / renderAchList
+ *        syncAchievementsOnFocus / renderAchList / renderAchAll
  * 依赖: core/* (api / $ / esc / iconSvg / currentPage); 样式复用 resources 的 res-*
- * 加载顺序: 位于 user.js 之后、app.js 之前
+ * 加载顺序: 位于 player_overview.js 之后、app.js 之前
  * ============================================================================== */
 'use strict';
 
-let achTab = 'all';             // 当前分区: all | done | todo (默认全部)
 let achPage = 1;                // 当前页
 const ACH_PAGE_SIZE = 5;        // 每页条数 (与资源管理/下载中心一致)
 let achSearch = '';             // 搜索词
-let achRarity = '';             // 稀有度筛选: '' = 不筛
 let achItems = [];              // 后端返回的完整列表 (未过滤)
 let achLoaded = false;          // 是否已经拿到过一次数据
 let achRefreshing = null;       // 正在进行的刷新 Promise (合并重复请求)
@@ -33,7 +30,7 @@ const ACH_RARITY_ZH = {
   common: '普通', uncommon: '优秀', rare: '稀有',
   epic: '史诗', legendary: '传说', mythic: '神话',
 };
-// 排列/筛选顺序: **稀有的靠前** (神话 → 普通), 同类保持后端给的顺序
+// 排列顺序: **稀有的靠前** (神话 → 普通), 同类保持后端给的顺序
 const ACH_RARITY_ORDER = ['mythic', 'legendary', 'epic', 'rare', 'uncommon', 'common'];
 
 function achRarityKey(item) {
@@ -45,34 +42,16 @@ function achRarityRank(item) {
   return i < 0 ? ACH_RARITY_ORDER.length : i;   // 没标稀有度的排最后
 }
 
-// ---------------- 分区 / 计数 ----------------
-
-function achTabItems(tab) {
-  if (tab === 'all' || !tab) return achItems.slice();
-  return achItems.filter(it => (tab === 'done' ? !!it.completed : !it.completed));
+function renderAchSummary() {
+  const el = $('#ach-summary');
+  if (!el) return;
+  const done = achItems.filter(it => !!it.completed).length;
+  el.textContent = achLoaded
+    ? ('已完成 ' + done + ' / ' + achItems.length)
+    : '';
 }
 
-function achCount(tab) {
-  return achTabItems(tab).length;
-}
-
-// 计数直接写在分区按钮上, 不再单占一行
-function renderAchCounts() {
-  [['all', '#ach-count-all'], ['done', '#ach-count-done'], ['todo', '#ach-count-todo']]
-    .forEach(([tab, sel]) => {
-      const el = $(sel);
-      if (el) el.textContent = String(achCount(tab));
-    });
-}
-
-function syncAchTabs() {
-  $$('#page-achievement .res-tab').forEach(b => {
-    const t = b.dataset.ach || 'all';
-    b.classList.toggle('active', t === achTab);
-  });
-}
-
-// ---------------- 数据 ----------------
+// ---------------- 数据 ---------------- */
 
 // 拉一次本地成就清单。并发调用共用同一个 Promise; 失败只提示、保留旧数据。
 async function refreshAchievements() {
@@ -109,18 +88,18 @@ function achNeedsFetch() {
   return !achLoaded || (Date.now() - achRefreshedAt >= ACH_REFRESH_GAP);
 }
 
-// ---------------- 渲染 ----------------
+// ---------------- 渲染 ---------------- */
 
 function renderAchAll() {
-  renderAchCounts();
-  syncAchTabs();
+  renderAchSummary();
   renderAchList();
+  // 总览里的成就总数依赖这份清单, 数据变化后同步刷新一次
+  if (typeof renderPlayerOverview === 'function') renderPlayerOverview();
 }
 
-// 当前分区 → 稀有度筛选 → 搜索 → 按稀有度排列
+// 搜索 → 按稀有度排列
 function achVisibleItems() {
-  let items = achTabItems(achTab);
-  if (achRarity) items = items.filter(it => achRarityKey(it) === achRarity);
+  let items = achItems.slice();
   if (achSearch) {
     const kw = achSearch.toLowerCase();
     items = items.filter(it =>
@@ -143,12 +122,8 @@ function renderAchList() {
   if (achPage > totalPages) achPage = totalPages;
   const pageItems = items.slice((achPage - 1) * ACH_PAGE_SIZE, achPage * ACH_PAGE_SIZE);
   if (!pageItems.length) {
-    let empty;
-    if (achSearch || achRarity) empty = '没有匹配的成就';
-    else if (achTab === 'done') empty = '还没有已完成的成就';
-    else if (achTab === 'todo') empty = '全部成就都已完成';
-    else empty = '还没有成就数据';
-    list.innerHTML = '<div class="res-empty">' + esc(empty) + '</div>';
+    list.innerHTML = '<div class="res-empty">' +
+      esc(achSearch ? '没有匹配的成就' : '还没有成就数据') + '</div>';
   } else {
     pageItems.forEach((item, i) => {
       const card = buildAchCard(item);
@@ -158,7 +133,6 @@ function renderAchList() {
     });
   }
   renderAchPagination($('#ach-pagination'), items.length, totalPages);
-  syncAchFilterButton();
 }
 
 function renderAchPagination(pagination, totalItems, totalPages) {
@@ -207,24 +181,23 @@ function buildAchCard(item) {
 
 // 页面级加载态: 清空列表 + 转圈 (与资源管理页一致, 避免旧列表先闪一下)
 function setAchLoading(on) {
-  const card = $('#page-achievement .card');
-  if (!card) return;
+  const pane = $('#player-pane-achievements');
+  if (!pane) return;
   if (on) {
     const list = $('#ach-list');
     const pg = $('#ach-pagination');
     if (list) list.innerHTML = '';
     if (pg) pg.innerHTML = '';
-    showFrameLoading(card);
+    showFrameLoading(pane);
   } else {
-    hideFrameLoading(card);
+    hideFrameLoading(pane);
   }
 }
 
-// ---------------- 入口 / 刷新时机 ----------------
+// ---------------- 入口 / 刷新时机 ---------------- */
 
 // 切入本页: 每次都重新读一遍本地记录 (完成状态可能刚在别处变化)
 function enterAchievementPage() {
-  syncAchTabs();
   if (!achNeedsFetch()) { renderAchAll(); return; }
   setAchLoading(true);
   Promise.resolve(refreshAchievements()).catch(() => {}).finally(() => {
@@ -272,75 +245,9 @@ async function cloudSyncAchievements() {
   }
 }
 
-// ---------------- 稀有度筛选 ----------------
-
-// 菜单里只列当前分区里真的有的稀有度, 数量按**当前分区**统计 (与搜索无关)
-function renderAchFilterMenu() {
-  const menu = $('#ach-filter-menu');
-  if (!menu) return;
-  const tabItems = achTabItems(achTab);
-  const row = (value, label, count) =>
-    '<button class="ach-filter-item' + (achRarity === value ? ' active' : '') +
-    '" type="button" data-rarity="' + esc(value) + '">' +
-      '<span class="ach-filter-name">' + esc(label) + '</span>' +
-      '<span class="ach-filter-n">' + count + '</span>' +
-    '</button>';
-  let html = row('', '全部稀有度', tabItems.length);
-  ACH_RARITY_ORDER.forEach(r => {
-    const n = tabItems.filter(it => achRarityKey(it) === r).length;
-    if (n) html += row(r, ACH_RARITY_ZH[r] || r, n);
-  });
-  menu.innerHTML = html;
-  menu.querySelectorAll('.ach-filter-item').forEach(btn => {
-    btn.addEventListener('click', () => {
-      achRarity = btn.dataset.rarity || '';
-      achPage = 1;
-      closeAchFilterMenu();
-      renderAchAll();
-    });
-  });
-}
-
-function syncAchFilterButton() {
-  const btn = $('#ach-filter');
-  if (!btn) return;
-  btn.classList.toggle('active', !!achRarity);
-}
-
-function openAchFilterMenu() {
-  const menu = $('#ach-filter-menu');
-  if (!menu) return;
-  renderAchFilterMenu();
-  menu.hidden = false;
-}
-
-function closeAchFilterMenu() {
-  const menu = $('#ach-filter-menu');
-  if (menu) menu.hidden = true;
-}
-
-function toggleAchFilterMenu() {
-  const menu = $('#ach-filter-menu');
-  if (!menu) return;
-  if (menu.hidden) openAchFilterMenu();
-  else closeAchFilterMenu();
-}
-
-// ---------------- 事件绑定 ----------------
+// ---------------- 事件绑定 ---------------- */
 
 function bindAchievementEvents() {
-  $$('#page-achievement .res-tab').forEach(btn => {
-    btn.addEventListener('click', () => {
-      const next = btn.dataset.ach || 'all';
-      closeAchFilterMenu();
-      if (next === achTab) return;
-      achTab = next;
-      achPage = 1;
-      syncAchTabs();
-      renderAchList();          // 数据已在内存里, 换分区不必再问后端
-    });
-  });
-
   const search = $('#ach-search');
   if (search) {
     search.addEventListener('input', () => {
@@ -349,22 +256,6 @@ function bindAchievementEvents() {
       renderAchList();
     });
   }
-
-  // 稀有度筛选: 点按钮开合菜单, 点别处/Esc 关掉
-  const filterBtn = $('#ach-filter');
-  if (filterBtn) {
-    filterBtn.addEventListener('click', (e) => {
-      if (e && e.stopPropagation) e.stopPropagation();
-      toggleAchFilterMenu();
-    });
-  }
-  document.addEventListener('click', (e) => {
-    const wrap = $('#ach-filter-wrap');
-    if (wrap && e.target && !wrap.contains(e.target)) closeAchFilterMenu();
-  });
-  document.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') closeAchFilterMenu();
-  });
 
   const cloud = $('#ach-cloud-sync');
   if (cloud) cloud.addEventListener('click', cloudSyncAchievements);
@@ -375,6 +266,5 @@ function bindAchievementEvents() {
     if (!document.hidden) syncAchievementsOnFocus();
   });
 
-  renderAchCounts();
-  syncAchFilterButton();
+  renderAchSummary();
 }

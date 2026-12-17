@@ -198,6 +198,7 @@ function bindEvents() {
   });
   $$('.nav-item').forEach(b => b.addEventListener('click', () => switchPage(b.dataset.page)));
   if (typeof bindUserEvents === 'function') bindUserEvents();
+  if (typeof bindPlayerPanelEvents === 'function') bindPlayerPanelEvents();
   if (typeof bindAchievementEvents === 'function') bindAchievementEvents();
   // 主页按钮
   on('#btn-launch', 'click', onLaunch);

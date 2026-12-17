@@ -323,8 +323,9 @@ function enterUserPage() {
   // 每次进入都刷新: 昵称可能在设置页改过, 解锁列表也可能刚变化
   userPageReady = true;
   loadUserPage();
-  // 成就已并入用户页: 进入用户页时一并刷新本地完成记录
-  if (typeof enterAchievementPage === 'function') enterAchievementPage();
+  // 玩家数据面板: 进入用户页时一并刷新总览与本地成就记录
+  if (typeof enterPlayerPanel === 'function') enterPlayerPanel();
+  else if (typeof enterAchievementPage === 'function') enterAchievementPage();
 }
 
 async function syncUserFromPage() {
@@ -343,7 +344,8 @@ async function syncUserFromPage() {
     // 所以别再手动拼一遍，直接复用 loadUserPage（顺带拿到刚上报后的游玩时长与冷却状态）。
     await loadUserPage();
     if (typeof loadSkins === 'function') await loadSkins();
-    if (typeof enterAchievementPage === 'function') enterAchievementPage();
+    if (typeof enterPlayerPanel === 'function') enterPlayerPanel();
+    else if (typeof enterAchievementPage === 'function') enterAchievementPage();
     toast('用户信息已同步', 'success');
     // 本地已并集成功、但写回服务端失败: 皮肤会一直留在本地, 下次同步再补传
     if (result.push_error) toast('云端写入未完成：' + result.push_error, 'warn', 6000);
@@ -425,7 +427,8 @@ async function doUserLogin(id, closeLoginModal) {
   }
   await loadUserPage();
   if (typeof loadSkins === 'function') await loadSkins();
-  if (typeof enterAchievementPage === 'function') enterAchievementPage();
+  if (typeof enterPlayerPanel === 'function') enterPlayerPanel();
+  else if (typeof enterAchievementPage === 'function') enterAchievementPage();
   toast('已切换账号', 'success');
 }
 
