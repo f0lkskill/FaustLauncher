@@ -83,11 +83,16 @@ def main():
             ]},
         ],
     }
-    parsed = parse_full_response(placeholder, {"updated": payload})
+    parsed = parse_full_response(
+        placeholder, {"updated": payload, "public_uid": "FRIEND01"})
     resources = dict(parsed.resources)
     assert parsed.profile.level == 5 and parsed.profile.name == "loader"
     assert parsed.profile.steam_seconds == 60 and parsed.profile.achievements == ("a",)
     assert parsed.profile.game_uid == 77 and parsed.profile.exp == 1234
+    assert parsed.profile.friend_code == "FRIEND01"
+    # 后续有效响应未带好友码时保留上次已取得的值。
+    kept = parse_full_response(parsed, {"updated": payload})
+    assert kept.profile.friend_code == "FRIEND01"
     assert parsed.identities == (10101, 10601)
     assert parsed.egos == (20101, 20102)
     assert parsed.current_story_node == 9001
@@ -131,6 +136,7 @@ def main():
     legacy = asdict(old)
     legacy["profile"].pop("game_uid")
     legacy["profile"].pop("exp")
+    legacy["profile"].pop("friend_code")
     legacy.pop("current_story_node")
     legacy.pop("stamina_recover_at")
     db = sqlite3.connect(":memory:")
@@ -139,6 +145,7 @@ def main():
                ("k", json.dumps(legacy, ensure_ascii=False)))
     loaded = _cache(db, "k")
     assert loaded.profile.level is None and loaded.profile.game_uid is None
+    assert loaded.profile.friend_code is None
     assert loaded.identities is None and loaded.current_story_node is None
 
     # 启动器账号与游戏 UID 一对一绑定校验。
@@ -204,7 +211,8 @@ def main():
             def fetch(key, event):
                 calls.append(event)
                 return {"updated": json.loads(json.dumps(
-                    _payload(current["uid"], current["level"])))}
+                    _payload(current["uid"], current["level"]))),
+                    "public_uid": "FRIEND01"}
 
             managers = []
 
@@ -219,6 +227,7 @@ def main():
                 m1 = new_manager()
                 first = m1.trigger("startup").result(timeout=5)
                 assert first.profile.game_uid == 77 and first.profile.level == 5
+                assert first.profile.friend_code == "FRIEND01"
                 assert first.identities == (10101,) and first.egos == (20101,)
                 assert first.story_subchapter_id == 110
                 assert calls == ["startup"]

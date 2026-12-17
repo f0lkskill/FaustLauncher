@@ -21,7 +21,7 @@ def main():
 
     snapshot = PlayerSnapshot(
         PlayerProfile("tester", ("a", "b"), 7200, 1,
-                      level=12, game_uid=99, exp=345),
+                      level=12, game_uid=99, exp=345, friend_code="FRIEND01"),
         "2026-12-17T00:00:00+00:00",
         identities=(1, 2, 3),
         egos=(4, 5),
@@ -49,6 +49,7 @@ def main():
     assert data["available"] and data["has_game_data"]
     assert data["profile"]["level"] == 12
     assert data["profile"]["game_uid"] == 99
+    assert data["profile"]["friend_code"] == "FRIEND01"
     assert data["profile"]["achievements"] == 2
     assert data["identities"] == 3 and data["egos"] == 2
     assert data["core_resources"] == [
@@ -71,6 +72,7 @@ def main():
     legacy = PlayerSnapshot(PlayerProfile("old", (), None, 0), "t0")
     old = format_player_overview(legacy, enabled=True)
     assert old["available"] and not old["has_game_data"]
+    assert old["profile"]["friend_code"] is None
     assert old["core_resources"] == [] and old["items"] == []
     assert old["identities"] is None and old["egos"] is None
     assert old["story_progress"] is None

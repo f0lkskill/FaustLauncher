@@ -162,7 +162,7 @@ function renderPlayerOverview() {
     : (data.current_story_node !== null && data.current_story_node !== undefined
       ? ('节点 #' + data.current_story_node) : '未知');
   const infoRows = [
-    ['游戏 UID', p.game_uid !== null && p.game_uid !== undefined ? String(p.game_uid) : '未知'],
+    ['好友码', p.friend_code ? String(p.friend_code) : '未知'],
     ['主线进度', storyText],
     ['游戏时长', ovFormatDuration(p.steam_seconds)],
     ['数据更新', ovFormatDateTime(data.game_updated_at || data.captured_at)],

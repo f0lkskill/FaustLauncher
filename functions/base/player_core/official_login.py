@@ -391,7 +391,13 @@ def fetch_profile_response():
     updated = decoded.get("updated")
     if not isinstance(updated, dict):
         raise OfficialProtocolError("no_updated_block")
-    return {"updated": updated}
+    result = decoded.get("result")
+    result_profile = result.get("profile") if isinstance(result, dict) else None
+    public_uid = (result_profile.get("public_uid")
+                  if isinstance(result_profile, dict) else None)
+    public_uid = (public_uid.strip()
+                  if isinstance(public_uid, str) and public_uid.strip() else None)
+    return {"updated": updated, "public_uid": public_uid}
 
 
 def fetch_profile_once():
@@ -432,13 +438,19 @@ def fetch_profile_once():
                                                            PlayerSnapshot,
                                                            parse_full_response)
         placeholder = PlayerSnapshot(PlayerProfile("", (), None, 0), "")
-        parsed = parse_full_response(placeholder, {"updated": updated})
+        result = decoded.get("result")
+        result_profile = result.get("profile") if isinstance(result, dict) else None
+        public_uid = (result_profile.get("public_uid")
+                      if isinstance(result_profile, dict) else None)
+        parsed = parse_full_response(
+            placeholder, {"updated": updated, "public_uid": public_uid})
     except (ValueError, TypeError) as exc:
         outcome["error"] = f"parse_failed:{exc}"
         return outcome
     outcome["parsed"] = {
         "level_present": type(parsed.profile.level) is int,
         "game_uid_present": parsed.profile.game_uid is not None,
+        "friend_code_present": parsed.profile.friend_code is not None,
         "exp_present": parsed.profile.exp is not None,
         "identity_count": 0 if parsed.identities is None else len(parsed.identities),
         "ego_count": 0 if parsed.egos is None else len(parsed.egos),

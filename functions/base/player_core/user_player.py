@@ -25,6 +25,7 @@ class PlayerProfile:
     level: int | None = None
     game_uid: int | None = None
     exp: int | None = None
+    friend_code: str | None = None
 
 
 @dataclass(frozen=True)
@@ -203,11 +204,14 @@ def parse_full_response(snapshot, response):
     resources = {"stamina": number(info.get("stamina")),
                  "lunacy": items.get(2, 0), "modules": items.get(11, 0)}
     resources.update({f"item:{key}": value for key, value in items.items()})
+    friend_code = optional_str(
+        response.get("public_uid") if isinstance(response, dict) else None)
     profile = replace(
         snapshot.profile,
         level=level,
         game_uid=optional_int(info.get("uid"), 1),
         exp=optional_int(info.get("exp")),
+        friend_code=friend_code or snapshot.profile.friend_code,
     )
     story_sub, story_cleared, story_total = parse_story_progress(
         updated.get("mainChapterStateList"))
