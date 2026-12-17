@@ -7,7 +7,7 @@ import sqlite3
 import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
-from dataclasses import asdict, dataclass
+from dataclasses import asdict, dataclass, replace
 from datetime import datetime, timezone
 from pathlib import Path
 
@@ -31,10 +31,12 @@ class PlayerSnapshot:
     identities: tuple[int, ...] | None = None
     egos: tuple[int, ...] | None = None
     resources: tuple[tuple[str, int], ...] | None = None
+    game_updated_at: str | None = None
 
     def summary(self):
         return {
             "level": self.profile.level,
+            "game_updated_at": self.game_updated_at,
             "achievements": len(self.profile.achievements),
             "steam_seconds": self.profile.steam_seconds,
             "steam_accounts": self.profile.steam_accounts,
@@ -89,7 +91,38 @@ def _collect(user, previous):
     return PlayerSnapshot(profile, datetime.now(timezone.utc).isoformat(),
                           previous.identities if previous else None,
                           previous.egos if previous else None,
-                          previous.resources if previous else None)
+                          previous.resources if previous else None,
+                          previous.game_updated_at if previous else None)
+
+
+def parse_full_response(snapshot, response):
+    """仅接受完整资源视图。缺失或损坏的数据不能把旧库存清零。"""
+    def number(value, minimum=0):
+        if type(value) is not int or value < minimum:
+            raise ValueError("invalid player number")
+        return value
+
+    updated = response.get("updated") if isinstance(response, dict) else None
+    if not isinstance(updated, dict):
+        raise ValueError("missing updated")
+    info, rows = updated.get("userInfo"), updated.get("itemList")
+    if not isinstance(info, dict) or not isinstance(rows, list):
+        raise ValueError("incomplete player view")
+    level = number(info.get("level"), 1)
+    items = {}
+    for row in rows:
+        if not isinstance(row, dict):
+            raise ValueError("invalid item")
+        item = number(row.get("item_id"), 1)
+        if item in items:
+            raise ValueError("duplicate item")
+        items[item] = number(row.get("num"))
+    resources = {"stamina": number(info.get("stamina")),
+                 "lunacy": items.get(2, 0), "modules": items.get(11, 0)}
+    resources.update({f"item:{key}": value for key, value in items.items()})
+    return replace(snapshot, profile=replace(snapshot.profile, level=level),
+                   resources=tuple(sorted(resources.items())),
+                   game_updated_at=datetime.now(timezone.utc).isoformat())
 
 
 class PlayerReader:
@@ -105,7 +138,9 @@ class PlayerReader:
 
 
 class PlayerManager:
-    def __init__(self):
+    def __init__(self, *, fetch_official=None):
+        # 提供器负责校验账号绑定，仅返回该账号的官方全量响应。
+        self._fetch_official = fetch_official
         self._pool = ThreadPoolExecutor(max_workers=1, thread_name_prefix="player")
         self._lock = threading.Lock()
         self._generation = 0
@@ -139,6 +174,12 @@ class PlayerManager:
             path.parent.mkdir(parents=True, exist_ok=True)
             refresh = event != "startup" or get_settings_manager().get_setting(
                 "refresh_player_on_start") is not False
+            response = None
+            if refresh and self._fetch_official is not None:
+                try:
+                    response = self._fetch_official(key, event)
+                except Exception as exc:
+                    print(f"[Player] 官方资料获取失败: {type(exc).__name__}")
             with closing(sqlite3.connect(path)) as db, db:
                 db.execute("PRAGMA journal_mode=WAL")
                 db.execute("CREATE TABLE IF NOT EXISTS profiles "
@@ -146,6 +187,11 @@ class PlayerManager:
                 data = _cache(db, key)
                 if refresh:
                     data = _collect(user, data)
+                    if response is not None:
+                        try:
+                            data = parse_full_response(data, response)
+                        except ValueError:
+                            print("[Player] 全量资料无效，保留上次游戏数据")
                     db.execute("INSERT OR REPLACE INTO profiles VALUES (?, ?)",
                                (key, json.dumps(asdict(data))))
             with self._lock:
