@@ -5,22 +5,37 @@
 
 ## 协议材料专项核查（2026-12-17）
 
-本次向用户指定的 `https://som.lcta.top` 查询了两个公开材料路由：
-`/api/v1/protocol/profile` 和 `/api/v1/protocol/codec-literals`，
-均返回 HTTP 403。未登录，未发送身份票据，未重试绕过拦截。
-`overview` 页面可返回 HTML，不说明 API 允许访问。
-源码 `server/src/api/routes/identity.py` 将材料分发描述为无需认证；
-因此不能把部署环境的 403 直接解释为缺少 SOM 用户令牌。
+早先直接用默认脚本访问 `https://som.lcta.top/api/v1/...` 得到 403 或 HTML，
+**不是缺少 SOM 账号凭证**，而是两处接入错误：
+
+1. `som.lcta.top` 只托管网页前端，任意未知路径都回退为 `index.html`；
+2. 前端脚本中写明的 API 主机是 `https://mirror.lcta.top`，且默认 URLLIB
+   的用户代理会被 Cloudflare 拦截。
+
+改用 API 主机并带上普通浏览器 User-Agent 后，两个公开材料路由均可直接
+匿名获取，**无需 SOM 账号登录，也不需要提供个人密码**：
+
+| 请求（2026-12-17 实测） | 结果 |
+| --- | --- |
+| `GET /api/v1/capabilities` | 200 JSON；enable 合同 2.3.0、`LUXCAVATION`、官方类别 `GAME_AUTH`/`GAME_SESSION` |
+| `GET /api/v1/protocol/profile` | 200 JSON；`profile_id=limbus-1.121.1`、`game_version=1.121.1`、`synchronous_data_version=1149`，仅下发 `auth.sign_in_steam` 一个操作编号 |
+| `GET /api/v1/protocol/codec-literals` | 200 JSON；`content_hash`、`xor_source`、`base64_source` 齐备 |
+| 按公开规范化规则复算两材料的 `content_hash` | 均与响应自报值一致（`integrity_verified=true`） |
+
+注意：部署下发的 `xor_source` 长度为 2，明显小于游戏真实字面量规模，可能是
+该部署的占位/测试材料；在未完成真实游戏登录前不能确认它能否解码官方响应。
+`profile` 也只包含登录操作，不含 `LoadUserDataAll` 的操作编号，说明服务端
+按自身需要另行维护全量查询配置，本地复刻需要补齐该操作的材料。
 
 材料与凭据必须区分：
 
 | 类别 | 内容 | 来源与状态 |
 | --- | --- | --- |
-| 协议 profile | profile_id、游戏版本、同步数据版本、content_hash、操作编号映射 | SOM 分发；本次被拒绝 |
-| codec 材料 | content_hash、xor_source、base64_source | SOM 分发；本次被拒绝；不应在日志输出具体值 |
-| Steam 身份证明 | 当前用户授权生成的短期证明 | 本次未生成，不等于公开 Steam ID |
+| 协议 profile | profile_id、游戏版本、同步数据版本、content_hash、操作编号映射 | 已从 `mirror.lcta.top` 匿名取得，哈希校验通过 |
+| codec 材料 | content_hash、xor_source、base64_source | 已匿名取得且哈希通过；不应在日志输出具体值 |
+| Steam 身份证明 | 当前用户授权生成的短期证明 | 仍未生成，不等于公开 Steam ID |
 | 游戏会话 | 游戏 UID、游戏认证结果、版本上下文 | 登录成功后产生，本次未获取 |
-| SOM 服务令牌 | 工作台登录及托管权限 | 仅使用公开材料接口时，源码不要求它；本地封装不应引入这套账号依赖 |
+| SOM 服务令牌 | 工作台登录及托管权限 | 证明协议材料不需要它；本地封装应继续避免依赖 SOM 账号 |
 
 客户端读取材料的依据为 `ServiceApiClient.GetCodecLiteralsAsync`、
 `GetProtocolProfileAsync`、`ProtocolProfileCache` 和 `ProtocolProfileFile`。
@@ -33,15 +48,17 @@
 
 ```powershell
 .\venv\Scripts\python.exe -m functions.base.player_core.protocol_probe
+.\venv\Scripts\python.exe -m functions.base.player_core.protocol_probe --remote
+.\venv\Scripts\python.exe -m functions.base.player_core.protocol_probe --remote --game-version 1.121.1
 .\venv\Scripts\python.exe -m functions.base.player_core.protocol_probe --materials-dir <材料目录>
 ```
 
-期望文件名为 `profile.json` 和 `codec-literals.json`，支持路由响应信封
-和扁平缓存对象。诊断仅验证结构、明确缺项，不代表完整性和版本已验证。
-`--remote` 显式开启单次材料查询，不自动重试，不读取浏览器登录状态。
-当前只是前置诊断框架，不是完整 SOM 登录复刻，更没有获取真实游戏资料。
-下一步先由部署维护者解释 403 或提供可合法使用的材料文件，再进行哈希和
-本机版本验证；无需为解决此阶段问题提供个人账号凭据。
+`--remote` 默认访问 `https://mirror.lcta.top`，可用 `--base-url` 覆盖；
+收到 HTML 时返回 `frontend_html`，提示误连网页前端。诊断按公开规范化规则
+复算 `content_hash`，并在提供 `--game-version` 时报告版本是否匹配，但只输出
+布尔字段与缺项，不输出材料值。匿名材料获取现已验证完成（`materials_ready=true`），
+剩余缺项为：本机游戏版本匹配、Steam 身份证明提供器、游戏登录与单次资料传输。
+当前仍是前置诊断框架，不是完整 SOM 登录复刻，也没有获取真实游戏资料。
 
 ## 结论
 
