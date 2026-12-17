@@ -154,12 +154,12 @@ function ovHash(i, salt) {
 // 固定的随手叠放预设：所有资源图片保持相同大小，位置与角度错落但互不遮挡过多，
 // 数量相同的资源每次显示完全一致，从右下角向外自然铺开并保留清晰层次。
 const OV_PLATE_PRESETS = [
-  [8, 10, -12],
-  [26, 21, 14],
-  [10, 22, 12],
-  [24, 11, -16],
-  [17, 17, 18],
-  [20, 13, -6],
+  [-6, -10, -12],
+  [14, 2, 14],
+  [0, 3, 12],
+  [12, -8, -16],
+  [6, -2, 18],
+  [8, -6, -6],
 ];
 
 function ovStackPlatesHtml(src, layers) {
@@ -410,18 +410,23 @@ function renderPlayerOverview() {
     ? story.label
     : (data.current_story_node !== null && data.current_story_node !== undefined
       ? ('节点 #' + data.current_story_node) : '未知');
+  const friendCode = p.friend_code ? String(p.friend_code) : '';
   const infoRows = [
-    ['好友码', p.friend_code ? String(p.friend_code) : '未知'],
-    ['主线进度', storyText],
-    ['游戏时长', ovFormatDuration(p.steam_seconds)],
-    ['数据更新', ovFormatDateTime(data.game_updated_at || data.captured_at)],
+    ['好友码', friendCode || '未知', !!friendCode],
+    ['主线进度', storyText, false],
+    ['游戏时长', ovFormatDuration(p.steam_seconds), false],
+    ['数据更新', ovFormatDateTime(data.game_updated_at || data.captured_at), false],
   ];
   html += '<section class="ov-section">' +
     '<div class="ov-info-grid">';
   infoRows.forEach(row => {
+    const value = row[2]
+      ? '<button type="button" class="ov-friend-code" data-copy="' + esc(row[1]) +
+        '" title="点击复制好友码">' + esc(row[1]) + '</button>'
+      : '<span class="ov-info-value">' + esc(row[1]) + '</span>';
     html += '<div class="ov-info-item">' +
       '<span class="ov-info-label">' + esc(row[0]) + '</span>' +
-      '<span class="ov-info-value">' + esc(row[1]) + '</span>' +
+      value +
       '</div>';
   });
   html += '</div></section>';
@@ -536,10 +541,46 @@ function enterPlayerPanel() {
   if (typeof enterAchievementPage === 'function') enterAchievementPage();
 }
 
+async function ovCopyFriendCode(text) {
+  const value = String(text || '');
+  if (!value) return;
+  let copied = false;
+  try {
+    if (navigator.clipboard && navigator.clipboard.writeText) {
+      await navigator.clipboard.writeText(value);
+      copied = true;
+    }
+  } catch (_) { copied = false; }
+  if (!copied) {
+    try {
+      const ta = document.createElement('textarea');
+      ta.value = value;
+      ta.setAttribute('readonly', '');
+      ta.style.position = 'fixed';
+      ta.style.opacity = '0';
+      document.body.appendChild(ta);
+      ta.select();
+      copied = document.execCommand('copy');
+      ta.remove();
+    } catch (_) { copied = false; }
+  }
+  if (copied) toast('好友码已复制', 'success');
+  else toast('复制失败', 'error');
+}
+
 function bindPlayerPanelEvents() {
   $$('.player-tab').forEach(btn => {
     btn.addEventListener('click', () => switchPlayerTab(btn.dataset.playerTab || 'overview'));
   });
+  const overviewRoot = $('#player-overview');
+  if (overviewRoot && !overviewRoot.dataset.copyBound) {
+    overviewRoot.dataset.copyBound = '1';
+    overviewRoot.addEventListener('click', e => {
+      const target = e.target.closest ? e.target.closest('.ov-friend-code') : null;
+      if (!target) return;
+      ovCopyFriendCode(target.dataset.copy || '');
+    });
+  }
   window.addEventListener('focus', syncPlayerOverviewOnFocus);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) syncPlayerOverviewOnFocus();

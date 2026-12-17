@@ -2932,8 +2932,8 @@ body.user-page-active.animating .res-card {
   background: linear-gradient(160deg, rgba(var(--tint-rgb), .055), rgba(var(--tint-rgb), .015));
 }
 .ov-stat::before {
-  content: ''; position: absolute; left: 0; top: 12px; bottom: 12px;
-  width: 3px; border-radius: 0 3px 3px 0;
+  content: ''; position: absolute; left: 0; top: 0; bottom: 0;
+  width: 3px;
   background: var(--accent); opacity: .75;
 }
 .ov-tone-identity::before { background: #6aa8ff; }
@@ -2948,9 +2948,9 @@ body.user-page-active.animating .res-card {
   -webkit-mask-position: center; mask-position: center;
   -webkit-mask-size: contain; mask-size: contain;
 }
-.ov-mark-level { -webkit-mask-image: url("../assets/icon/bolt-one.svg"); mask-image: url("../assets/icon/bolt-one.svg"); }
+.ov-mark-level { -webkit-mask-image: url("../assets/icon/medal-star.svg"); mask-image: url("../assets/icon/medal-star.svg"); }
 .ov-mark-identity { -webkit-mask-image: url("../assets/icon/file-staff-one.svg"); mask-image: url("../assets/icon/file-staff-one.svg"); }
-.ov-mark-ego { -webkit-mask-image: url("../assets/icon/pic.svg"); mask-image: url("../assets/icon/pic.svg"); }
+.ov-mark-ego { -webkit-mask-image: url("../assets/icon/star-shine.svg"); mask-image: url("../assets/icon/star-shine.svg"); }
 .ov-mark-achievement { -webkit-mask-image: url("../assets/icon/trophy.svg"); mask-image: url("../assets/icon/trophy.svg"); }
 .ov-stat-label { position: relative; z-index: 1; font-size: 12px; color: var(--text-3); }
 .ov-stat-value {
@@ -3096,6 +3096,16 @@ body.user-page-active.animating .res-card {
 }
 .ov-info-label { font-size: 12px; color: var(--text-3); flex-shrink: 0; }
 .ov-info-value { font-size: 12.5px; color: var(--text); text-align: right; word-break: break-all; }
+.ov-friend-code {
+  font: inherit; font-size: 12.5px; color: var(--text);
+  background: none; border: none; padding: 0; cursor: pointer;
+  text-align: right; word-break: break-all;
+  text-decoration: underline;
+  text-decoration-color: rgba(var(--tint-rgb), .24);
+  text-underline-offset: 3px;
+  transition: color .15s, text-decoration-color .15s;
+}
+.ov-friend-code:hover { color: var(--accent); text-decoration-color: currentColor; }
 .ov-empty {
   display: flex; flex-direction: column; align-items: center; justify-content: center;
   gap: 8px; min-height: 220px; padding: 28px 16px; text-align: center;
