@@ -581,6 +581,34 @@ function bindPlayerPanelEvents() {
       ovCopyFriendCode(target.dataset.copy || '');
     });
   }
+  if (overviewRoot && !overviewRoot.dataset.tiltBound) {
+    overviewRoot.dataset.tiltBound = '1';
+    const reduceMotion = () => window.matchMedia &&
+      window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    overviewRoot.addEventListener('pointermove', e => {
+      if (e.pointerType === 'touch' || reduceMotion()) return;
+      const card = e.target.closest ? e.target.closest('.ov-stat') : null;
+      if (!card) return;
+      const rect = card.getBoundingClientRect();
+      if (!rect.width || !rect.height) return;
+      const px = Math.max(0, Math.min(1, (e.clientX - rect.left) / rect.width));
+      const py = Math.max(0, Math.min(1, (e.clientY - rect.top) / rect.height));
+      const max = 4.5;
+      card.style.setProperty('--rx', ((0.5 - py) * 2 * max).toFixed(2) + 'deg');
+      card.style.setProperty('--ry', ((px - 0.5) * 2 * max).toFixed(2) + 'deg');
+      card.classList.add('is-tilting');
+    });
+    const clearTilt = e => {
+      const card = e.target.closest ? e.target.closest('.ov-stat') : null;
+      if (!card) return;
+      if (e.relatedTarget && card.contains(e.relatedTarget)) return;
+      card.classList.remove('is-tilting');
+      card.style.removeProperty('--rx');
+      card.style.removeProperty('--ry');
+    };
+    overviewRoot.addEventListener('pointerout', clearTilt);
+    overviewRoot.addEventListener('pointercancel', clearTilt);
+  }
   window.addEventListener('focus', syncPlayerOverviewOnFocus);
   document.addEventListener('visibilitychange', () => {
     if (!document.hidden) syncPlayerOverviewOnFocus();

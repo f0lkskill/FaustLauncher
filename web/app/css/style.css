@@ -2930,6 +2930,20 @@ body.user-page-active.animating .res-card {
   padding: 15px 16px 15px 19px; border-radius: 12px;
   border: 1px solid rgba(var(--tint-rgb), .10);
   background: linear-gradient(160deg, rgba(var(--tint-rgb), .055), rgba(var(--tint-rgb), .015));
+  transform-style: preserve-3d;
+  transition: transform .3s cubic-bezier(.2, .7, .3, 1),
+    border-color .25s, box-shadow .25s;
+  will-change: transform;
+}
+.ov-stat.is-tilting {
+  transform: perspective(720px)
+    rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateY(-1px);
+  border-color: rgba(var(--accent-rgb), .32);
+  box-shadow: 0 10px 24px rgba(0, 0, 0, .22);
+  transition: transform .08s linear, border-color .25s, box-shadow .25s;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ov-stat, .ov-stat.is-tilting { transition: none; transform: none; }
 }
 .ov-stat::before {
   content: ''; position: absolute; left: 0; top: 0; bottom: 0;
