@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>FaustLauncher 浮士德启动器</title>
-<link rel="stylesheet" href="css/style.css?v=237">
+<link rel="stylesheet" href="css/style.css?v=238">
 </head>
 <body>
 <div id="titlebar">
@@ -261,11 +261,12 @@
           <!-- 操作冷却提示 (改名 1 小时 / 登录 12 小时, 由 renderRestrictions 填充) -->
           <div class="user-limit-note" id="user-limit-note" hidden></div>
         </div>
-        <!-- 玩家数据面板: 居中选项卡切换「总览 / 成就」 -->
+        <!-- 玩家数据面板: 居中选项卡切换「总览 / 仓库 / 成就」 -->
         <section id="page-player" class="user-player">
           <div class="card player-card">
             <div class="player-tabs" role="tablist" aria-label="玩家数据">
               <button class="player-tab active" type="button" role="tab" data-player-tab="overview">总览</button>
+              <button class="player-tab" type="button" role="tab" data-player-tab="warehouse">仓库</button>
               <button class="player-tab" type="button" role="tab" data-player-tab="achievements">成就</button>
             </div>
             <div id="player-pane-overview" class="player-pane active">
@@ -273,17 +274,12 @@
                 <div class="ov-empty">正在读取玩家数据...</div>
               </div>
             </div>
-            <div id="player-pane-achievements" class="player-pane">
-              <div class="player-ach-bar">
-                <div class="ach-summary" id="ach-summary"></div>
-                <div class="res-search-wrap">
-                  <svg class="ico res-search-ico" data-icon="search.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg>
-                  <input class="res-search" id="ach-search" type="text" placeholder="搜索成就...">
-                </div>
-                <div class="res-actions">
-                  <button class="btn btn-ghost btn-icon" id="ach-cloud-sync" data-tip="云端同步刷新"><svg class="ico" data-icon="refresh.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg></button>
-                </div>
+            <div id="player-pane-warehouse" class="player-pane">
+              <div id="player-warehouse" class="player-overview">
+                <div class="ov-empty">正在读取玩家数据...</div>
               </div>
+            </div>
+            <div id="player-pane-achievements" class="player-pane">
               <div id="page-achievement" class="user-achievement">
                 <div id="ach-list" class="res-list"></div>
                 <div id="ach-pagination" class="res-pagination"></div>
@@ -381,9 +377,9 @@
 <script src="js/features/skins.js?v=180"></script>
 <script src="js/features/user.js?v=175"></script>
 <!-- 玩家数据总览 (官方快照只读展示) -->
-<script src="js/features/player_overview.js?v=1"></script>
+<script src="js/features/player_overview.js?v=2"></script>
 <!-- 成就页 (本地完成记录, 云端后续接入) -->
-<script src="js/features/achievements.js?v=180"></script>
+<script src="js/features/achievements.js?v=181"></script>
 <!-- 入口: 启动流程 + 对外插件 API (必须最后) -->
 <script src="js/app.js?v=183"></script>
 <script>

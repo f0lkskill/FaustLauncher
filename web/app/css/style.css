@@ -2901,8 +2901,7 @@ body.user-page-active.animating .res-card {
 #page-user .user-player > .player-card { padding: 6px 8px 10px; }
 .player-tabs {
   display: flex; align-items: center; justify-content: center; gap: 8px;
-  padding: 4px 8px 10px;
-  border-bottom: 1px solid rgba(var(--tint-rgb), .07);
+  padding: 4px 8px 8px;
 }
 .player-tab {
   font-family: var(--font); font-size: 13px; cursor: pointer;
@@ -2918,16 +2917,6 @@ body.user-page-active.animating .res-card {
 }
 .player-pane { position: relative; display: none; }
 .player-pane.active { display: block; animation: pageIn .22s ease; }
-.player-ach-bar {
-  display: flex; align-items: center; gap: 8px; flex-wrap: wrap;
-  padding: 6px 8px 2px;
-}
-.ach-summary { font-size: 12px; color: var(--text-3); padding-left: 4px; white-space: nowrap; }
-.player-ach-bar .res-search-wrap {
-  margin-left: auto; margin-right: 0; flex: 0 1 220px; max-width: 220px;
-}
-#page-user .player-ach-bar .btn-icon { padding: 7px 10px; }
-#page-user .res-search { padding: 6px 11px 6px 31px; font-size: 12.5px; }
 
 /* ---------- 总览: 统计卡 / 资源 / 道具 / 进度 ---------- */
 .player-overview {
@@ -3017,6 +3006,9 @@ body.user-page-active.animating .res-card {
   padding: 18px 12px; border-radius: 10px; text-align: center;
   border: 1px dashed rgba(var(--tint-rgb), .12);
   color: var(--text-3); font-size: 12.5px;
+}
+.ov-wh-meta {
+  font-size: 12px; color: var(--text-3); padding: 0 4px;
 }
 @media (max-width: 720px) {
   .ov-stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
