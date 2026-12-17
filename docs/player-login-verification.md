@@ -17,22 +17,47 @@
 登录响应 `result` 字段：`accountInfo`、`presenceToken`、`userAuth`、`walletCurrency`。
 本次没有输出、保存其中任何具体值。
 
+## 已完成：登录 → 单次 `/api/LoadUserDataAll`
+
+使用本机项目目录已有的 `dump.cs` 与当前 `GameAssembly.dll`，静态解析各
+`ReqPacket_*/ResPacket_*` 的 `get_PacketId()` 混淆方法（数学幂 + 随机算术尾巴）：
+
+- 实现：`functions/base/player_core/dump_packet_ids.py`（离线、无网络、不启动游戏）。
+- 当前构建解析值：`SignInAsSteam` = 373 / 3579615（与下发协议材料一致），
+  `LoadUserDataAll` = 88954 / 2060667。
+- 登录后携带 `userAuth {uid, dbid:0, authCode, version, synchronousDataVersion}`
+  单次请求 `/api/LoadUserDataAll`，参数为空对象。
+- 2026-12-17 实测：HTTP 200，`state=ok`，`packetId` 匹配，响应含 `updated`。
+
+`updated` 实测共有 24 个顶层字段：`announcer`、`battlePass`、`chanceList`、
+`danteAbilityList`、`egoList`、`eventRewardStateList`、`formationList`、
+`formationOrders`、`gachaList`、`isInitialized`、`isResetMirrorDungeon`、
+`isUpdateUserBanner`、`itemList`、`lobbyCG`、`mailList`、`mainChapterStateList`、
+`membershipList`、`missionList`、`personalityList`、`personalitySkinList`、
+`userBgmList`、`userInfo`、`userUISkinList`、`userUnlockCodeList`。
+
+- `userInfo` 字段：`uid`、`level`、`exp`、`stamina`、`first_login_today`、
+  `last_stamina_recover`、`current_storybattle_nodeid`。
+- `itemList` 实测 43 行；现有白名单解析 `parse_full_response` 成功得到等级、
+  体力、狂气（item 2）与模块（item 11）。
+
 ## 命令
 
 ```powershell
 .\venv\Scripts\python.exe -m functions.base.player_core.steam_ticket
 .\venv\Scripts\python.exe -m functions.base.player_core.official_login
+.\venv\Scripts\python.exe -m functions.base.player_core.dump_packet_ids --ops SignInAsSteam LoadUserDataAll
+.\venv\Scripts\python.exe tests\check_official_login_codec.py
+.\venv\Scripts\python.exe tests\check_player_fetch_chain.py
 ```
 
-两条命令都只输出脱敏摘要。`official_login` 在游戏运行期间会拒绝执行，避免顶掉游戏会话。
-第一版只发送一次请求，不重试、不轮换票据。
+`official_login` 执行完整链路（取票 → 登录 → 单次全量资料），只输出脱敏摘要，
+不输出玩家具体数值或原始载荷；游戏运行期间会拒绝执行，避免顶掉游戏会话。
+第一版每个环节只发送一次请求，不重试、不轮换票据。
 
 ## 当前缺口
 
-1. 登录成功只解决身份。要读取玩家资料还需要 `/api/LoadUserDataAll` 的请求/响应
-   packetId；部署下发的客户端 profile 只包含登录操作，不包含该端点。
-   该值随游戏构建变化，需要从本机游戏二进制静态提取（IL2CPP 方法反混淆解析）
-   或提供对应版本的完整协议 profile 文件。
-2. 登录响应中的会话是否会影响正在运行的游戏，尚未验证（按约定暂不处理）。
-3. 取得资料后的白名单模型、SQLite 快照与上传仍未接入真实数据；
-   `PlayerCore` 目前只保留此前的最小验证字段。
+1. 登录响应中的会话是否会影响正在运行的游戏，尚未验证（按约定暂不处理）。
+2. `updated` 中的人格/EGO/成就/游戏时长等尚未全部并入白名单快照模型；
+   下一步按实测字段扩展 `PlayerSnapshot` 解析与 SQLite 快照，暂不上传服务器。
+3. 全局“云端”设置页与初始化调试输出尚未接入。
