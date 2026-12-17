@@ -214,6 +214,8 @@ class FaustLauncherUI:
         
     def initialize_pages(self):
         """initializepages相关处理。"""
+        from functions.base.player_core.user_system import get_player_manager
+        get_player_manager().trigger("startup")
         self.addon_menu_items = []
         self.core.addon_manager = AddonManager([], app=self)
         self.core.addon_manager.run_all_addon()

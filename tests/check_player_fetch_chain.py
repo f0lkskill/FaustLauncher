@@ -128,6 +128,103 @@ def main():
     loaded = _cache(db, "k")
     assert loaded.profile.level is None and loaded.profile.game_uid is None
     assert loaded.identities is None and loaded.current_story_node is None
+
+    # 启动器账号与游戏 UID 一对一绑定校验。
+    from functions.base.player_core.user_player import (
+        PlayerManager, _check_binding)
+    db2 = sqlite3.connect(":memory:")
+    assert _check_binding(db2, "a", 77)
+    assert _check_binding(db2, "a", 77)
+    assert not _check_binding(db2, "a", 78)
+    assert not _check_binding(db2, "b", 77)
+    assert _check_binding(db2, "b", 99)
+
+    # 完整提供器接入 PlayerManager：游戏运行中拒绝执行。
+    from functions.base.player_core import official_login
+    from functions.extension.addon import addon_host
+    saved_running = addon_host.game_running
+    addon_host.game_running = lambda: True
+    try:
+        try:
+            official_login.fetch_profile_response()
+        except OfficialProtocolError as exc:
+            assert str(exc) == "game_running_skipped"
+        else:
+            raise AssertionError("official fetch accepted while game running")
+    finally:
+        addon_host.game_running = saved_running
+
+    # PlayerManager 接入模拟提供器：首次绑定、冲突保留旧快照、失败保留旧值。
+    import tempfile
+    from functions.base.player_core import user_player as up
+    saved = (up.get_settings_manager, up.steam_playtime.read_playtime,
+             up.user_system.load_user, up.user_system.user_dir)
+
+    class _Settings:
+        def get_setting(self, key):
+            return {"enable_local_player": True,
+                    "refresh_player_on_start": True,
+                    "user_name": "tester"}.get(key)
+
+    def _payload(uid, level):
+        return {"userInfo": {"uid": uid, "level": level, "exp": level * 10,
+                             "stamina": 12},
+                "itemList": [{"item_id": 2, "num": 3}, {"item_id": 11, "num": 4}],
+                "personalityList": [{"personality_id": 10101}],
+                "egoList": [{"ego_id": 20101}]}
+
+    with tempfile.TemporaryDirectory() as tmp:
+        up.get_settings_manager = lambda: _Settings()
+        up.steam_playtime.read_playtime = lambda: {"ok": False, "error": "offline"}
+        up.user_system.load_user = lambda: {
+            "user_id": {"value": "FL-TEST"},
+            "completed_achievements": {"value": ["ach"]}}
+        up.user_system.user_dir = lambda: tmp
+        try:
+            calls = []
+            current = {"uid": 77, "level": 5}
+
+            def fetch(key, event):
+                calls.append(event)
+                return {"updated": json.loads(json.dumps(
+                    _payload(current["uid"], current["level"])))}
+
+            manager = PlayerManager(fetch_official=fetch,
+                                    game_running=lambda: False)
+            try:
+                first = manager.trigger("startup").result(timeout=5)
+                assert first.profile.game_uid == 77 and first.profile.level == 5
+                assert first.identities == (10101,) and first.egos == (20101,)
+                assert calls == ["startup"]
+                # 切换到其他人格/游戏账号：绑定冲突，保留旧数据。
+                current.update(uid=88, level=9)
+                manager.trigger("game_start")
+                second = manager.trigger("game_exit").result(timeout=5)
+                assert calls == ["startup", "game_exit"]
+                assert second.profile.game_uid == 77 and second.profile.level == 5
+
+                def broken(key, event):
+                    raise OfficialProtocolError("transport_failed")
+
+                manager._fetch_official = broken
+                third = manager.trigger("account").result(timeout=5)
+                assert third.profile.game_uid == 77 and third.profile.level == 5
+
+                # 游戏运行中启动器初始化只读缓存，不调用提供器。
+                calls.clear()
+                locked = PlayerManager(fetch_official=fetch,
+                                       game_running=lambda: True)
+                try:
+                    cached = locked.trigger("startup").result(timeout=5)
+                    assert calls == []
+                    assert cached.profile.game_uid == 77
+                finally:
+                    locked._pool.shutdown(wait=True)
+            finally:
+                manager._pool.shutdown(wait=True)
+        finally:
+            (up.get_settings_manager, up.steam_playtime.read_playtime,
+             up.user_system.load_user, up.user_system.user_dir) = saved
     print("Passed player fetch chain checks")
 
 

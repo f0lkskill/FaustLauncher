@@ -357,6 +357,43 @@ def _summarize_updated(updated):
     return summary
 
 
+def _load_user_data(session):
+    """在已登录会话上单次读取全量玩家资料，并立即清除会话凭据。"""
+    request_id, response_id = _load_user_data_packet_ids()
+    try:
+        decoded, status, error = _authenticated_request(
+            session, LOAD_USER_DATA_PATH, {}, request_id, response_id)
+    finally:
+        session.auth_code = ""
+        session.uid = 0
+    return decoded, status, error, response_id
+
+
+def fetch_profile_response():
+    """取票 -> 登录 -> 单次 LoadUserDataAll，返回供解析的完整响应。
+
+    只返回含 ``updated`` 的字典；任一步失败抛出 ``OfficialProtocolError``，
+    错误信息只含稳定原因码，不包含凭据或原始响应。
+    """
+    from functions.extension.addon.addon_host import game_running
+
+    if game_running():
+        raise OfficialProtocolError("game_running_skipped")
+    materials = fetch_materials()
+    summary, session = _sign_in(materials)
+    if session is None:
+        raise OfficialProtocolError(summary.get("error") or "sign_in_failed")
+    decoded, status, error, response_id = _load_user_data(session)
+    if error is not None:
+        raise OfficialProtocolError(error)
+    if not isinstance(decoded, dict):
+        raise OfficialProtocolError("response_unreadable")
+    updated = decoded.get("updated")
+    if not isinstance(updated, dict):
+        raise OfficialProtocolError("no_updated_block")
+    return {"updated": updated}
+
+
 def fetch_profile_once():
     """取票 -> 登录 -> 单次 LoadUserDataAll，返回脱敏摘要与白名单解析结果。"""
     from functions.extension.addon.addon_host import game_running
@@ -368,13 +405,7 @@ def fetch_profile_once():
     if session is None:
         return {"ok": False, "stage": "sign_in", "sign_in": summary}
 
-    try:
-        request_id, response_id = _load_user_data_packet_ids()
-        decoded, status, error = _authenticated_request(
-            session, LOAD_USER_DATA_PATH, {}, request_id, response_id)
-    finally:
-        session.auth_code = ""
-        session.uid = 0
+    decoded, status, error, response_id = _load_user_data(session)
 
     outcome = {
         "ok": False,

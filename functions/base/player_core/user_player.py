@@ -198,9 +198,33 @@ def _running():
     return game_running()
 
 
+def _official_fetch(account_key, event):
+    """官方提供器：每次事件只做一轮取票、登录和全量读取，失败直接抛出。"""
+    from functions.base.player_core import official_login
+    return official_login.fetch_profile_response()
+
+
+def _check_binding(db, account_key, game_uid):
+    """校验启动器账号与游戏 UID 的一对一绑定，首次见到时写入。"""
+    if game_uid is None:
+        return True
+    db.execute("CREATE TABLE IF NOT EXISTS bindings "
+               "(account TEXT PRIMARY KEY, game_uid INTEGER NOT NULL UNIQUE)")
+    row = db.execute("SELECT game_uid FROM bindings WHERE account=?",
+                     (account_key,)).fetchone()
+    if row is not None:
+        return row[0] == game_uid
+    other = db.execute("SELECT account FROM bindings WHERE game_uid=?",
+                       (game_uid,)).fetchone()
+    if other is not None:
+        return False
+    db.execute("INSERT INTO bindings VALUES (?, ?)", (account_key, game_uid))
+    return True
+
+
 class PlayerManager:
     def __init__(self, *, fetch_official=None, game_running=_running):
-        # 提供器负责校验账号绑定，仅返回该账号的官方全量响应。
+        # 提供器只返回官方全量响应；账号绑定在落库前统一校验。
         self._fetch_official = fetch_official
         self._game_running = game_running
         self._playing = False
@@ -226,6 +250,7 @@ class PlayerManager:
                 if self._started:
                     return None
                 self._started = True
+                print("[Player] 启动器初始化：触发玩家数据刷新")
             if event == "game_start":
                 self._playing = True
                 self._cycle += 1
@@ -278,9 +303,16 @@ class PlayerManager:
                     data = _collect(user, data)
                     if response is not None:
                         try:
-                            data = parse_full_response(data, response)
+                            candidate = parse_full_response(data, response)
                         except ValueError:
                             print("[Player] 全量资料无效，保留上次游戏数据")
+                        else:
+                            if _check_binding(db, key,
+                                              candidate.profile.game_uid):
+                                data = candidate
+                            else:
+                                print("[Player] 游戏账号与启动器账号绑定不一致，"
+                                      "保留上次游戏数据")
                     db.execute("INSERT OR REPLACE INTO profiles VALUES (?, ?)",
                                (key, json.dumps(asdict(data))))
             with self._lock:
@@ -295,4 +327,4 @@ class PlayerManager:
             return None
 
 
-manager = PlayerManager()
+manager = PlayerManager(fetch_official=_official_fetch)
