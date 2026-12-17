@@ -311,6 +311,11 @@ class _AddonModuleImporter:
 
 
 class AddonManager:
+    @property
+    def player(self):
+        from functions.base.user_system import get_player_manager
+        return get_player_manager().reader
+
 
     """插件管理器。"""
     def __init__(self, menu_items=None, app=None) -> None:

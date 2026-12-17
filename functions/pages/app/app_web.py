@@ -5388,11 +5388,15 @@ def _start_game_state_watcher(window_ref):
                     print("[Game] 已建立进程状态基线")
                 else:
                     changed = _update_game_state(alive, busy)
+                    if alive != previous_alive:
+                        from functions.base.user_system import get_player_manager
+                        get_player_manager().trigger("game_start" if alive else "game_exit")
                     if changed:
                         print(f"[Game] 状态跳变: game_alive={bool(alive)} "
                               f"game_busy={bool(busy)}")
                     if (changed or time.time() - last_push > 10) and _push(win):
                         last_push = time.time()
+                previous_alive = alive
             time.sleep(2)
 
     threading.Thread(target=_run, daemon=True).start()
@@ -5609,6 +5613,8 @@ def run_web_ui(debug: bool = False):
     except Exception:  # noqa: BLE001
         pass
 
+    from functions.base.user_system import get_player_manager
+    get_player_manager().trigger("startup")
     core.addon_manager = AddonManager([], app=type("WebAppShim", (), {"core": core})())
     _ADDON_HANDOFF["manager"] = core.addon_manager # type: ignore
     try:

@@ -603,6 +603,7 @@ def login_user(user_id: str, settings_manager=None) -> dict:
 
         print("[User] 登录成功" + ("（管理员）" if data.get("is_admin") else ""))
         mark_logged_in()
+        get_player_manager().trigger("account")
         return {"ok": True, "user": local, "cloud": data}
 
 def playtime_text(seconds: int) -> str:
@@ -668,6 +669,12 @@ def completed_achievements() -> list[str]:
     """completedachievements相关处理。"""
     done = _value(load_user(), "completed_achievements", [])
     return [str(x) for x in done] if isinstance(done, list) else []
+
+
+def get_player_manager():
+    """本地玩家库，不进入用户资料的网络序列化流程。"""
+    from functions.base.user_player import manager
+    return manager
 
 _PLUGIN_ACH_FILE_NAME = "plugin_achievements.json"
 

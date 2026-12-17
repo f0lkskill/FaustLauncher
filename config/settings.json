@@ -405,13 +405,29 @@
         "description": "快捷方式与实用工具页面的展示方式，切换后需重启生效",
         "page": "其它"
     },
+    "enable_local_player": {
+        "name": "启用本地玩家数据功能",
+        "type": "boolean",
+        "default": true,
+        "value": true,
+        "description": "在本机读取并缓存玩家资料，不上传玩家快照。",
+        "page": "云端"
+    },
+    "refresh_player_on_start": {
+        "name": "启动器初始化时刷新玩家数据",
+        "type": "boolean",
+        "default": true,
+        "value": true,
+        "description": "关闭后启动时仅读取已有缓存。",
+        "page": "云端"
+    },
     "enable_achievement_hook": {
         "name": "启用成就监测与战斗观测",
         "type": "boolean",
         "default": true,
         "value": true,
         "description": "是否开启成就监测功能，（只进行游戏数据读取）以解锁战斗类成就。",
-        "page": "成就"
+        "page": "云端"
     },
     "achievement_log_verbose": {
         "name": "成就日志记录全部战斗事件",
@@ -419,7 +435,7 @@
         "default": false,
         "value": false,
         "description": "成就监控是否输出更详细的日志内容。",
-        "page": "成就"
+        "page": "云端"
     },
     "ui_mode": {
         "name": "界面模式",
