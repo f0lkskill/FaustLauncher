@@ -38,6 +38,10 @@ class PlayerSnapshot:
     game_updated_at: str | None = None
     current_story_node: int | None = None
     stamina_recover_at: str | None = None
+    # 主线进度取自 mainChapterStateList，current_story_node 只是当前战斗节点。
+    story_subchapter_id: int | None = None
+    story_cleared_nodes: int | None = None
+    story_total_nodes: int | None = None
 
     def summary(self):
         resources = dict(self.resources) if self.resources is not None else {}
@@ -108,6 +112,49 @@ def _collect(user, previous):
     return PlayerSnapshot(profile, datetime.now(timezone.utc).isoformat())
 
 
+def parse_story_progress(chapters):
+    """从 mainChapterStateList 取最近有通关记录的主线章节（100 段）。"""
+    if not isinstance(chapters, list):
+        return None, None, None
+    best = None
+    for chapter in chapters:
+        if not isinstance(chapter, dict):
+            continue
+        subs = chapter.get("subcss")
+        if not isinstance(subs, list):
+            continue
+        for sub in subs:
+            if not isinstance(sub, dict):
+                continue
+            sub_id = sub.get("id")
+            if type(sub_id) is not int or not (100 <= sub_id < 200):
+                continue
+            nodes = sub.get("nss")
+            if not isinstance(nodes, list):
+                continue
+            total = 0
+            cleared = 0
+            for node in nodes:
+                if not isinstance(node, dict):
+                    continue
+                node_id = node.get("id")
+                if type(node_id) is not int or node_id <= 0:
+                    continue
+                ct = node.get("ct")
+                if ct == 3:  # NOTEXIST
+                    continue
+                total += 1
+                if ct in (1, 2):  # CLEAR / EXCLEAR
+                    cleared += 1
+            if cleared <= 0:
+                continue
+            if best is None or sub_id > best[0]:
+                best = (sub_id, cleared, total)
+    if best is None:
+        return None, None, None
+    return best
+
+
 def parse_full_response(snapshot, response):
     """仅接受完整资源视图。缺失或损坏的数据不能把旧库存清零。"""
     def number(value, minimum=0):
@@ -162,6 +209,8 @@ def parse_full_response(snapshot, response):
         game_uid=optional_int(info.get("uid"), 1),
         exp=optional_int(info.get("exp")),
     )
+    story_sub, story_cleared, story_total = parse_story_progress(
+        updated.get("mainChapterStateList"))
     return replace(
         snapshot,
         profile=profile,
@@ -171,6 +220,9 @@ def parse_full_response(snapshot, response):
         current_story_node=optional_int(info.get("current_storybattle_nodeid")),
         stamina_recover_at=optional_str(info.get("last_stamina_recover")),
         game_updated_at=datetime.now(timezone.utc).isoformat(),
+        story_subchapter_id=story_sub,
+        story_cleared_nodes=story_cleared,
+        story_total_nodes=story_total,
     )
 
 
@@ -222,6 +274,26 @@ def _check_binding(db, account_key, game_uid):
     return True
 
 
+def _ensure_state(db):
+    db.execute("CREATE TABLE IF NOT EXISTS states "
+               "(account TEXT PRIMARY KEY, dirty INTEGER NOT NULL DEFAULT 1)")
+
+
+def _dirty(db, account_key):
+    """未记录过的账号视为尚未获取，需要刷新。"""
+    _ensure_state(db)
+    row = db.execute("SELECT dirty FROM states WHERE account=?",
+                     (account_key,)).fetchone()
+    return True if row is None else bool(row[0])
+
+
+def _set_dirty(db, account_key, dirty):
+    _ensure_state(db)
+    db.execute("INSERT INTO states VALUES (?, ?) "
+               "ON CONFLICT(account) DO UPDATE SET dirty=excluded.dirty",
+               (account_key, 1 if dirty else 0))
+
+
 class PlayerManager:
     def __init__(self, *, fetch_official=None, game_running=_running):
         # 提供器只返回官方全量响应；账号绑定在落库前统一校验。
@@ -250,14 +322,17 @@ class PlayerManager:
                 if self._started:
                     return None
                 self._started = True
-                print("[Player] 启动器初始化：触发玩家数据刷新")
+                print("[Player] 启动器初始化：检查玩家数据刷新标签")
             if event == "game_start":
                 self._playing = True
                 self._cycle += 1
-                return None
+                enabled = _enabled()
+                task = None
+                if enabled:
+                    task = self._pool.submit(self._mark_dirty)
+                return task
             if event == "game_exit":
-                if not self._playing:
-                    return None
+                # 游戏退出必定刷新一次，即使启动器没有观察到启动事件。
                 self._playing = False
             cycle = self._cycle
             if event == "account":
@@ -269,6 +344,21 @@ class PlayerManager:
             return None
         return self._pool.submit(self._refresh, event, generation, cycle)
 
+    def _mark_dirty(self):
+        """游戏启动即标记待刷新；即使启动器在游戏退出前关闭也不会漏刷。"""
+        try:
+            user = user_system.load_user()
+            key = _account(user)
+            path = Path(user_system.user_dir()) / "player.db"
+            path.parent.mkdir(parents=True, exist_ok=True)
+            with closing(sqlite3.connect(path)) as db, db:
+                db.execute("PRAGMA journal_mode=WAL")
+                _set_dirty(db, key, True)
+            print("[Player] 游戏启动：已标记玩家数据待刷新")
+        except Exception as exc:
+            print(f"[Player] 写入刷新标签失败: {type(exc).__name__}")
+        return None
+
     def _refresh(self, event, generation, cycle):
         try:
             with self._lock:
@@ -278,48 +368,69 @@ class PlayerManager:
             key = _account(user)
             path = Path(user_system.user_dir()) / "player.db"
             path.parent.mkdir(parents=True, exist_ok=True)
-            refresh = event != "startup" or get_settings_manager().get_setting(
-                "refresh_player_on_start") is not False
-            response = None
-            if refresh or event == "startup":
-                running = self._game_running()
-                with self._lock:
-                    if generation != self._generation or cycle != self._cycle:
-                        return None
-                    if event == "startup" and running:
-                        self._playing = True
-                    refresh = refresh and not (running or self._playing)
-            if refresh and self._fetch_official is not None:
-                try:
-                    response = self._fetch_official(key, event)
-                except Exception as exc:
-                    print(f"[Player] 官方资料获取失败: {type(exc).__name__}")
             with closing(sqlite3.connect(path)) as db, db:
                 db.execute("PRAGMA journal_mode=WAL")
                 db.execute("CREATE TABLE IF NOT EXISTS profiles "
                            "(account TEXT PRIMARY KEY, payload TEXT NOT NULL)")
+                dirty = _dirty(db, key)
                 data = _cache(db, key)
-                if refresh:
-                    data = _collect(user, data)
-                    if response is not None:
-                        try:
-                            candidate = parse_full_response(data, response)
-                        except ValueError:
-                            print("[Player] 全量资料无效，保留上次游戏数据")
+                if event == "game_exit" and not dirty:
+                    _set_dirty(db, key, True)
+                    dirty = True
+                refresh_start = get_settings_manager().get_setting(
+                    "refresh_player_on_start") is not False
+                if event == "game_exit":
+                    want_fetch = True
+                elif event == "startup":
+                    want_fetch = dirty and refresh_start
+                else:  # account
+                    want_fetch = dirty
+                running = self._game_running()
+                with self._lock:
+                    if generation != self._generation:
+                        return None
+                    if event != "startup" and cycle != self._cycle:
+                        return None
+                    if event == "startup" and running:
+                        self._playing = True
+                    if event != "game_exit" and want_fetch and (running or self._playing):
+                        want_fetch = False
+                if event == "startup" and running:
+                    # 启动器打开时游戏正在运行：标记待刷新，等游戏退出后获取。
+                    _set_dirty(db, key, True)
+                    dirty = True
+                response = None
+                if want_fetch and self._fetch_official is not None:
+                    try:
+                        response = self._fetch_official(key, event)
+                    except Exception as exc:
+                        print(f"[Player] 官方资料获取失败: {type(exc).__name__}")
+                data = _collect(user, data)
+                accepted = False
+                if response is not None:
+                    try:
+                        candidate = parse_full_response(data, response)
+                    except ValueError:
+                        print("[Player] 全量资料无效，保留上次游戏数据")
+                    else:
+                        if _check_binding(db, key, candidate.profile.game_uid):
+                            data = candidate
+                            accepted = True
                         else:
-                            if _check_binding(db, key,
-                                              candidate.profile.game_uid):
-                                data = candidate
-                            else:
-                                print("[Player] 游戏账号与启动器账号绑定不一致，"
-                                      "保留上次游戏数据")
-                    db.execute("INSERT OR REPLACE INTO profiles VALUES (?, ?)",
-                               (key, json.dumps(asdict(data))))
+                            print("[Player] 游戏账号与启动器账号绑定不一致，"
+                                  "保留上次游戏数据")
+                if accepted:
+                    _set_dirty(db, key, False)
+                elif want_fetch:
+                    _set_dirty(db, key, True)
+                db.execute("INSERT OR REPLACE INTO profiles VALUES (?, ?)",
+                           (key, json.dumps(asdict(data))))
             with self._lock:
                 if generation != self._generation:
                     return None
                 self._snapshot = data
-            print(f"[Player] {event} {'local' if refresh else 'cache'}: "
+            mode = "official" if accepted else ("local" if not want_fetch else "cache")
+            print(f"[Player] {event} {mode}: "
                   f"{data.summary() if data else 'empty'}")
             return data
         except Exception as exc:

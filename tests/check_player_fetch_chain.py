@@ -72,6 +72,16 @@ def main():
         "personalityList": [{"personality_id": 10601, "level": 80},
                             {"personality_id": 10101, "level": 1}],
         "egoList": [{"ego_id": 20101}, {"ego_id": 20102}],
+        "mainChapterStateList": [
+            {"id": 1, "subcss": [
+                {"id": 100, "nss": [{"id": 10001, "ct": 2}]},
+                {"id": 110, "nss": [{"id": 11001, "ct": 1},
+                                    {"id": 11002, "ct": 0}]},
+            ]},
+            {"id": 91, "subcss": [
+                {"id": 9130, "nss": [{"id": 913001, "ct": 2}]},
+            ]},
+        ],
     }
     parsed = parse_full_response(placeholder, {"updated": payload})
     resources = dict(parsed.resources)
@@ -81,6 +91,8 @@ def main():
     assert parsed.identities == (10101, 10601)
     assert parsed.egos == (20101, 20102)
     assert parsed.current_story_node == 9001
+    assert parsed.story_subchapter_id == 110
+    assert parsed.story_cleared_nodes == 1 and parsed.story_total_nodes == 2
     assert parsed.stamina_recover_at == "2026-12-17T00:00:00Z"
     assert resources["stamina"] == 12
     assert resources["lunacy"] == 3 and resources["modules"] == 4
@@ -171,7 +183,12 @@ def main():
                              "stamina": 12},
                 "itemList": [{"item_id": 2, "num": 3}, {"item_id": 11, "num": 4}],
                 "personalityList": [{"personality_id": 10101}],
-                "egoList": [{"ego_id": 20101}]}
+                "egoList": [{"ego_id": 20101}],
+                "mainChapterStateList": [
+                    {"id": 1, "subcss": [
+                        {"id": 110, "nss": [{"id": 11001, "ct": 2}]},
+                    ]},
+                ]}
 
     with tempfile.TemporaryDirectory() as tmp:
         up.get_settings_manager = lambda: _Settings()
@@ -189,39 +206,88 @@ def main():
                 return {"updated": json.loads(json.dumps(
                     _payload(current["uid"], current["level"])))}
 
-            manager = PlayerManager(fetch_official=fetch,
-                                    game_running=lambda: False)
+            managers = []
+
+            def new_manager(**kwargs):
+                manager = PlayerManager(
+                    fetch_official=kwargs.pop("fetch_official", fetch),
+                    game_running=kwargs.pop("game_running", lambda: False))
+                managers.append(manager)
+                return manager
+
             try:
-                first = manager.trigger("startup").result(timeout=5)
+                m1 = new_manager()
+                first = m1.trigger("startup").result(timeout=5)
                 assert first.profile.game_uid == 77 and first.profile.level == 5
                 assert first.identities == (10101,) and first.egos == (20101,)
+                assert first.story_subchapter_id == 110
                 assert calls == ["startup"]
-                # 切换到其他人格/游戏账号：绑定冲突，保留旧数据。
+
+                # 没有玩过游戏：再次启动启动器只读缓存，不再获取。
+                m2 = new_manager()
+                cached = m2.trigger("startup").result(timeout=5)
+                assert calls == ["startup"]
+                assert cached.profile.level == 5
+
+                # 游戏启动只打待刷新标签；退出时必定获取一次。
                 current.update(uid=88, level=9)
-                manager.trigger("game_start")
-                second = manager.trigger("game_exit").result(timeout=5)
+                m3 = new_manager()
+                m3.trigger("startup").result(timeout=5)
+                assert calls == ["startup"]
+                m3.trigger("game_start").result(timeout=5)
+                second = m3.trigger("game_exit").result(timeout=5)
                 assert calls == ["startup", "game_exit"]
+                # 游戏账号与启动器账号绑定冲突：保留旧数据，标签仍待刷新。
                 assert second.profile.game_uid == 77 and second.profile.level == 5
+                m4 = new_manager()
+                retry = m4.trigger("startup").result(timeout=5)
+                assert calls == ["startup", "game_exit", "startup"]
+                assert retry.profile.game_uid == 77
 
-                def broken(key, event):
-                    raise OfficialProtocolError("transport_failed")
+                # 同一游戏账号的正常退出会写回数据并清除标签。
+                current.update(uid=77, level=7)
+                m4.trigger("game_start").result(timeout=5)
+                updated = m4.trigger("game_exit").result(timeout=5)
+                assert calls[-1] == "game_exit"
+                assert updated.profile.level == 7
+                m5 = new_manager()
+                clean = m5.trigger("startup").result(timeout=5)
+                assert calls == ["startup", "game_exit", "startup", "game_exit"]
+                assert clean.profile.level == 7
 
-                manager._fetch_official = broken
-                third = manager.trigger("account").result(timeout=5)
-                assert third.profile.game_uid == 77 and third.profile.level == 5
+                # 游戏启动后启动器被关闭（未看到退出）：下次初始化补刷。
+                m5.trigger("game_start").result(timeout=5)
+                m6 = new_manager()
+                crash = m6.trigger("startup").result(timeout=5)
+                assert calls[-1] == "startup" and crash.profile.level == 7
 
-                # 游戏运行中启动器初始化只读缓存，不调用提供器。
-                calls.clear()
-                locked = PlayerManager(fetch_official=fetch,
-                                       game_running=lambda: True)
-                try:
-                    cached = locked.trigger("startup").result(timeout=5)
-                    assert calls == []
-                    assert cached.profile.game_uid == 77
-                finally:
-                    locked._pool.shutdown(wait=True)
+                # 退出刷新失败不清标签，下次初始化继续重试。
+                m6.trigger("game_start").result(timeout=5)
+                m6._fetch_official = lambda key, event: (_ for _ in ()).throw(
+                    OfficialProtocolError("transport_failed"))
+                failed = m6.trigger("game_exit").result(timeout=5)
+                assert failed.profile.level == 7
+                m6._fetch_official = fetch
+                m7 = new_manager()
+                retried = m7.trigger("startup").result(timeout=5)
+                assert calls[-1] == "startup" and retried.profile.level == 7
+
+                # 标签已清除时，单纯切换/刷新账号不应联网。
+                before = len(calls)
+                m7.trigger("account").result(timeout=5)
+                assert len(calls) == before
+
+                # 游戏运行中启动器初始化只读缓存并保持待刷新；退出时仍获取。
+                m7.trigger("game_start").result(timeout=5)
+                locked = new_manager(game_running=lambda: True)
+                cached_running = locked.trigger("startup").result(timeout=5)
+                assert len(calls) == before
+                assert cached_running.profile.level == 7
+                locked.trigger("game_exit").result(timeout=5)
+                assert calls[-1] == "game_exit"
             finally:
-                manager._pool.shutdown(wait=True)
+                for manager in managers:
+                    manager._pool.shutdown(wait=True)
         finally:
             (up.get_settings_manager, up.steam_playtime.read_playtime,
              up.user_system.load_user, up.user_system.user_dir) = saved

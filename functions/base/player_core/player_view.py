@@ -44,7 +44,7 @@ def _load_item_names(lang_dir):
     return names
 
 
-def _item_names():
+def _lang_dir():
     try:
         from functions.base.common.path_utils import get_app_root
         root = get_app_root()
@@ -56,7 +56,60 @@ def _item_names():
         lang_name = get_translation_dir_name()
     except Exception:  # noqa: BLE001
         lang_name = "LLC_zh-CN"
-    return _load_item_names(os.path.join(root, "lang", lang_name))
+    return os.path.join(root, "lang", lang_name)
+
+
+def _item_names():
+    return _load_item_names(_lang_dir())
+
+
+@lru_cache(maxsize=8)
+def _load_stage_chapters(lang_dir):
+    """读取 StageChapterText*.json，按子章节 id 映射章节标题。"""
+    chapters = {}
+    if not lang_dir or not os.path.isdir(lang_dir):
+        return chapters
+    try:
+        filenames = sorted(name for name in os.listdir(lang_dir)
+                           if name.endswith(".json")
+                           and name.startswith("StageChapterText"))
+    except OSError:
+        return chapters
+    for filename in filenames:
+        try:
+            with open(os.path.join(lang_dir, filename), "r",
+                      encoding="utf-8") as fh:
+                data = json.load(fh)
+        except (OSError, ValueError):
+            continue
+        rows = data.get("dataList") if isinstance(data, dict) else data
+        if not isinstance(rows, list):
+            continue
+        for row in rows:
+            if not isinstance(row, dict):
+                continue
+            identifier = str(row.get("id") or "")
+            if not identifier.startswith("chapter_"):
+                continue
+            try:
+                subchapter_id = int(identifier.rsplit("_", 1)[1])
+            except (TypeError, ValueError):
+                continue
+            number = str(row.get("chapterNumber") or "").strip()
+            label = str(row.get("chapter") or "").strip()
+            title = str(row.get("chaptertitle") or "").strip()
+            if not label and number:
+                label = "章节 " + number
+            names = chapters.setdefault(subchapter_id, {})
+            if label:
+                names.setdefault("chapter", label)
+            if title:
+                names.setdefault("title", title)
+    return chapters
+
+
+def _stage_chapters():
+    return _load_stage_chapters(_lang_dir())
 
 
 def _core_resources(resources):
@@ -88,7 +141,31 @@ def _other_items(resources, item_names):
     return items
 
 
-def format_player_overview(snapshot, *, enabled=True, item_names=None):
+def _story_progress(snapshot, chapter_names):
+    subchapter_id = snapshot.story_subchapter_id
+    if subchapter_id is None:
+        return None
+    meta = (chapter_names or {}).get(subchapter_id) or {}
+    chapter = meta.get("chapter") or ""
+    title = meta.get("title") or ""
+    if chapter and title:
+        label = chapter + " · " + title
+    elif chapter:
+        label = chapter
+    elif title:
+        label = title
+    else:
+        label = "章节 #" + str(subchapter_id)
+    return {
+        "subchapter_id": subchapter_id,
+        "label": label,
+        "cleared_nodes": snapshot.story_cleared_nodes,
+        "total_nodes": snapshot.story_total_nodes,
+    }
+
+
+def format_player_overview(snapshot, *, enabled=True, item_names=None,
+                           chapter_names=None):
     """把快照格式化为前端数据；无快照时只返回可用性标记。"""
     if snapshot is None:
         return {"ok": True, "available": False, "enabled": bool(enabled)}
@@ -115,6 +192,7 @@ def format_player_overview(snapshot, *, enabled=True, item_names=None):
         "items": (_other_items(resources, item_names or {})
                   if resources is not None else []),
         "current_story_node": snapshot.current_story_node,
+        "story_progress": _story_progress(snapshot, chapter_names),
         "stamina_recover_at": snapshot.stamina_recover_at,
         "captured_at": snapshot.captured_at,
         "game_updated_at": snapshot.game_updated_at,
@@ -130,5 +208,9 @@ def get_player_overview():
         names = _item_names()
     except Exception:  # noqa: BLE001
         names = {}
+    try:
+        chapters = _stage_chapters()
+    except Exception:  # noqa: BLE001
+        chapters = {}
     return format_player_overview(snapshot, enabled=enabled,
-                                  item_names=names)
+                                  item_names=names, chapter_names=chapters)

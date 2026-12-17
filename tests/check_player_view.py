@@ -1,9 +1,12 @@
 """玩家只读视图的离线回归：不联网、不读取真实账号。"""
+import json
 import sys
+import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
-from functions.base.player_core.player_view import format_player_overview
+from functions.base.player_core.player_view import (
+    _load_item_names, _load_stage_chapters, format_player_overview)
 from functions.base.player_core.user_player import PlayerProfile, PlayerSnapshot
 
 
@@ -32,9 +35,14 @@ def main():
         game_updated_at="2026-12-17T01:00:00+00:00",
         current_story_node=1234,
         stamina_recover_at="2026-12-17T02:00:00Z",
+        story_subchapter_id=110,
+        story_cleared_nodes=6,
+        story_total_nodes=7,
     )
-    data = format_player_overview(snapshot, enabled=True,
-                                  item_names={1: "付费狂气", 201: "纺锤"})
+    data = format_player_overview(
+        snapshot, enabled=True,
+        item_names={1: "付费狂气", 201: "纺锤"},
+        chapter_names={110: {"chapter": "章节X", "title": "凝视之下"}})
     assert data["available"] and data["has_game_data"]
     assert data["profile"]["level"] == 12
     assert data["profile"]["game_uid"] == 99
@@ -51,6 +59,10 @@ def main():
         {"id": 999, "name": "物品 #999", "count": 2},
     ]
     assert data["current_story_node"] == 1234
+    assert data["story_progress"] == {
+        "subchapter_id": 110, "label": "章节X · 凝视之下",
+        "cleared_nodes": 6, "total_nodes": 7,
+    }
     assert data["stamina_recover_at"] == "2026-12-17T02:00:00Z"
 
     legacy = PlayerSnapshot(PlayerProfile("old", (), None, 0), "t0")
@@ -58,6 +70,7 @@ def main():
     assert old["available"] and not old["has_game_data"]
     assert old["core_resources"] == [] and old["items"] == []
     assert old["identities"] is None and old["egos"] is None
+    assert old["story_progress"] is None
 
     # 已确认的空集合应保留为 0，不能退化成未知。
     zero = PlayerSnapshot(PlayerProfile("new", (), None, 0), "t0",
@@ -65,6 +78,24 @@ def main():
     empty_game = format_player_overview(zero, enabled=True)
     assert empty_game["identities"] == 0 and empty_game["egos"] == 0
     assert empty_game["has_game_data"] and empty_game["items"] == []
+
+    # 汉化包 Items*.json 合并读取；StageChapterText*.json 解析章节标题。
+    with tempfile.TemporaryDirectory() as tmp:
+        lang = Path(tmp)
+        (lang / "Items.json").write_text(json.dumps({"dataList": [
+            {"id": 2, "name": "免费狂气"}, {"id": 201, "name": "纺锤"}]},
+            ensure_ascii=False), encoding="utf-8")
+        (lang / "Items-a1c9p1.json").write_text(json.dumps({"dataList": [
+            {"id": 111, "name": "第8赛季提取券"}]}, ensure_ascii=False),
+            encoding="utf-8")
+        (lang / "StageChapterText.json").write_text(json.dumps({"dataList": [
+            {"id": "chapter_n_110", "chapter": "章节X",
+             "chapterNumber": "10", "chaptertitle": "凝视之下"}]},
+            ensure_ascii=False), encoding="utf-8")
+        names = _load_item_names(str(lang))
+        assert names == {2: "免费狂气", 201: "纺锤", 111: "第8赛季提取券"}
+        chapters = _load_stage_chapters(str(lang))
+        assert chapters[110] == {"chapter": "章节X", "title": "凝视之下"}
     print("Passed player view checks")
 
 
