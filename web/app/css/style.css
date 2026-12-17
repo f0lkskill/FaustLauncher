@@ -2938,10 +2938,13 @@ body.user-page-active.animating .res-card {
 .ov-stat.is-tilting {
   transform: perspective(720px)
     rotateX(var(--rx, 0deg)) rotateY(var(--ry, 0deg)) translateY(-1px);
-  border-color: rgba(var(--accent-rgb), .32);
+  border-color: rgba(37, 134, 245, .55);
   box-shadow: 0 10px 24px rgba(0, 0, 0, .22);
   transition: transform .08s linear, border-color .25s, box-shadow .25s;
 }
+.ov-tone-identity.is-tilting { border-color: rgba(106, 168, 255, .55); }
+.ov-tone-ego.is-tilting { border-color: rgba(217, 140, 255, .55); }
+.ov-tone-achievement.is-tilting { border-color: rgba(232, 178, 58, .55); }
 @media (prefers-reduced-motion: reduce) {
   .ov-stat, .ov-stat.is-tilting { transition: none; transform: none; }
 }
