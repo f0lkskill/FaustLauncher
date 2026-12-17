@@ -2958,19 +2958,103 @@ body.user-page-active.animating .res-card {
 }
 .ov-section-meta { font-size: 11.5px; color: var(--text-3); white-space: nowrap; }
 .ov-res-grid { display: grid; grid-template-columns: repeat(3, minmax(0, 1fr)); gap: 10px; }
+/* 资源卡采用自带的深色底色与浅色文字，保证在默认 / 深色 / 浅色皮肤下都有足够对比度 */
 .ov-res-card {
+  position: relative; overflow: hidden;
   display: flex; flex-direction: column; justify-content: center; gap: 3px;
   min-width: 0; min-height: 108px;
   padding: 16px; border-radius: 12px;
+  color: #f4f8f6;
   border: 1px solid rgba(var(--accent-rgb), .18);
-  background: linear-gradient(160deg, rgba(var(--accent-rgb), .075), rgba(var(--tint-rgb), .02));
+  background: linear-gradient(160deg, rgba(32, 36, 44, .90), rgba(18, 20, 26, .86));
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, .06);
 }
-.ov-res-name { font-size: 12px; color: var(--text-2); }
+.ov-res-lunacy {
+  border-color: rgba(232, 106, 88, .44);
+  background: linear-gradient(155deg, rgba(92, 42, 34, .90), rgba(28, 20, 22, .88));
+}
+.ov-res-stamina {
+  border-color: rgba(74, 226, 145, .40);
+  background: linear-gradient(155deg, rgba(22, 84, 56, .90), rgba(10, 26, 21, .88));
+}
+.ov-res-modules {
+  border-color: rgba(86, 214, 156, .42);
+  background: linear-gradient(155deg, rgba(30, 82, 68, .90), rgba(14, 24, 24, .88));
+}
+.ov-res-body {
+  position: relative; z-index: 3;
+  display: flex; flex-direction: column; gap: 3px; min-width: 0;
+}
+.ov-res-name { font-size: 12px; color: rgba(255, 255, 255, .80); }
 .ov-res-count {
-  font-size: 24px; line-height: 1.2; font-weight: 800; color: var(--text);
+  font-size: 24px; line-height: 1.2; font-weight: 800; color: #fff;
   font-variant-numeric: tabular-nums;
+  -webkit-text-stroke: 1px rgba(0, 0, 0, .52);
+  paint-order: stroke fill;
+  text-shadow: 0 2px 5px rgba(0, 0, 0, .72), 0 0 2px rgba(0, 0, 0, .60);
 }
-.ov-res-sub { font-size: 11px; color: var(--text-3); }
+.ov-res-sub { font-size: 11px; color: rgba(255, 255, 255, .66); }
+.ov-res-liquid-card .ov-res-name,
+.ov-res-liquid-card .ov-res-sub {
+  color: rgba(255, 255, 255, .86);
+  text-shadow: 0 1px 3px rgba(0, 0, 0, .55);
+}
+
+/* 狂气 / 脑啡肽模块：素材作为背景板按数量自然错落堆叠，越往上越透明 */
+.ov-res-plates {
+  position: absolute; inset: 0; z-index: 0;
+  pointer-events: none; overflow: hidden;
+}
+.ov-res-plate {
+  position: absolute;
+  width: 80px; height: 80px; object-fit: contain;
+  right: var(--rx); bottom: var(--by);
+  opacity: var(--op);
+  transform: rotate(var(--rot));
+  transform-origin: 50% 55%;
+  filter: drop-shadow(0 3px 5px rgba(0, 0, 0, .44));
+  will-change: transform;
+}
+.ov-res-lunacy::after, .ov-res-modules::after {
+  content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none;
+  background: linear-gradient(90deg,
+    rgba(14, 16, 20, .60) 0%, rgba(14, 16, 20, .28) 52%, transparent 80%);
+}
+
+/* 脑啡肽：绿色液体、随机拟合波浪与气泡 */
+.ov-liquid {
+  position: absolute; inset: 0; z-index: 0;
+  pointer-events: none; overflow: hidden;
+}
+.ov-liquid-bubbles {
+  position: absolute; inset: 0; z-index: 2;
+  overflow: hidden; pointer-events: none;
+}
+.ov-liquid-wave {
+  position: absolute; left: -6%; width: 112%; display: block;
+  height: 120px;
+  bottom: calc(var(--fill) - 90px);
+  z-index: 1; pointer-events: none;
+}
+.ov-wave-back path { fill: url(#ovLiqBack); }
+.ov-wave-front path { fill: url(#ovLiqFront); }
+.ov-bubble {
+  position: absolute; bottom: -16px; left: var(--x);
+  width: var(--size); height: var(--size); box-sizing: border-box;
+  border-radius: 50%;
+  background: radial-gradient(circle at 32% 28%,
+    rgba(255, 255, 255, .98) 0%, rgba(230, 255, 243, .82) 32%,
+    rgba(160, 255, 205, .42) 62%, rgba(90, 230, 150, .16) 100%);
+  border: 1.5px solid rgba(240, 255, 248, .95);
+  box-shadow: inset 0 0 5px rgba(255, 255, 255, .65),
+    0 0 7px rgba(170, 255, 210, .55);
+  opacity: 0;
+  will-change: transform, opacity;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ov-bubble { display: none; }
+}
+
 .ov-items-grid {
   display: grid; grid-template-columns: repeat(auto-fill, minmax(170px, 1fr)); gap: 8px;
 }

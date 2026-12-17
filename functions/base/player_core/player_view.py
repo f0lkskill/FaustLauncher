@@ -139,8 +139,8 @@ def _stage_chapters():
 
 def _core_resources(resources):
     return [
-        {"key": "stamina", "name": "体力", "count": resources.get("stamina")},
         {"key": "lunacy", "name": "狂气", "count": resources.get("lunacy")},
+        {"key": "stamina", "name": "脑啡肽", "count": resources.get("stamina")},
         {"key": "modules", "name": "脑啡肽模块",
          "count": resources.get("modules")},
     ]

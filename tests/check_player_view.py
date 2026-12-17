@@ -53,8 +53,8 @@ def main():
     assert data["profile"]["achievements"] == 2
     assert data["identities"] == 3 and data["egos"] == 2
     assert data["core_resources"] == [
-        {"key": "stamina", "name": "体力", "count": 11},
         {"key": "lunacy", "name": "狂气", "count": 30},
+        {"key": "stamina", "name": "脑啡肽", "count": 11},
         {"key": "modules", "name": "脑啡肽模块", "count": 7},
     ]
     assert data["items"] == [
