@@ -17,31 +17,42 @@ from functions.base.config.settings_manager import get_settings_manager
 
 @dataclass(frozen=True)
 class PlayerProfile:
+    """玩家基本信息：启动器本地资料与官方游戏账号概览。"""
     name: str
     achievements: tuple[str, ...]
     steam_seconds: int | None
     steam_accounts: int
     level: int | None = None
+    game_uid: int | None = None
+    exp: int | None = None
 
 
 @dataclass(frozen=True)
 class PlayerSnapshot:
     profile: PlayerProfile
     captured_at: str
+    # 只保留已持有的人格 / E.G.O 编号用于计数，界面只显示数量。
     identities: tuple[int, ...] | None = None
     egos: tuple[int, ...] | None = None
     resources: tuple[tuple[str, int], ...] | None = None
     game_updated_at: str | None = None
+    current_story_node: int | None = None
+    stamina_recover_at: str | None = None
 
     def summary(self):
+        resources = dict(self.resources) if self.resources is not None else {}
         return {
             "level": self.profile.level,
+            "exp": self.profile.exp,
             "game_updated_at": self.game_updated_at,
             "achievements": len(self.profile.achievements),
             "steam_seconds": self.profile.steam_seconds,
             "steam_accounts": self.profile.steam_accounts,
             "identities": None if self.identities is None else len(self.identities),
             "egos": None if self.egos is None else len(self.egos),
+            "stamina": resources.get("stamina"),
+            "lunacy": resources.get("lunacy"),
+            "modules": resources.get("modules"),
         }
 
 
@@ -82,17 +93,19 @@ def _collect(user, previous):
     if seconds is None and previous:
         seconds = previous.profile.steam_seconds
     done = user_system._value(user, "completed_achievements", [])
-    profile = PlayerProfile(
-        str(get_settings_manager().get_setting("user_name") or ""),
-        tuple(map(str, done)) if isinstance(done, list) else (),
-        seconds, steam.get("accounts", 0),
-        previous.profile.level if previous else None,
+    base = previous.profile if previous else PlayerProfile(
+        "", (), None, 0)
+    profile = replace(
+        base,
+        name=str(get_settings_manager().get_setting("user_name") or ""),
+        achievements=tuple(map(str, done)) if isinstance(done, list) else (),
+        steam_seconds=seconds,
+        steam_accounts=steam.get("accounts", 0),
     )
-    return PlayerSnapshot(profile, datetime.now(timezone.utc).isoformat(),
-                          previous.identities if previous else None,
-                          previous.egos if previous else None,
-                          previous.resources if previous else None,
-                          previous.game_updated_at if previous else None)
+    if previous:
+        return replace(previous, profile=profile,
+                       captured_at=datetime.now(timezone.utc).isoformat())
+    return PlayerSnapshot(profile, datetime.now(timezone.utc).isoformat())
 
 
 def parse_full_response(snapshot, response):
@@ -102,12 +115,35 @@ def parse_full_response(snapshot, response):
             raise ValueError("invalid player number")
         return value
 
+    def optional_int(value, minimum=0):
+        return value if type(value) is int and value >= minimum else None
+
+    def optional_str(value):
+        return value if isinstance(value, str) and value else None
+
+    def collected_ids(rows, key):
+        result = []
+        seen = set()
+        for row in rows:
+            if not isinstance(row, dict):
+                raise ValueError("invalid collection row")
+            identifier = number(row.get(key), 1)
+            if identifier in seen:
+                raise ValueError("duplicate collection id")
+            seen.add(identifier)
+            result.append(identifier)
+        return tuple(sorted(result))
+
     updated = response.get("updated") if isinstance(response, dict) else None
     if not isinstance(updated, dict):
         raise ValueError("missing updated")
     info, rows = updated.get("userInfo"), updated.get("itemList")
     if not isinstance(info, dict) or not isinstance(rows, list):
         raise ValueError("incomplete player view")
+    personality_rows = updated.get("personalityList")
+    ego_rows = updated.get("egoList")
+    if not isinstance(personality_rows, list) or not isinstance(ego_rows, list):
+        raise ValueError("incomplete collection view")
     level = number(info.get("level"), 1)
     items = {}
     for row in rows:
@@ -120,9 +156,22 @@ def parse_full_response(snapshot, response):
     resources = {"stamina": number(info.get("stamina")),
                  "lunacy": items.get(2, 0), "modules": items.get(11, 0)}
     resources.update({f"item:{key}": value for key, value in items.items()})
-    return replace(snapshot, profile=replace(snapshot.profile, level=level),
-                   resources=tuple(sorted(resources.items())),
-                   game_updated_at=datetime.now(timezone.utc).isoformat())
+    profile = replace(
+        snapshot.profile,
+        level=level,
+        game_uid=optional_int(info.get("uid"), 1),
+        exp=optional_int(info.get("exp")),
+    )
+    return replace(
+        snapshot,
+        profile=profile,
+        identities=collected_ids(personality_rows, "personality_id"),
+        egos=collected_ids(ego_rows, "ego_id"),
+        resources=tuple(sorted(resources.items())),
+        current_story_node=optional_int(info.get("current_storybattle_nodeid")),
+        stamina_recover_at=optional_str(info.get("last_stamina_recover")),
+        game_updated_at=datetime.now(timezone.utc).isoformat(),
+    )
 
 
 class PlayerReader:

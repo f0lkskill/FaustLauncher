@@ -107,15 +107,21 @@ class OfficialSession:
 def _fetch_json(url):
     request = Request(url, headers={
         "Accept": "application/json", "User-Agent": protocol_probe.USER_AGENT})
-    try:
-        with urlopen(request, timeout=10) as response:
-            if response.geturl() != url:
-                raise OfficialProtocolError("materials_redirected")
-            if response.headers.get_content_type() == "text/html":
-                raise OfficialProtocolError("materials_frontend_html")
-            raw = response.read(protocol_probe.MAX_BYTES + 1)
-    except OSError as exc:
-        raise OfficialProtocolError("materials_unavailable") from exc
+    # 公开材料接口偶发连接重置；仅对连接阶段做有限重试，不重试游戏业务请求。
+    raw = None
+    for attempt in range(3):
+        try:
+            with urlopen(request, timeout=10) as response:
+                if response.geturl() != url:
+                    raise OfficialProtocolError("materials_redirected")
+                if response.headers.get_content_type() == "text/html":
+                    raise OfficialProtocolError("materials_frontend_html")
+                raw = response.read(protocol_probe.MAX_BYTES + 1)
+            break
+        except OSError as exc:
+            if attempt == 2:
+                raise OfficialProtocolError("materials_unavailable") from exc
+            time.sleep(0.4)
     if len(raw) > protocol_probe.MAX_BYTES:
         raise OfficialProtocolError("materials_too_large")
     try:
@@ -401,11 +407,17 @@ def fetch_profile_once():
         return outcome
     outcome["parsed"] = {
         "level_present": type(parsed.profile.level) is int,
+        "game_uid_present": parsed.profile.game_uid is not None,
+        "exp_present": parsed.profile.exp is not None,
+        "identity_count": 0 if parsed.identities is None else len(parsed.identities),
+        "ego_count": 0 if parsed.egos is None else len(parsed.egos),
         "resource_count": 0 if parsed.resources is None else len(parsed.resources),
         "lunacy_present": parsed.resources is not None
         and any(key == "lunacy" for key, _ in parsed.resources),
         "modules_present": parsed.resources is not None
         and any(key == "modules" for key, _ in parsed.resources),
+        "story_node_present": parsed.current_story_node is not None,
+        "stamina_recover_present": parsed.stamina_recover_at is not None,
     }
     outcome["ok"] = True
     return outcome

@@ -38,8 +38,31 @@
 
 - `userInfo` 字段：`uid`、`level`、`exp`、`stamina`、`first_login_today`、
   `last_stamina_recover`、`current_storybattle_nodeid`。
-- `itemList` 实测 43 行；现有白名单解析 `parse_full_response` 成功得到等级、
-  体力、狂气（item 2）与模块（item 11）。
+- `itemList` 实测 43 行，映射为本地资源表（含狂气 item 2、模块 item 11、
+  体力 stamina 以及全部道具计数）。
+- `personalityList` 每行含 `personality_id`、`level`、`exp`、`gacksung`、
+  `order_id`、`gacksung_illust_type`、`acquire_time`，实测持有 153 个人格。
+- `egoList` 每行含 `ego_id`、`gacksung`、`acquire_time`，实测持有 64 个 E.G.O。
+
+## 玩家数据模型（白名单）
+
+`functions/base/player_core/user_player.py`：
+
+| 模型 | 字段 | 来源 |
+| --- | --- | --- |
+| `PlayerProfile` | `name`、`achievements`、`steam_seconds`、`steam_accounts` | 启动器本地资料、Steam 本地时长、已记录成就 |
+| `PlayerProfile` | `level`、`game_uid`、`exp` | 官方 `updated.userInfo` |
+| `PlayerSnapshot` | `identities`（排序去重的 `personality_id` 元组）、`egos`（`ego_id` 元组） | 官方 `personalityList` / `egoList`，界面只显示数量 |
+| `PlayerSnapshot` | `resources` | 官方 `userInfo.stamina` 与 `itemList` 全部道具，`get_item(2)` 取狂气、`get_item(11)` 取模块 |
+| `PlayerSnapshot` | `current_story_node`、`stamina_recover_at` | 官方 `updated.userInfo` 可选字段 |
+| `PlayerSnapshot` | `game_updated_at`、`captured_at` | 本地解析/采集时间 |
+
+- `None` 表示未知，`()` 表示已确认空（例如新账号没有 E.G.O）。
+- `personalityList` / `egoList` 缺失、类型错误或编号重复时整体拒绝该响应，
+  保留上一次有效快照，避免把旧收藏清零。
+- 旧版本 SQLite 快照缺少新增字段时仍可加载（新增字段均有默认值）。
+- 摘要 `summary()` 提供等级、经验、时长、成就数、人格数、EGO 数、体力、
+  狂气、模块数；不保存原始响应。
 
 ## 命令
 
@@ -58,6 +81,9 @@
 ## 当前缺口
 
 1. 登录响应中的会话是否会影响正在运行的游戏，尚未验证（按约定暂不处理）。
-2. `updated` 中的人格/EGO/成就/游戏时长等尚未全部并入白名单快照模型；
-   下一步按实测字段扩展 `PlayerSnapshot` 解析与 SQLite 快照，暂不上传服务器。
+2. 官方提供器尚未接入 `PlayerManager`（`fetch_official` 仍为空）：
+   需要增加账号绑定校验并把 `fetch_profile_once` 改为返回供
+   `parse_full_response` 使用的完整响应。
 3. 全局“云端”设置页与初始化调试输出尚未接入。
+4. 公开材料接口偶发连接重置，材料拉取已加入仅限连接阶段的 3 次有限重试；
+   游戏登录与资料请求仍保持单次、不重试。
