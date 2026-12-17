@@ -348,6 +348,30 @@ class PlayerManager:
             return None
         return self._pool.submit(self._refresh, event, generation, cycle)
 
+    def force_refresh(self):
+        """手动强制刷新一次；忽略待刷新标签与初始化开关，游戏运行中不取票。"""
+        if not _enabled():
+            print("[Player] 本地玩家数据已关闭")
+            return None
+        with self._lock:
+            if self._playing:
+                print("[Player] 游戏运行中，跳过强制刷新")
+                return None
+            generation = self._generation
+            cycle = self._cycle
+        return self._pool.submit(self._refresh, "manual", generation, cycle)
+
+    def refresh_now(self, timeout=120):
+        """等待手动强制刷新完成，失败时保留旧快照并返回 None。"""
+        task = self.force_refresh()
+        if task is None:
+            return None
+        try:
+            return task.result(timeout=timeout)
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Player] 强制刷新等待失败: {type(exc).__name__}")
+            return None
+
     def _mark_dirty(self):
         """游戏启动即标记待刷新；即使启动器在游戏退出前关闭也不会漏刷。"""
         try:
@@ -383,10 +407,14 @@ class PlayerManager:
                     dirty = True
                 refresh_start = get_settings_manager().get_setting(
                     "refresh_player_on_start") is not False
-                if event == "game_exit":
+                if event in ("game_exit", "manual"):
                     want_fetch = True
                 elif event == "startup":
-                    want_fetch = dirty and refresh_start
+                    # 旧快照缺少后来新增的好友码时，初始化补取一次。
+                    needs_friend_code = (
+                        data is not None and data.resources is not None
+                        and not data.profile.friend_code)
+                    want_fetch = refresh_start and (dirty or needs_friend_code)
                 else:  # account
                     want_fetch = dirty
                 running = self._game_running()

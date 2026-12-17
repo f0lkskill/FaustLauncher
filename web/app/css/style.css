@@ -3029,9 +3029,9 @@ body.user-page-active.animating .res-card {
 }
 #page-user #ach-list .res-card { flex: 0 0 79px; height: 79px; }
 #page-user .res-card { padding: 6px 12px; gap: 10px; }
-#page-user .ach-card .ach-icon { width: 52px; height: 52px; border-radius: 12px; }
-#page-user .ach-card .ach-icon svg { width: 27px; height: 27px; }
-#page-user .ach-card .ach-icon .ach-art { border-radius: 10px; }
+#page-user .ach-card .ach-icon { width: 58px; height: 58px; border-radius: 13px; }
+#page-user .ach-card .ach-icon svg { width: 30px; height: 30px; }
+#page-user .ach-card .ach-icon .ach-art { border-radius: 11px; }
 #page-user .res-title { font-size: 14px; }
 #page-user .res-pagination { margin-top: 6px; padding-bottom: 0; }
 #page-user .res-pagination button { width: 28px; height: 28px; font-size: 12px; }

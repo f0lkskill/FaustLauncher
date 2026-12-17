@@ -1863,8 +1863,13 @@ class AppApi:
         return self._avatar_data_uri(user_api.check_avatar_update(str(url or "").strip()))
 
     def sync_user(self):
-        """同步用户。"""
-        from functions.base.player_core.user_system import sync_user
+        """先强制刷新本地玩家数据，再执行云端上传同步。"""
+        from functions.base.player_core.user_system import (
+            get_player_manager, sync_user)
+        try:
+            get_player_manager().refresh_now()
+        except Exception as exc:  # noqa: BLE001 - 刷新失败不阻断云端同步
+            print(f"[User] 同步前刷新玩家数据失败，已跳过: {type(exc).__name__}")
         return sync_user(self.core.settings_manager)
 
     def login_user(self, user_id):

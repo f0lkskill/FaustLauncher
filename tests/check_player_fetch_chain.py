@@ -1,7 +1,10 @@
 """资料获取链路的离线回归：合成响应、不联网、不包含真实凭据。"""
 import base64
 import json
+import sqlite3
 import sys
+from contextlib import closing
+from dataclasses import asdict
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -9,7 +12,7 @@ from functions.base.player_core.official_login import (
     OfficialProtocolError, ProtocolMaterials, SimpleCryptoCodec,
     _checked_state, _decode_envelope, _packet_pair, _summarize_updated)
 from functions.base.player_core.user_player import (
-    PlayerProfile, PlayerSnapshot, parse_full_response)
+    PlayerProfile, PlayerSnapshot, _account, parse_full_response)
 
 
 def main():
@@ -216,6 +219,8 @@ def main():
 
             managers = []
 
+            legacy_key = _account({"user_id": {"value": "FL-TEST"}})
+
             def new_manager(**kwargs):
                 manager = PlayerManager(
                     fetch_official=kwargs.pop("fetch_official", fetch),
@@ -286,12 +291,43 @@ def main():
                 m7.trigger("account").result(timeout=5)
                 assert len(calls) == before
 
+                # 同步按钮触发的强制刷新忽略待刷新标签，直接取官方数据。
+                current.update(uid=77, level=8)
+                forced = m7.refresh_now(timeout=5)
+                assert calls[-1] == "manual"
+                assert forced is not None and forced.profile.level == 8
+                assert forced.profile.friend_code == "FRIEND01"
+                before = len(calls)
+                m7.trigger("account").result(timeout=5)
+                assert len(calls) == before
+
+                # 旧快照缺少好友码时，初始化补取一次，之后恢复只读缓存。
+                legacy_data = json.loads(json.dumps(asdict(forced)))
+                legacy_data["profile"]["friend_code"] = None
+                path = Path(tmp) / "player.db"
+                with closing(sqlite3.connect(path)) as db, db:
+                    db.execute("UPDATE profiles SET payload=? WHERE account=?",
+                               (json.dumps(legacy_data), legacy_key))
+                current.update(uid=77, level=9)
+                m8 = new_manager()
+                backfilled = m8.trigger("startup").result(timeout=5)
+                assert calls[-1] == "startup"
+                assert backfilled.profile.friend_code == "FRIEND01"
+                assert backfilled.profile.level == 9
+                before = len(calls)
+                m9 = new_manager()
+                m9.trigger("startup").result(timeout=5)
+                assert len(calls) == before
+                for manager in (m8, m9):
+                    managers.remove(manager)
+                    manager._pool.shutdown(wait=True)
+
                 # 游戏运行中启动器初始化只读缓存并保持待刷新；退出时仍获取。
                 m7.trigger("game_start").result(timeout=5)
                 locked = new_manager(game_running=lambda: True)
                 cached_running = locked.trigger("startup").result(timeout=5)
                 assert len(calls) == before
-                assert cached_running.profile.level == 7
+                assert cached_running.profile.level == 9
                 locked.trigger("game_exit").result(timeout=5)
                 assert calls[-1] == "game_exit"
             finally:

@@ -372,8 +372,9 @@ def _load_user_data(session):
 def fetch_profile_response():
     """取票 -> 登录 -> 单次 LoadUserDataAll，返回供解析的完整响应。
 
-    只返回含 ``updated`` 的字典；任一步失败抛出 ``OfficialProtocolError``，
-    错误信息只含稳定原因码，不包含凭据或原始响应。
+    返回含 ``updated`` 与顶层 ``public_uid``（好友码，可能为 None）的字典；
+    任一步失败抛出 ``OfficialProtocolError``，错误信息只含稳定原因码，
+    不包含凭据或原始响应。
     """
     from functions.extension.addon.addon_host import game_running
 
