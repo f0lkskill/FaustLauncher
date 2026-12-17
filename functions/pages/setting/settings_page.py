@@ -3,10 +3,10 @@
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, colorchooser
 from functions.base.settings_manager import get_settings_manager
-from functions.base.color_scheme import C, ThemeColors, border_color
-from functions.base.custom_notebook import CustomNotebook
-from functions.base.style_utils import apply_scrollbar_style, RoundedFrame, RoundedButton
-from functions.base.animation_utils import smooth_scroll
+from functions.base.ui.color_scheme import C, ThemeColors, border_color
+from functions.base.ui.custom_notebook import CustomNotebook
+from functions.base.ui.style_utils import apply_scrollbar_style, RoundedFrame, RoundedButton
+from functions.base.ui.animation_utils import smooth_scroll
 
 _TITLE_FONT = ('Microsoft YaHei UI', 12, 'bold')
 _DESC_FONT = ('Microsoft YaHei UI', 9)
@@ -27,7 +27,7 @@ def _after_setting_change(key, value):
             return
 
         import threading
-        from functions.base import steam_binding
+        from functions.base.steam import steam_binding
         from functions.base.settings_manager import get_settings_manager
 
         # 取设置总入口的生效值：该键已下线，旧界面即使传来 True 也按关闭处理。
@@ -484,7 +484,7 @@ class SettingsPage:
 
     def browse_game_path(self, entry):
         """browse游戏路径相关处理。"""
-        from functions.base.steam_locator import resolve_game_dir, GAME_EXE
+        from functions.base.steam.steam_locator import resolve_game_dir, GAME_EXE
         path = filedialog.askopenfilename(
             title=f"选择边狱巴士主程序 ({GAME_EXE})",
             filetypes=[("边狱巴士主程序", GAME_EXE), ("可执行文件", "*.exe"),

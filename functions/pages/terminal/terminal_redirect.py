@@ -259,7 +259,7 @@ class TerminalRedirector:
             return
         self.initialized = True
         try:
-            from functions.base.console_log import add_line_hook
+            from functions.base.logging_tools.console_log import add_line_hook
             add_line_hook(self._line_hook)
             self._hooked = True
         except Exception as e:
@@ -269,7 +269,7 @@ class TerminalRedirector:
         """停止redirect。"""
         if self._hooked:
             try:
-                from functions.base.console_log import remove_line_hook
+                from functions.base.logging_tools.console_log import remove_line_hook
                 remove_line_hook(self._line_hook)
             except Exception:
                 pass

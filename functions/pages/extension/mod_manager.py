@@ -7,8 +7,8 @@ from tkinter import ttk, filedialog, messagebox
 import os
 import shutil
 from pathlib import Path
-from functions.base.window_utils import center_window
-from functions.base.color_scheme import C, darken_color
+from functions.base.ui.window_utils import center_window
+from functions.base.ui.color_scheme import C, darken_color
 from functions.base.common.path_utils import get_mod_root_dir
 
 class ModManager:

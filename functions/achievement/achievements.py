@@ -319,7 +319,7 @@ def load_completed_state(force: bool = False) -> int:
     _completed_state_loaded = True
     done: set[str] = set()
     try:
-        from functions.base.user_system import (completed_achievements,
+        from functions.base.player_core.user_system import (completed_achievements,
                                                 completed_plugin_achievements)
         done |= {str(x) for x in completed_achievements()}
         done |= {str(x) for x in completed_plugin_achievements()}

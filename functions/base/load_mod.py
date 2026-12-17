@@ -114,7 +114,7 @@ def _steam_launch_bound() -> bool:
     try:
         if not _settings.get_setting(STEAM_BINDING_KEY):
             return False
-        from functions.base import steam_binding
+        from functions.base.steam import steam_binding
         return steam_binding.is_bound()
     except Exception:
         return False

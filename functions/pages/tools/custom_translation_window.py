@@ -20,7 +20,7 @@ from functions.base.common.path_utils import get_web_root
 from functions.base.common.translation_patches import apply_patch as _recursive_apply, compute_diff as _compute_diff
 from functions.base.common.json_io import read_json as _read_json, read_text as _read_text
 from functions.base.skin_theme import window_background
-from functions.base.window_chrome import (
+from functions.base.ui.window_chrome import (
     WindowChromeBridge,
     apply_window_chrome,
     child_window_size,

@@ -530,7 +530,7 @@ def upload_addon_to_lanzou(addon_folder, log=None, progress=None):
 def _workshop_check(log=None):
     """向服务端测验当前用户今天是否还有上传资格（每日 3 次）。"""
     try:
-        from functions.base import user_api
+        from functions.base.player_core import user_api
         result = user_api._request("POST", "/api/workshop/check", {}, note="workshop-check")
     except Exception as e:
         return False, f"无法确认上传资格: {e}"
@@ -545,7 +545,7 @@ def _workshop_check(log=None):
 def _workshop_submit(payload, log=None):
     """提交审核（服务端按名字决定更新/追加，并对同名重置 approve）。"""
     try:
-        from functions.base import user_api
+        from functions.base.player_core import user_api
         result = user_api._request("POST", "/api/workshop/submit", payload, note="workshop-submit")
     except Exception as e:
         return False, f"提交审核失败: {e}"

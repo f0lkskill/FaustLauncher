@@ -473,7 +473,7 @@ def _active_skin_id():
     if not sid:
         return ""
     try:
-        from functions.base.user_system import load_user, _value as _user_value
+        from functions.base.player_core.user_system import load_user, _value as _user_value
         meta = _skin_meta(sid)
         unlock = meta.get("unlock") if isinstance(meta.get("unlock"), dict) else {"type": "free"}
         assert unlock is not None
@@ -933,13 +933,13 @@ def _default_project_icon_uri():
 def _goodbye_to_console():
     """内部goodbyetoconsole相关处理。"""
     try:
-        from functions.base.terminal_banner import get_banner_with_random_style
+        from functions.base.logging_tools.terminal_banner import get_banner_with_random_style
         banner = get_banner_with_random_style('GoodBye')
         out = sys.__stdout__
         if out is not None:
             out.write('\n\n' + banner + '\n')
             out.flush()
-        from functions.base import log_manager
+        from functions.base.logging_tools import log_manager
         for line in banner.split('\n'):
             log_manager.write_line(line)
         log_manager.flush()
@@ -1664,7 +1664,7 @@ class AppApi:
         def worker():
             """工作线程相关处理。"""
             try:
-                from functions.base.user_system import sync_user
+                from functions.base.player_core.user_system import sync_user
                 result = sync_user(self.core.settings_manager)
                 if not result.get("ok"):
                     print(f"[User] 启动同步未完成: {result.get('error', '云端不可用')}")
@@ -1811,7 +1811,7 @@ class AppApi:
             t["image_uri"] = _tool_image_uri(t.get("image", ""))
         icon_uri = _get_project_icon_uri()
         try:
-            from functions.base.steam_locator import resolve_game_dir as _rgd
+            from functions.base.steam.steam_locator import resolve_game_dir as _rgd
             _boot_game_path_ok = bool(_rgd(str(sm.get_setting("game_path") or "")))
         except Exception as _e:
             print(f"[Settings] 启动时校验游戏路径失败(按有效处理, 不锁界面): {_e}")
@@ -1832,7 +1832,7 @@ class AppApi:
 
     def get_user_info(self):
         """获取用户信息。"""
-        from functions.base.user_system import get_user_info
+        from functions.base.player_core.user_system import get_user_info
         return get_user_info(self.core.settings_manager)
 
     @staticmethod
@@ -1845,38 +1845,38 @@ class AppApi:
 
     def get_user_avatar(self, url):
         """只读取 AppData 里的本地头像；首次无缓存时立即返回空串。"""
-        from functions.base import user_api
+        from functions.base.player_core import user_api
         return self._avatar_data_uri(user_api.load_avatar_local(str(url or "").strip()))
 
     def refresh_user_avatar(self, url):
         """后台条件检查远端更新并落盘，返回更新后或保留的本地 data-uri。"""
-        from functions.base import user_api
+        from functions.base.player_core import user_api
         return self._avatar_data_uri(user_api.check_avatar_update(str(url or "").strip()))
 
     def sync_user(self):
         """同步用户。"""
-        from functions.base.user_system import sync_user
+        from functions.base.player_core.user_system import sync_user
         return sync_user(self.core.settings_manager)
 
     def login_user(self, user_id):
         """login用户相关处理。"""
-        from functions.base.user_system import login_user
+        from functions.base.player_core.user_system import login_user
         return login_user(user_id, self.core.settings_manager)
 
     def verify_skin_unlock(self, skin_id):
         """verify皮肤unlock相关处理。"""
-        from functions.base.user_system import verify_skin
+        from functions.base.player_core.user_system import verify_skin
         return verify_skin(skin_id)
 
     def unlock_skin(self, skin_id):
         """unlock皮肤相关处理。"""
-        from functions.base.user_system import unlock_skin
+        from functions.base.player_core.user_system import unlock_skin
         return unlock_skin(skin_id, self.core.settings_manager)
 
     def cloud_sync_achievements(self):
         """cloud（同步）achievements相关处理。"""
         try:
-            from functions.base.user_system import sync_achievements, sync_playtime
+            from functions.base.player_core.user_system import sync_achievements, sync_playtime
             result = sync_achievements(pull=True)
             play = {}
             try:
@@ -1906,7 +1906,7 @@ class AppApi:
         """获取achievements。"""
         try:
             from functions.achievement.achievements import achievements
-            from functions.base.user_system import (completed_achievements,
+            from functions.base.player_core.user_system import (completed_achievements,
                                                     completed_plugin_achievements)
             from functions.base.common.path_utils import get_web_root
             art_dir = get_web_root("app", "assets", "achievement")
@@ -1992,7 +1992,7 @@ class AppApi:
         :meth:`_push_skin_icons` —— 远程拉图是秒级的, 混进来整个列表就卡住。
         """
         from functions.base import skin_store
-        from functions.base.user_system import load_user, _value as _user_value
+        from functions.base.player_core.user_system import load_user, _value as _user_value
 
         user_data = load_user()
         unlocked = set(_user_value(user_data, "unlocked_skins", []))
@@ -2180,7 +2180,7 @@ class AppApi:
                     "need_download": True,
                 }
         if sid:
-            from functions.base.user_system import load_user, _value as _user_value
+            from functions.base.player_core.user_system import load_user, _value as _user_value
             meta = _skin_meta(sid)
             unlock = meta.get("unlock") if isinstance(meta.get("unlock"), dict) else {"type": "free"}
             unlocked = sid in set(_user_value(load_user(), "unlocked_skins", []))
@@ -2283,7 +2283,7 @@ class AppApi:
 
     def get_pending_steam_path(self):
         """获取pendingSteam路径。"""
-        from functions.base.steam_locator import GAME_EXE, resolve_game_dir
+        from functions.base.steam.steam_locator import GAME_EXE, resolve_game_dir
         path = str(getattr(self.core, "pending_steam_path", "") or "")
         return {
             "checked": bool(getattr(self.core, "_steam_path_checked", False)),
@@ -2304,7 +2304,7 @@ class AppApi:
         result = self.apply_game_path(path)
         if result.get("ok"):
             return result
-        from functions.base.steam_locator import find_steam_game_path, normalize_game_path
+        from functions.base.steam.steam_locator import find_steam_game_path, normalize_game_path
         fresh = find_steam_game_path() or ""
         if fresh and os.path.normcase(normalize_game_path(fresh)) != os.path.normcase(
                 normalize_game_path(path)):
@@ -2318,7 +2318,7 @@ class AppApi:
 
     def apply_game_path(self, path):
         """应用游戏路径。"""
-        from functions.base.steam_locator import (
+        from functions.base.steam.steam_locator import (
             GAME_EXE, normalize_game_path, resolve_game_dir_ex,
         )
         raw = str(path or "").strip()
@@ -2375,7 +2375,7 @@ class AppApi:
         if str(value) == cur:
             return ""
         try:
-            from functions.base.user_system import check_rename_allowed
+            from functions.base.player_core.user_system import check_rename_allowed
             return check_rename_allowed()
         except Exception as exc:
             print(f"[User] 检查改名限制失败(按放行处理): {exc}")
@@ -2384,7 +2384,7 @@ class AppApi:
     def _mark_user_name_changed(self):
         """内部mark用户名称changed相关处理。"""
         try:
-            from functions.base.user_system import mark_renamed
+            from functions.base.player_core.user_system import mark_renamed
             mark_renamed()
         except Exception as exc:
             print(f"[User] 记录改名时间失败: {exc}")
@@ -2396,7 +2396,7 @@ class AppApi:
         def worker():
             """工作线程相关处理。"""
             try:
-                from functions.base import steam_binding
+                from functions.base.steam import steam_binding
                 result = steam_binding.apply(bool(enabled))
                 if result.get("ok"):
                     print(f"[SteamBinding] {result.get('message') or '已同步 Steam 启动项'}")
@@ -2477,7 +2477,7 @@ class AppApi:
         """
 
         try:
-            from functions.base import steam_game_args
+            from functions.base.steam import steam_game_args
             result = steam_game_args.sync_from_settings(self.core.settings_manager)
             if result.get("ok"):
                 print(f"[SteamOptions] {result.get('message') or '已同步 Steam 高级启动项'}")
@@ -2490,7 +2490,7 @@ class AppApi:
 
     def get_restrictions(self):
         """获取restrictions。"""
-        from functions.base.user_system import get_restrictions
+        from functions.base.player_core.user_system import get_restrictions
         return get_restrictions()
 
     def _push_user_name(self):
@@ -2500,7 +2500,7 @@ class AppApi:
         def worker():
             """工作线程相关处理。"""
             try:
-                from functions.base.user_system import push_name
+                from functions.base.player_core.user_system import push_name
                 result = push_name(name, self.core.settings_manager)
                 if not result.get("ok"):
                     print(f"[User] 昵称上传未完成: {result.get('error', '云端不可用')}")
@@ -2533,7 +2533,7 @@ class AppApi:
 
     def _require_game_path(self):
         """内部require游戏路径相关处理。"""
-        from functions.base.steam_locator import resolve_game_dir, find_steam_game_path
+        from functions.base.steam.steam_locator import resolve_game_dir, find_steam_game_path
         try:
             cur = self.core.settings_manager.get_setting("game_path") or ""
         except Exception:
@@ -5389,7 +5389,7 @@ def _start_game_state_watcher(window_ref):
                 else:
                     changed = _update_game_state(alive, busy)
                     if alive != previous_alive:
-                        from functions.base.user_system import get_player_manager
+                        from functions.base.player_core.user_system import get_player_manager
                         get_player_manager().trigger("game_start" if alive else "game_exit")
                     if changed:
                         print(f"[Game] 状态跳变: game_alive={bool(alive)} "
@@ -5520,7 +5520,7 @@ def run_web_ui(debug: bool = False):
                 "请重新下载完整的安装包。")
         raise SystemExit(1)
 
-    from functions.base.log_manager import init_logger
+    from functions.base.logging_tools.log_manager import init_logger
     init_logger()
 
     if os.path.exists(os.path.join(_PROJECT_ROOT, "updater.vbs")):
@@ -5564,13 +5564,13 @@ def run_web_ui(debug: bool = False):
 
     def _push_terminal_line(line):
         """内部推送terminal行。"""
-        from functions.base.log_format import short_stamp
+        from functions.base.logging_tools.log_format import short_stamp
         line = short_stamp(line)
         with _log_lock:
             _log_lines.append(line)
         _push_log(line)
 
-    from functions.base.console_log import add_line_hook
+    from functions.base.logging_tools.console_log import add_line_hook
     add_line_hook(_push_terminal_line)
 
     from functions.pages.app.app_core import FaustLauncherCore
@@ -5613,7 +5613,7 @@ def run_web_ui(debug: bool = False):
     except Exception:  # noqa: BLE001
         pass
 
-    from functions.base.user_system import get_player_manager
+    from functions.base.player_core.user_system import get_player_manager
     get_player_manager().trigger("startup")
     core.addon_manager = AddonManager([], app=type("WebAppShim", (), {"core": core})())
     _ADDON_HANDOFF["manager"] = core.addon_manager # type: ignore

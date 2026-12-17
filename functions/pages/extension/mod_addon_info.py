@@ -6,9 +6,9 @@ import os
 import json
 from PIL import Image, ImageTk
 from functions.extension.mod.mod_utils import ModManager
-from functions.base.color_scheme import C, darken_color, border_color
-from functions.base.custom_notebook import CustomNotebook
-from functions.base.style_utils import apply_scrollbar_style, RoundedFrame, RoundedButton
+from functions.base.ui.color_scheme import C, darken_color, border_color
+from functions.base.ui.custom_notebook import CustomNotebook
+from functions.base.ui.style_utils import apply_scrollbar_style, RoundedFrame, RoundedButton
 from functions.base.common.json_io import read_json, write_json
 
 class ModAddonManagerPage:

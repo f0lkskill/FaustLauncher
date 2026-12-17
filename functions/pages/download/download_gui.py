@@ -3,9 +3,9 @@
 import tkinter as tk
 import threading
 import time
-from functions.base.window_utils import center_window
+from functions.base.ui.window_utils import center_window
 from functions.base.settings_manager import get_settings_manager
-from functions.base.color_scheme import C, ThemeColors
+from functions.base.ui.color_scheme import C, ThemeColors
 
 BG_COLOR: str = get_settings_manager().get_setting("bg_color") # type: ignore
 bg_gaussian_blur_factor: int = (get_settings_manager().get_setting("bg_gaussian_blur_factor") or 0) + 5

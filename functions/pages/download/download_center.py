@@ -14,9 +14,9 @@ import requests
 from functions.web_update.web_trigger import WebTrigger
 from functions.extension.mod.mod_utils import ModManager
 from functions.extension.addon.addon_utils import AddonManager
-from functions.base.color_scheme import C, darken_color, lighten_color, border_color
-from functions.base.custom_notebook import CustomNotebook
-from functions.base.style_utils import apply_scrollbar_style, RoundedFrame, RoundedButton
+from functions.base.ui.color_scheme import C, darken_color, lighten_color, border_color
+from functions.base.ui.custom_notebook import CustomNotebook
+from functions.base.ui.style_utils import apply_scrollbar_style, RoundedFrame, RoundedButton
 
 class DownloadCenterPage:
     """下载Center页面。"""

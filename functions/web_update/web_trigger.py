@@ -93,7 +93,7 @@ class WebTrigger:
         if not clean:
             return {"ok": False, "error": "名字为空"}
         try:
-            from functions.base import user_api
+            from functions.base.player_core import user_api
             result = user_api.report_download(clean, kind)
         except Exception as exc:  # noqa: BLE001
             print(f"[Cloud] 下载上报失败({kind}:{clean}): {type(exc).__name__}: {exc}")

@@ -7,7 +7,7 @@ from threading import Thread
 from functions.base.settings_manager import get_settings_manager
 from functions.web_update.translation_source import get_translation_dir
 from functions.base.sound_utils import play_sound
-from functions.base.color_scheme import lighten_color as _lighten_color, darken_color as _darken_color
+from functions.base.ui.color_scheme import lighten_color as _lighten_color, darken_color as _darken_color
 import tkinter as tk
 from functions.extension.addon.addon_utils import AddonManager
 from functions.extension.mod.mod_utils import ModManager
@@ -246,7 +246,7 @@ class FaustLauncherCore:
             
     def _ask_web_game_path(self, found: str, force=False) -> None:
         """内部askWeb游戏路径相关处理。"""
-        from functions.base.steam_locator import resolve_game_dir, GAME_EXE
+        from functions.base.steam.steam_locator import resolve_game_dir, GAME_EXE
         found = str(found or "").strip()
         resolved = resolve_game_dir(found) if found else ""
         prev = getattr(self, "pending_steam_path", None)
@@ -287,7 +287,7 @@ class FaustLauncherCore:
         if not interactive and getattr(self, "_steam_path_checked", False):
             return
         print("未配置游戏路径，进入自动查找。")
-        from functions.base.steam_locator import (
+        from functions.base.steam.steam_locator import (
             find_steam_game_path, resolve_game_dir, GAME_EXE,
         )
         raw_found = find_steam_game_path() or ""

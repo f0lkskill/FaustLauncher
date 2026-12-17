@@ -20,7 +20,7 @@ if _PROJECT_ROOT not in sys.path:
 from functions.base.common.path_utils import get_mod_root_dir, get_web_root
 from functions.extension.mod import mod_utils as _mod_utils
 from functions.base.skin_theme import window_background
-from functions.base.window_chrome import (
+from functions.base.ui.window_chrome import (
     WindowChromeBridge,
     apply_window_chrome,
     child_window_size,

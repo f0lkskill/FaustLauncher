@@ -7,9 +7,9 @@ import datetime as _datetime
 import re
 import threading
 
-from functions.base.log_format import level_of as _level_of
-from functions.base.log_format import split_area as _split_area
-from functions.base.log_format import strip_ansi as _strip_ansi
+from functions.base.logging_tools.log_format import level_of as _level_of
+from functions.base.logging_tools.log_format import split_area as _split_area
+from functions.base.logging_tools.log_format import strip_ansi as _strip_ansi
 
 __all__ = ["install", "clear", "installed", "write", "format_line", "DEFAULT_AREA"]
 

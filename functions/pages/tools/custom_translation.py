@@ -5,8 +5,8 @@ from tkinter import ttk, messagebox, simpledialog
 import os
 import json
 from threading import Thread
-from functions.base.window_utils import center_window
-from functions.base.color_scheme import C, darken_color, lighten_color
+from functions.base.ui.window_utils import center_window
+from functions.base.ui.color_scheme import C, darken_color, lighten_color
 from functions.base.common.translation_patches import apply_patch, compute_diff
 from functions.base.common.json_io import read_json, write_json
 

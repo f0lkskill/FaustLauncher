@@ -7,8 +7,8 @@ import traceback
 import threading
 import os
 import webbrowser
-from functions.base.color_scheme import C, lighten_color
-from functions.base.style_utils import RoundedFrame, RoundedButton
+from functions.base.ui.color_scheme import C, lighten_color
+from functions.base.ui.style_utils import RoundedFrame, RoundedButton
 
 downloading = False
 
@@ -251,7 +251,7 @@ class PageLoader:
                         anchor=tk.CENTER, justify=tk.CENTER, width=600,
                         tags=("home_desc",))
         
-        from functions.base.style_utils import RoundedFrame
+        from functions.base.ui.style_utils import RoundedFrame
         
         quick_actions_frame = RoundedFrame(self.app.page_frames['home'],
                                            bg=self.core.lighten_bg_color,
@@ -1181,7 +1181,7 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
     
     try:
         from functions.base.settings_manager import get_settings_manager as _get_sm
-        from functions.base.steam_locator import resolve_game_dir as _resolve_game_dir
+        from functions.base.steam.steam_locator import resolve_game_dir as _resolve_game_dir
         _game_path = _get_sm().get_setting('game_path') or ''
         if not _resolve_game_dir(_game_path):
             _msg = (f"游戏路径无效: {_game_path or '(未设置)'}\n"

@@ -1,0 +1,1 @@
+"""FaustLauncher player_core。"""

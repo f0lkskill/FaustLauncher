@@ -56,7 +56,7 @@ def get_game_path(explicit: str = "") -> str:
     except Exception:
         pass
     try:
-        from functions.base.steam_locator import find_steam_game_path
+        from functions.base.steam.steam_locator import find_steam_game_path
         found = find_steam_game_path()
         if found:
             return _normalize(found)
@@ -67,7 +67,7 @@ def get_game_path(explicit: str = "") -> str:
 def _normalize(path: str) -> str:
     """内部规范化相关操作。"""
     try:
-        from functions.base.steam_locator import normalize_game_path
+        from functions.base.steam.steam_locator import normalize_game_path
         return normalize_game_path(path)
     except Exception:
         return os.path.normpath(str(path))

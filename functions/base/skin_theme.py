@@ -108,7 +108,7 @@ def active_skin_id() -> str:
     if not skin_dir(sid):
         return ""
     try:
-        from functions.base.user_system import load_user, _value as _user_value
+        from functions.base.player_core.user_system import load_user, _value as _user_value
         meta = skin_meta(sid)
         unlock = meta.get("unlock") if isinstance(meta.get("unlock"), dict) else {"type": "free"}
         if str(unlock.get("type") or "free").lower() == "free":

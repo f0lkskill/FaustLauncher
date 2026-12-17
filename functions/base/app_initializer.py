@@ -28,7 +28,7 @@ def _game_path_from_argv():
     Steam 启动项里的 `%command%` 会展开成游戏 exe 的完整路径，所以从 Steam 点
     启动时 argv 里天然带着它——比让用户事先配好路径可靠得多。
     """
-    from functions.base.steam_locator import GAME_EXE, resolve_game_dir
+    from functions.base.steam.steam_locator import GAME_EXE, resolve_game_dir
 
     for arg in sys.argv[1:]:
         if not arg or arg.startswith("-"):
@@ -44,7 +44,7 @@ def _game_path_from_argv():
 
 def _ensure_game_path():
     """确保设置里的游戏路径可用，不可用时自动查找并写回配置。"""
-    from functions.base.steam_locator import resolve_game_dir, find_steam_game_path
+    from functions.base.steam.steam_locator import resolve_game_dir, find_steam_game_path
 
     manager = get_settings_manager()
     if resolve_game_dir(manager.get_setting("game_path") or ""):
@@ -86,7 +86,7 @@ def run_launcher_mode(debug=False):
 
     print("[LauncherMode] 以 Steam 启动器模式运行")
     try:
-        from functions.base.log_manager import init_logger
+        from functions.base.logging_tools.log_manager import init_logger
         init_logger()
     except Exception as exc:  # noqa: BLE001
         print(f"[LauncherMode] 日志初始化失败(继续): {exc}")
@@ -198,7 +198,7 @@ def base_load():
 
     if not _is_plain_child():
         try:
-            from functions.base.console_log import install as _install_console_log
+            from functions.base.logging_tools.console_log import install as _install_console_log
             _install_console_log()
         except Exception as _exc:  # noqa: BLE001
             print(f"控制台日志美化不可用(可忽略): {_exc}")
@@ -252,7 +252,7 @@ def _reconcile_steam_binding():
         # 再去关 Steam 会把正在拉起的这条链路自己掐断。
         return
     try:
-        from functions.base import steam_binding
+        from functions.base.steam import steam_binding
         result = steam_binding.reconcile()
         if result.get("changed"):
             print(f"[SteamBinding] {result.get('message', '')}")
@@ -329,7 +329,7 @@ def initialize_tk():
     if check_single_instance():
         os._exit(0)
 
-    from functions.base.log_manager import init_logger
+    from functions.base.logging_tools.log_manager import init_logger
     init_logger()
 
     root = tk.Tk()

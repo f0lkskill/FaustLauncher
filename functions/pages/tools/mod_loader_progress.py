@@ -21,8 +21,8 @@ else:
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-from functions.base.color_scheme import SemanticColors as C
-from functions.base.window_utils import center_window
+from functions.base.ui.color_scheme import SemanticColors as C
+from functions.base.ui.window_utils import center_window
 from functions.base.common.path_utils import get_mod_root_dir
 
 STATE_FILE = os.path.join(get_mod_root_dir(create=False), "loader_state.json")

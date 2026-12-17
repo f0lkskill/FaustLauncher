@@ -9,10 +9,10 @@ from PIL import Image, ImageTk, ImageFilter
 from threading import Thread
 import pystray
 import urllib3
-from functions.base.window_utils import center_window
-from functions.base.color_scheme import C, ThemeColors, darken_color
-from functions.base.custom_notebook import CustomNotebook
-from functions.base.style_utils import apply_scrollbar_style
+from functions.base.ui.window_utils import center_window
+from functions.base.ui.color_scheme import C, ThemeColors, darken_color
+from functions.base.ui.custom_notebook import CustomNotebook
+from functions.base.ui.style_utils import apply_scrollbar_style
 from functions.pages.app.page_loader import PageLoader
 from functions.extension.addon.addon_utils import AddonManager
 from functions.extension.mod.mod_utils import ModManager
@@ -201,7 +201,7 @@ class FaustLauncherUI:
             if self.core.settings_manager.get_setting("after_gui_exit") == 0:
                 self.root.withdraw()
             else:
-                from functions.base.terminal_banner import get_banner_with_random_style
+                from functions.base.logging_tools.terminal_banner import get_banner_with_random_style
                 print('\n\n' + get_banner_with_random_style('GoodBye'))
                 self.root.destroy()
                 os._exit(0)
@@ -268,7 +268,7 @@ class FaustLauncherUI:
         
         def when_exit():
             """whenexit相关处理。"""
-            from functions.base.terminal_banner import get_banner_with_random_style
+            from functions.base.logging_tools.terminal_banner import get_banner_with_random_style
             print('\n\n' + get_banner_with_random_style('GoodBye'))
             import logging
             logging.shutdown()

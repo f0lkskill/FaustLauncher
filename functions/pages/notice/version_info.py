@@ -4,9 +4,9 @@ import tkinter as tk
 from tkinter import messagebox, ttk
 import os
 import re
-from functions.base.window_utils import center_window
+from functions.base.ui.window_utils import center_window
 from functions.base.settings_manager import get_settings_manager
-from functions.base.color_scheme import C
+from functions.base.ui.color_scheme import C
 
 bg_color:str = get_settings_manager().get_setting('bg_color') # type: ignore
 version_info:str = get_settings_manager().get_setting('version_info') # type: ignore

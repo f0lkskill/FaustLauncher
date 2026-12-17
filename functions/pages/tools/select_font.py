@@ -5,9 +5,9 @@ from tkinter import ttk, filedialog, messagebox
 import os
 import shutil
 from PIL import Image, ImageTk, ImageFont, ImageDraw
-from functions.base.window_utils import center_window
-from functions.base.color_scheme import C
-from functions.base.custom_notebook import CustomNotebook
+from functions.base.ui.window_utils import center_window
+from functions.base.ui.color_scheme import C
+from functions.base.ui.custom_notebook import CustomNotebook
 
 class FontSelectorGUI:
     """字体Selector界面。"""

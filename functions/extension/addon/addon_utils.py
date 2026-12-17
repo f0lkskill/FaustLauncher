@@ -313,7 +313,7 @@ class _AddonModuleImporter:
 class AddonManager:
     @property
     def player(self):
-        from functions.base.user_system import get_player_manager
+        from functions.base.player_core.user_system import get_player_manager
         return get_player_manager().reader
 
 

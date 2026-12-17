@@ -116,7 +116,7 @@ def _report_unlocks(log_callback, unlocked, header: str = "") -> list:
     if not fresh:
         return []
     try:
-        from functions.base.user_system import (record_achievements,
+        from functions.base.player_core.user_system import (record_achievements,
                                                 record_plugin_achievements)
         builtin = [getattr(a, "id", "") or "" for a in fresh
                    if not getattr(a, "plugin", False)]
@@ -136,7 +136,7 @@ def _report_unlocks(log_callback, unlocked, header: str = "") -> list:
     if _builtin_ids:
         try:
             import threading as _threading
-            from functions.base import user_system as _us
+            from functions.base.player_core import user_system as _us
 
             def _push() -> None:
                 """内部推送相关操作。"""
@@ -776,7 +776,7 @@ def run_achievement_hook(debug = False):
                 break
             time.sleep(0.1)
 
-    from functions.base.terminal_banner import get_banner_with_random_style
+    from functions.base.logging_tools.terminal_banner import get_banner_with_random_style
     try:
         log_callback(f"{get_banner_with_random_style('Limbus Company')}")
     except Exception as exc:  # noqa: BLE001
