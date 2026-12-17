@@ -154,12 +154,12 @@ function ovHash(i, salt) {
 // 固定的随手叠放预设：所有资源图片保持相同大小，位置与角度错落但互不遮挡过多，
 // 数量相同的资源每次显示完全一致，从右下角向外自然铺开并保留清晰层次。
 const OV_PLATE_PRESETS = [
-  [-6, -10, -12],
-  [14, 2, 14],
-  [0, 3, 12],
-  [12, -8, -16],
-  [6, -2, 18],
-  [8, -6, -6],
+  [-4, -8, -14],
+  [30, 22, 16],
+  [4, 25, 12],
+  [26, -2, -18],
+  [13, 11, 18],
+  [20, 17, -8],
 ];
 
 function ovStackPlatesHtml(src, layers) {
@@ -337,9 +337,8 @@ function ovResourceCardHtml(res, data) {
   const isStamina = key === 'stamina';
   let layers = 0;
   if (Number(count) > 0 && max > 0) {
-    const maxLayers = key === 'modules' ? 3 : OV_RES_STACK_LAYERS;
-    layers = Math.max(1, Math.min(maxLayers,
-      Math.ceil(percent / 100 * maxLayers - 1e-9)));
+    layers = Math.max(1, Math.min(OV_RES_STACK_LAYERS,
+      Math.ceil(percent / 100 * OV_RES_STACK_LAYERS - 1e-9)));
   }
   const src = key === 'lunacy' ? 'assets/item/luancy.png'
     : (key === 'modules' ? 'assets/item/enkephalin_module.png' : '');

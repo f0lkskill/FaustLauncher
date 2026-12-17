@@ -3022,7 +3022,7 @@ body.user-page-active.animating .res-card {
 }
 .ov-res-plate {
   position: absolute;
-  width: 68px; height: 68px; object-fit: contain;
+  width: 64px; height: 64px; object-fit: contain;
   right: var(--rx); bottom: var(--by);
   opacity: var(--op);
   transform: rotate(var(--rot));
@@ -3030,8 +3030,6 @@ body.user-page-active.animating .res-card {
   filter: drop-shadow(0 3px 5px rgba(0, 0, 0, .44));
   will-change: transform;
 }
-/* 脑啡肽模块图形更饱满，使用略小的视觉尺寸避免堆叠显得臃肿 */
-.ov-res-modules .ov-res-plate { width: 58px; height: 58px; }
 .ov-res-lunacy::after, .ov-res-modules::after {
   content: ''; position: absolute; inset: 0; z-index: 1; pointer-events: none;
   background: linear-gradient(90deg,
