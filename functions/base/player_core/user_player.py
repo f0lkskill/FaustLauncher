@@ -43,6 +43,8 @@ class PlayerSnapshot:
     story_subchapter_id: int | None = None
     story_cleared_nodes: int | None = None
     story_total_nodes: int | None = None
+    # 邮箱中尚未领取的邮件数量；None 表示未知。
+    mail_count: int | None = None
 
     def summary(self):
         resources = dict(self.resources) if self.resources is not None else {}
@@ -215,6 +217,11 @@ def parse_full_response(snapshot, response):
     )
     story_sub, story_cleared, story_total = parse_story_progress(
         updated.get("mainChapterStateList"))
+    mail_rows = updated.get("mailList")
+    # 已领取的邮件会从 mailList 删除，因此行数即未领取邮件数；
+    # 字段缺失时保留上次有效数量，不把旧值清零。
+    mail_count = (len(mail_rows) if isinstance(mail_rows, list)
+                  else snapshot.mail_count)
     return replace(
         snapshot,
         profile=profile,
@@ -227,6 +234,7 @@ def parse_full_response(snapshot, response):
         story_subchapter_id=story_sub,
         story_cleared_nodes=story_cleared,
         story_total_nodes=story_total,
+        mail_count=mail_count,
     )
 
 

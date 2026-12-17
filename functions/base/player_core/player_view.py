@@ -220,6 +220,7 @@ def format_player_overview(snapshot, *, enabled=True, item_names=None,
         "current_story_node": snapshot.current_story_node,
         "story_progress": _story_progress(snapshot, chapter_names),
         "stamina_recover_at": snapshot.stamina_recover_at,
+        "mail_count": snapshot.mail_count,
         "captured_at": snapshot.captured_at,
         "game_updated_at": snapshot.game_updated_at,
     }

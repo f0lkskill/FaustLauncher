@@ -41,6 +41,7 @@ def main():
         story_subchapter_id=110,
         story_cleared_nodes=6,
         story_total_nodes=7,
+        mail_count=3,
     )
     data = format_player_overview(
         snapshot, enabled=True,
@@ -68,11 +69,13 @@ def main():
         "cleared_nodes": 6, "total_nodes": 7,
     }
     assert data["stamina_recover_at"] == "2026-12-17T02:00:00Z"
+    assert data["mail_count"] == 3
 
     legacy = PlayerSnapshot(PlayerProfile("old", (), None, 0), "t0")
     old = format_player_overview(legacy, enabled=True)
     assert old["available"] and not old["has_game_data"]
     assert old["profile"]["friend_code"] is None
+    assert old["mail_count"] is None
     assert old["core_resources"] == [] and old["items"] == []
     assert old["identities"] is None and old["egos"] is None
     assert old["story_progress"] is None

@@ -75,6 +75,7 @@ def main():
         "personalityList": [{"personality_id": 10601, "level": 80},
                             {"personality_id": 10101, "level": 1}],
         "egoList": [{"ego_id": 20101}, {"ego_id": 20102}],
+        "mailList": [{"mail_id": 1}, {"mail_id": 2}],
         "mainChapterStateList": [
             {"id": 1, "subcss": [
                 {"id": 100, "nss": [{"id": 10001, "ct": 2}]},
@@ -102,6 +103,13 @@ def main():
     assert parsed.story_subchapter_id == 110
     assert parsed.story_cleared_nodes == 1 and parsed.story_total_nodes == 2
     assert parsed.stamina_recover_at == "2026-12-17T00:00:00Z"
+    assert parsed.mail_count == 2
+    # 邮件字段缺失时保留上次数量；空列表表示已确认没有未领取邮件。
+    kept_mail = parse_full_response(
+        parsed, {"updated": {k: v for k, v in payload.items() if k != "mailList"}})
+    assert kept_mail.mail_count == 2
+    assert parse_full_response(
+        parsed, {"updated": dict(payload, mailList=[])}).mail_count == 0
     assert resources["stamina"] == 12
     assert resources["lunacy"] == 3 and resources["modules"] == 4
     assert parsed.summary() == {

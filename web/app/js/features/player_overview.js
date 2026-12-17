@@ -411,8 +411,11 @@ function renderPlayerOverview() {
     : (data.current_story_node !== null && data.current_story_node !== undefined
       ? ('节点 #' + data.current_story_node) : '未知');
   const friendCode = p.friend_code ? String(p.friend_code) : '';
+  const mailCount = data.mail_count;
   const infoRows = [
     ['好友码', friendCode || '未知', !!friendCode],
+    ['未领取邮件', mailCount === null || mailCount === undefined
+      ? '未知' : (ovFormatNumber(mailCount) + ' 封'), false],
     ['主线进度', storyText, false],
     ['游戏时长', ovFormatDuration(p.steam_seconds), false],
     ['数据更新', ovFormatDateTime(data.game_updated_at || data.captured_at), false],
