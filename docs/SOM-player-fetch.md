@@ -3,6 +3,46 @@
 核查版本：[SeedOfMirror d3eb64f3](https://github.com/HZBHZB1234/SeedOfMirror/tree/d3eb64f3)。
 以下是静态源码结论，未登录游戏或向游戏服务器发请求。
 
+## 协议材料专项核查（2026-12-17）
+
+本次向用户指定的 `https://som.lcta.top` 查询了两个公开材料路由：
+`/api/v1/protocol/profile` 和 `/api/v1/protocol/codec-literals`，
+均返回 HTTP 403。未登录，未发送身份票据，未重试绕过拦截。
+`overview` 页面可返回 HTML，不说明 API 允许访问。
+源码 `server/src/api/routes/identity.py` 将材料分发描述为无需认证；
+因此不能把部署环境的 403 直接解释为缺少 SOM 用户令牌。
+
+材料与凭据必须区分：
+
+| 类别 | 内容 | 来源与状态 |
+| --- | --- | --- |
+| 协议 profile | profile_id、游戏版本、同步数据版本、content_hash、操作编号映射 | SOM 分发；本次被拒绝 |
+| codec 材料 | content_hash、xor_source、base64_source | SOM 分发；本次被拒绝；不应在日志输出具体值 |
+| Steam 身份证明 | 当前用户授权生成的短期证明 | 本次未生成，不等于公开 Steam ID |
+| 游戏会话 | 游戏 UID、游戏认证结果、版本上下文 | 登录成功后产生，本次未获取 |
+| SOM 服务令牌 | 工作台登录及托管权限 | 仅使用公开材料接口时，源码不要求它；本地封装不应引入这套账号依赖 |
+
+客户端读取材料的依据为 `ServiceApiClient.GetCodecLiteralsAsync`、
+`GetProtocolProfileAsync`、`ProtocolProfileCache` 和 `ProtocolProfileFile`。
+客户端将材料缓存成文件供 helper 使用；缓存需要复算内容哈希，
+而不是只相信文件自报哈希。操作编号依赖游戏构建，缺失时不能猜测回退。
+`CodecLiterals` 源码表明材料来自游戏构建，但不同文件对分发许可的注释
+存在差异，不能将公开下载等同于拥有自由再分发许可。
+
+现有独立诊断入口：
+
+```powershell
+.\venv\Scripts\python.exe -m functions.base.player_core.protocol_probe
+.\venv\Scripts\python.exe -m functions.base.player_core.protocol_probe --materials-dir <材料目录>
+```
+
+期望文件名为 `profile.json` 和 `codec-literals.json`，支持路由响应信封
+和扁平缓存对象。诊断仅验证结构、明确缺项，不代表完整性和版本已验证。
+`--remote` 显式开启单次材料查询，不自动重试，不读取浏览器登录状态。
+当前只是前置诊断框架，不是完整 SOM 登录复刻，更没有获取真实游戏资料。
+下一步先由部署维护者解释 403 或提供可合法使用的材料文件，再进行哈希和
+本机版本验证；无需为解决此阶段问题提供个人账号凭据。
+
 ## 结论
 
 SOM 使用游戏服务的登录态获取账号数据，不是从 Steam 的游戏时长接口读取库存。
