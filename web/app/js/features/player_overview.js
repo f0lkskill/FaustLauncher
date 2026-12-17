@@ -98,6 +98,8 @@ function ovStatsHtml(data) {
 
 function ovStatHtml(label, value, sub, tone) {
   return '<div class="ov-stat' + (tone ? ' ov-tone-' + tone : '') + '">' +
+    '<span class="ov-stat-mark' + (tone ? ' ov-mark-' + tone : '') +
+      '" aria-hidden="true"></span>' +
     '<span class="ov-stat-label">' + esc(label) + '</span>' +
     '<strong class="ov-stat-value">' + esc(value) + '</strong>' +
     '<span class="ov-stat-sub">' + esc(sub || '') + '</span>' +
@@ -152,12 +154,12 @@ function ovHash(i, salt) {
 // 固定的随手叠放预设：所有资源图片保持相同大小，位置与角度错落但互不遮挡过多，
 // 数量相同的资源每次显示完全一致，从右下角向外自然铺开并保留清晰层次。
 const OV_PLATE_PRESETS = [
-  [12, -4, -8],
-  [20, 4, 26],
-  [4, 2, 24],
-  [18, -12, -28],
-  [9, 8, -22],
-  [23, -6, 14],
+  [8, 10, -12],
+  [26, 21, 14],
+  [10, 22, 12],
+  [24, 11, -16],
+  [17, 17, 18],
+  [20, 13, -6],
 ];
 
 function ovStackPlatesHtml(src, layers) {
@@ -168,7 +170,7 @@ function ovStackPlatesHtml(src, layers) {
     const ratio = layers <= 1 ? 1 : i / (layers - 1);
     const op = (layers <= 1 ? 0.94 : 0.22 + 0.73 * ratio).toFixed(2);
     html += '<img class="ov-res-plate" style="--i:' + i +
-      ';--rx:' + preset[0] + '%;--by:' + preset[1] +
+      ';--rx:' + preset[0] + '%;--by:' + preset[1] + '%' +
       ';--rot:' + preset[2] + 'deg;--op:' + op +
       '" src="' + esc(src) + '" alt="">';
   }
