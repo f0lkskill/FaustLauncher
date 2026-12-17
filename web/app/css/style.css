@@ -2808,11 +2808,11 @@ body.inbox-page-active #main {
    颜色全部走主题变量, 因此跟随皮肤 (含浅色浮士德皮肤) 自动适配。
    ============================================================ */
 /* 两张卡片之间只留 gap 的间距: .card 自带的 margin-bottom 会叠加成双倍空隙 */
-.user-page { display: flex; flex-direction: column; gap: 10px; }
+.user-page { display: flex; flex-direction: column; gap: 8px; }
 .user-page .card { margin-bottom: 0; }
 
 /* 用户页使用自然高度: 成就卡片固定行高, 分页紧跟在列表下方, 不再依赖拉伸 */
-body.user-page-active #main { padding-top: 14px; padding-bottom: 18px; }
+body.user-page-active #main { padding-top: 10px; padding-bottom: 12px; }
 /* 用户页动画期间保持毛玻璃, 避免 body.animating 摘掉 blur 造成整页忽明忽暗 */
 body.user-page-active.animating .card {
   backdrop-filter: blur(calc(var(--glass-factor) * 22px)) !important;
@@ -2826,7 +2826,7 @@ body.user-page-active.animating .res-card {
 #page-user .user-achievement { display: block; }
 
 /* ---------- 身份卡 (保持紧凑, 但不把控件压得过小) ---------- */
-.user-card { position: relative; overflow: hidden; padding: 12px 16px 10px; }
+.user-card { position: relative; overflow: hidden; padding: 9px 16px 8px; }
 .user-card::after {
   content: ''; position: absolute; inset: 0; z-index: 0; pointer-events: none;
   background: radial-gradient(520px 200px at 88% -30%, rgba(var(--accent-rgb), .18), transparent 70%);
@@ -2883,7 +2883,7 @@ body.user-page-active.animating .res-card {
 }
 .user-meta-item .btn-icon .ico { width: 14px; height: 14px; }
 .user-id-toggle { flex-shrink: 0; }   /* 图标按钮: 尺寸沿用 .btn-icon */
-.user-actions { position: relative; z-index: 1; display: flex; gap: 8px; flex-wrap: wrap; margin-top: 10px; }
+.user-actions { position: relative; z-index: 1; display: flex; gap: 8px; flex-wrap: wrap; margin-top: 7px; }
 
 /* 账户面板的按钮行: 五颗按钮**强制挤在一行并整体居中**。
    做法是同时收紧四样东西 —— 不换行、按钮内边距、字号、图标尺寸与间距；
@@ -2898,15 +2898,15 @@ body.user-page-active.animating .res-card {
 @media (max-width: 620px) { #page-user .user-actions { flex-wrap: wrap; } }
 
 /* ---------- 玩家数据面板: 居中选项卡 ---------- */
-#page-user .user-player > .player-card { padding: 6px 8px 10px; }
+#page-user .user-player > .player-card { padding: 4px 8px 8px; }
 .player-tabs {
   display: flex; align-items: center; justify-content: center; gap: 8px;
-  padding: 4px 8px 8px;
+  padding: 2px 8px 5px;
 }
 .player-tab {
   font-family: var(--font); font-size: 13px; cursor: pointer;
   border-radius: 8px; border: 1px solid var(--border-2);
-  padding: 7px 26px; color: var(--text-2); background: var(--card-2);
+  padding: 5px 26px; color: var(--text-2); background: var(--card-2);
   transition: border-color .18s ease, color .18s ease, background-color .18s ease;
 }
 .player-tab:hover { color: var(--text); }
@@ -3020,21 +3020,19 @@ body.user-page-active.animating .res-card {
 
 #page-user #ach-list {
   display: flex; flex-direction: column; height: auto;
-  overflow-y: auto;
-  /* 动画期间的 16px 位移不显示滚动条, 滚轮仍可正常滚动 */
-  scrollbar-width: none;
+  /* 每页固定 5 张卡, 不创建内部滚动区域, 避免卡片溢出触发滚动条 */
+  overflow: visible;
   /* 容器固定为 5 张卡的高度: 某页只有 1 条时也不会缩成一截 */
-  min-height: calc(5 * 79px + 4 * 8px + 12px);
-  padding: 6px; gap: 8px;
+  min-height: calc(5 * 79px + 4 * 6px + 8px);
+  padding: 4px 6px; gap: 6px;
 }
-#page-user #ach-list::-webkit-scrollbar { display: none; }
 #page-user #ach-list .res-card { flex: 0 0 79px; height: 79px; }
 #page-user .res-card { padding: 6px 12px; gap: 10px; }
 #page-user .ach-card .ach-icon { width: 52px; height: 52px; border-radius: 12px; }
 #page-user .ach-card .ach-icon svg { width: 27px; height: 27px; }
 #page-user .ach-card .ach-icon .ach-art { border-radius: 10px; }
 #page-user .res-title { font-size: 14px; }
-#page-user .res-pagination { margin-top: 6px; padding-bottom: 0; }
+#page-user .res-pagination { margin-top: 4px; padding-bottom: 0; }
 #page-user .res-pagination button { width: 28px; height: 28px; font-size: 12px; }
 
 /* ---------- 操作冷却提示 ---------- */

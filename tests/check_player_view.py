@@ -5,9 +5,12 @@ import tempfile
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
+from functions.base.common import path_utils
+from functions.base.player_core import player_view
 from functions.base.player_core.player_view import (
     _load_item_names, _load_stage_chapters, format_player_overview)
 from functions.base.player_core.user_player import PlayerProfile, PlayerSnapshot
+from functions.web_update import translation_source as ts
 
 
 def main():
@@ -96,6 +99,36 @@ def main():
         assert names == {2: "免费狂气", 201: "纺锤", 111: "第8赛季提取券"}
         chapters = _load_stage_chapters(str(lang))
         assert chapters[110] == {"chapter": "章节X", "title": "凝视之下"}
+
+    # 插件自定义汉化源不在 lang/ 下, 必须按来源目录读取; 目录缺失时回退内置。
+    with tempfile.TemporaryDirectory() as tmp:
+        root = Path(tmp)
+        custom_rel = Path("addons") / "LCTA_定期翻译插件" / "LCTA_AU"
+        custom = root / custom_rel
+        custom.mkdir(parents=True)
+        (custom / "Items.json").write_text(json.dumps({"dataList": [
+            {"id": 201, "name": "自定义纺锤"}]}, ensure_ascii=False),
+            encoding="utf-8")
+        builtin = root / "lang" / "LLC_zh-CN"
+        builtin.mkdir(parents=True)
+        (builtin / "Items.json").write_text(json.dumps({"dataList": [
+            {"id": 201, "name": "内置纺锤"}]}, ensure_ascii=False),
+            encoding="utf-8")
+        old_sources = list(ts.extend_translate_source)
+        old_root = path_utils.get_app_root
+        path_utils.get_app_root = lambda create=True: str(root)
+        try:
+            ts.extend_translate_source[:] = [
+                ts.CustomTranslateSource(custom_rel.as_posix(), "LCTA_AU")]
+            assert Path(player_view._lang_dir()) == custom
+            assert player_view._item_names() == {201: "自定义纺锤"}
+            ts.extend_translate_source[:] = [
+                ts.CustomTranslateSource("addons/not-exist/LCTA_AU", "LCTA_AU")]
+            assert Path(player_view._lang_dir()) == builtin
+            assert player_view._item_names() == {201: "内置纺锤"}
+        finally:
+            path_utils.get_app_root = old_root
+            ts.extend_translate_source[:] = old_sources
     print("Passed player view checks")
 
 

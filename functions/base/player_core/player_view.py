@@ -45,18 +45,43 @@ def _load_item_names(lang_dir):
 
 
 def _lang_dir():
+    """当前汉化包的真实本地目录。
+
+    内置来源位于 ``lang/<目录名>``，插件注册的自定义来源（例如 LCTA）
+    则可能位于 ``addons/...`` 下，必须优先按来源路径解析，而不是继续
+    拼 ``lang/<目录名>``。来源目录不存在时再退回内置汉化包。
+    """
     try:
         from functions.base.common.path_utils import get_app_root
         root = get_app_root()
     except Exception:  # noqa: BLE001
         root = os.path.abspath(os.path.join(
             os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+    candidates = []
     try:
-        from functions.web_update.translation_source import get_translation_dir_name
+        from functions.web_update.translation_source import (
+            get_builtin_translation_dir, get_translation_dir,
+            get_translation_dir_name)
+        source_dir = get_translation_dir()
+        if source_dir:
+            candidates.append(
+                source_dir if os.path.isabs(source_dir)
+                else os.path.join(root, source_dir))
         lang_name = get_translation_dir_name()
+        if lang_name:
+            candidates.append(os.path.join(root, "lang", lang_name))
+        builtin_dir = get_builtin_translation_dir()
+        if builtin_dir:
+            candidates.append(
+                builtin_dir if os.path.isabs(builtin_dir)
+                else os.path.join(root, builtin_dir))
     except Exception:  # noqa: BLE001
-        lang_name = "LLC_zh-CN"
-    return os.path.join(root, "lang", lang_name)
+        pass
+    candidates.append(os.path.join(root, "lang", "LLC_zh-CN"))
+    for path in candidates:
+        if os.path.isdir(path):
+            return path
+    return candidates[0] if candidates else ""
 
 
 def _item_names():
