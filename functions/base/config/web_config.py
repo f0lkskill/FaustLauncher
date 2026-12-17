@@ -20,7 +20,7 @@ except ImportError:
 if getattr(sys, "frozen", False):
     _PROJECT_ROOT = os.path.dirname(os.path.abspath(sys.executable))
 else:
-    _PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+    _PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 
 CONFIG_PATH = os.path.join(_PROJECT_ROOT, "config", "web_config.json")
 

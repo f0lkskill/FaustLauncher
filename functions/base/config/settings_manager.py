@@ -11,7 +11,7 @@ description/page 的对象。设置页、Web API、启动流程和插件统一�
 import os
 from threading import RLock
 from functions.base.common.json_io import read_json, write_json
-from functions.base.launcher_mode import STEAM_BINDING_KEY
+from functions.base.startup.launcher_mode import STEAM_BINDING_KEY
 
 #: 已下线功能对应的设置键 -> 对外强制暴露的值。
 #:

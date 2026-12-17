@@ -6,7 +6,7 @@
     python tools/build/gen_il2cpp_names.py [源 txt 路径]
 
 默认源文件是 ``addons/全角色随机人格/Assets/runtime/il2cpp-api-names.txt``，
-产物固定为 ``functions/base/il2cpp_api_names.py``。
+产物固定为 ``functions/base/runtime/il2cpp_api_names.py``。
 
 为什么内嵌而不是读文件：插件/启动器不该依赖「某个插件目录里恰好有一份表」，
 内嵌进 Python 模块后，打包出来的启动器自带这张表，任何安装都能算出映射。
@@ -23,7 +23,7 @@ HEADER = '''# -*- coding: utf-8 -*-
 游戏把 ``GameAssembly.dll`` 里这些 ``il2cpp_*`` 导出改成了混淆名，但
 ``UnityPlayer.dll`` 的 ``.text`` 段仍按固定顺序 ``lea`` 引用它们；把
 「基准顺序」和「UnityPlayer 里 lea 的先后顺序」对齐，就能还原混淆名
-（见 :mod:`functions.base.il2cpp_exports`）。
+（见 :mod:`functions.base.runtime.il2cpp_exports`）。
 
 表内嵌成 Python 常量，不依赖插件目录或外部文件 —— 打包后的启动器即便
 没装任何自带表的插件，也能自己算出映射。游戏更新导致布局变化时，重新
@@ -53,7 +53,7 @@ def main(argv: list[str]) -> int:
     if not names:
         print(f"基准表为空: {src}")
         return 1
-    out_path = os.path.join(root, "functions", "base", "il2cpp_api_names.py")
+    out_path = os.path.join(root, "functions", "base", "runtime", "il2cpp_api_names.py")
     with open(out_path, "w", encoding="utf-8", newline="\n") as handle:
         handle.write(HEADER)
         for name in names:

@@ -4,7 +4,7 @@ import tkinter as tk
 import threading
 import time
 from functions.base.ui.window_utils import center_window
-from functions.base.settings_manager import get_settings_manager
+from functions.base.config.settings_manager import get_settings_manager
 from functions.base.ui.color_scheme import C, ThemeColors
 
 BG_COLOR: str = get_settings_manager().get_setting("bg_color") # type: ignore

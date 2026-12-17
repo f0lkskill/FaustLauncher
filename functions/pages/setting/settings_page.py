@@ -2,7 +2,7 @@
 
 import tkinter as tk
 from tkinter import ttk, filedialog, messagebox, colorchooser
-from functions.base.settings_manager import get_settings_manager
+from functions.base.config.settings_manager import get_settings_manager
 from functions.base.ui.color_scheme import C, ThemeColors, border_color
 from functions.base.ui.custom_notebook import CustomNotebook
 from functions.base.ui.style_utils import apply_scrollbar_style, RoundedFrame, RoundedButton
@@ -22,13 +22,13 @@ def _after_setting_change(key, value):
     绑定要关掉/拉起 Steam，耗时且会阻塞 UI，所以一律丢后台线程。
     """
     try:
-        from functions.base.launcher_mode import STEAM_BINDING_KEY
+        from functions.base.startup.launcher_mode import STEAM_BINDING_KEY
         if str(key) != str(STEAM_BINDING_KEY):
             return
 
         import threading
         from functions.base.steam import steam_binding
-        from functions.base.settings_manager import get_settings_manager
+        from functions.base.config.settings_manager import get_settings_manager
 
         # 取设置总入口的生效值：该键已下线，旧界面即使传来 True 也按关闭处理。
         effective = get_settings_manager().get_setting(key)

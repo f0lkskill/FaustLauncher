@@ -26,8 +26,8 @@ from functions.pages.download.download_gui import DownloadGUI
 from functions.web_update.github_utils import GitHubReleaseFetcher
 from functions.web_update.download_utils import check_need_up_translate
 from functions.web_update import fast_download
-from functions.base.settings_manager import get_settings_manager
-from functions.base.web_config import get_webnote
+from functions.base.config.settings_manager import get_settings_manager
+from functions.base.config.web_config import get_webnote
 
 SEVEN_ZIP_PATH = r"resources\7-zip\7z.exe"
 settings_manager = get_settings_manager()
@@ -510,7 +510,7 @@ def _find_refer_root() -> str:
     from functions.web_update.translation_source import (
         get_translation_dir_name, get_translation_dir,
     )
-    from functions.base.settings_manager import get_settings_manager as _gsm
+    from functions.base.config.settings_manager import get_settings_manager as _gsm
 
     game_path = _gsm().get_setting('game_path')
     if game_path:
@@ -573,7 +573,7 @@ def _ensure_refer_root(gui) -> str:
         if not os.path.isdir(src):
             gui.current_file_var.set("自动获取参考包失败: 解压产物结构异常")
             return ""
-        from functions.base.game_launcher import safe_merge_dirs
+        from functions.base.game.game_launcher import safe_merge_dirs
         if os.path.isdir(target):
             import shutil as _sh
             _sh.rmtree(target, ignore_errors=True)
@@ -596,7 +596,7 @@ def _install_ourplay(gui, temp_file, game_path, version, is_god):
     import json
     from functions.web_update.ourplay_download import prepare_ourplay_dir
     from functions.web_update.translation_source import get_builtin_translation_dir
-    from functions.base.game_launcher import safe_merge_dirs
+    from functions.base.game.game_launcher import safe_merge_dirs
     import shutil as _shutil
 
     gui.current_file_var.set("正在处理汉化包结构...")

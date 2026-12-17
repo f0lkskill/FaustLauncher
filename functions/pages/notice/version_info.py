@@ -5,7 +5,7 @@ from tkinter import messagebox, ttk
 import os
 import re
 from functions.base.ui.window_utils import center_window
-from functions.base.settings_manager import get_settings_manager
+from functions.base.config.settings_manager import get_settings_manager
 from functions.base.ui.color_scheme import C
 
 bg_color:str = get_settings_manager().get_setting('bg_color') # type: ignore

@@ -14,7 +14,7 @@ import os
 import sys
 import threading
 
-from functions.base.skin_theme import SkinBridge, full_theme_css
+from functions.base.ui.skin_theme import SkinBridge, full_theme_css
 
 TITLEBAR_HEIGHT = 40
 CHROME_STYLE_ID = "fl-chrome"
@@ -539,7 +539,7 @@ def theme_revision() -> str:
     sid = ""
     mtime = 0.0
     try:
-        from functions.base import skin_theme as st
+        from functions.base.ui import skin_theme as st
         sid = st.active_skin_id() or ""
         if sid:
             d = st.skin_dir(sid)

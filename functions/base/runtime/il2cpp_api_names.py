@@ -4,7 +4,7 @@
 游戏把 ``GameAssembly.dll`` 里这些 ``il2cpp_*`` 导出改成了混淆名，但
 ``UnityPlayer.dll`` 的 ``.text`` 段仍按固定顺序 ``lea`` 引用它们；把
 「基准顺序」和「UnityPlayer 里 lea 的先后顺序」对齐，就能还原混淆名
-（见 :mod:`functions.base.il2cpp_exports`）。
+（见 :mod:`functions.base.runtime.il2cpp_exports`）。
 
 表内嵌成 Python 常量，不依赖插件目录或外部文件 —— 打包后的启动器即便
 没装任何自带表的插件，也能自己算出映射。游戏更新导致布局变化时，重新

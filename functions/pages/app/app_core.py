@@ -4,9 +4,9 @@ import os
 import sys
 from subprocess import Popen
 from threading import Thread
-from functions.base.settings_manager import get_settings_manager
+from functions.base.config.settings_manager import get_settings_manager
 from functions.web_update.translation_source import get_translation_dir
-from functions.base.sound_utils import play_sound
+from functions.base.ui.sound_utils import play_sound
 from functions.base.ui.color_scheme import lighten_color as _lighten_color, darken_color as _darken_color
 import tkinter as tk
 from functions.extension.addon.addon_utils import AddonManager
@@ -349,7 +349,7 @@ class FaustLauncherCore:
         if not has_notify:
             if current_version == "V0.8.4-LimbusCompany_Release":
                 from tkinter.messagebox import showinfo
-                from functions.base.sound_utils import play_sound
+                from functions.base.ui.sound_utils import play_sound
                 play_sound("assets/voices/welcome_1.wav")
                 showinfo("你知道吗？", "当前版本 V0.8.4 是一个特殊版本！\n前面忘了，后面忘了，总之\n0!!! 8!!! 4!!! 康破尼！！！")
             else:

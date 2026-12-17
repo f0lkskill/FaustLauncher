@@ -444,7 +444,7 @@ _LAST_BG_PATH: dict = {}
 def _skins_root():
     """内置皮肤目录 (打包后是 ``exe/_internal/web/app_skins``)。"""
     try:
-        from functions.base.skin_store import builtin_root
+        from functions.base.ui.skin_store import builtin_root
         return builtin_root()
     except Exception:
         from functions.base.common.path_utils import get_web_root
@@ -456,7 +456,7 @@ def _skin_dir(skin_id):
     if not sid or sid in (".", "..") or os.path.basename(sid) != sid:
         return ""
     try:
-        from functions.base.skin_store import local_skin_dir
+        from functions.base.ui.skin_store import local_skin_dir
         return local_skin_dir(sid)
     except Exception:
         pass
@@ -466,7 +466,7 @@ def _skin_dir(skin_id):
 def _active_skin_id():
     """内部active皮肤id相关处理。"""
     try:
-        from functions.base.settings_manager import get_settings_manager
+        from functions.base.config.settings_manager import get_settings_manager
         sid = str(get_settings_manager().get_setting(SKIN_SETTING_KEY) or "").strip()
     except Exception:
         return ""
@@ -512,7 +512,7 @@ def _file_uri(path, max_side=1600, quality=82):
 def _bg_blur_setting():
     """内部bgblursetting相关处理。"""
     try:
-        from functions.base.settings_manager import get_settings_manager
+        from functions.base.config.settings_manager import get_settings_manager
         return float(get_settings_manager().get_setting("bg_gaussian_blur_factor") or 0.0)
     except Exception:
         return 0.0
@@ -590,7 +590,7 @@ def _skin_meta(skin_id):
     """皮肤 config.json 内容 (走 skin_store 的扫描缓存, 一次渲染只读一次盘)。"""
     sid = str(skin_id or "").strip()
     try:
-        from functions.base.skin_store import local_skin_meta
+        from functions.base.ui.skin_store import local_skin_meta
         meta = local_skin_meta(sid)
         if meta:
             return meta
@@ -680,7 +680,7 @@ def _skin_profile_uris(entries, cloud):
     光取图就能卡住好几秒, 所以统一扔进线程池, 且只在首屏渲染完之后调用
     (:meth:`AppApi.get_skin_icons`)。
     """
-    from functions.base import skin_store
+    from functions.base.ui import skin_store
     from concurrent.futures import ThreadPoolExecutor
 
     out = _skin_local_profile_uris(entries)
@@ -1631,7 +1631,7 @@ class AppApi:
     def _bind_skin_events(self):
         """绑定皮肤的后台任务: 云端清单预取 + 当前皮肤的版本补齐。"""
         try:
-            from functions.base import skin_store
+            from functions.base.ui import skin_store
         except Exception:
             return
 
@@ -1787,7 +1787,7 @@ class AppApi:
 
     def get_bootstrap(self):
         """获取bootstrap。"""
-        from functions.base.settings_manager import get_settings_manager
+        from functions.base.config.settings_manager import get_settings_manager
         sm = get_settings_manager()
         features = [
             {"name": "📁 游戏目录", "desc": "打开边狱巴士安装目录", "image": "game_directory.png"},
@@ -1991,7 +1991,7 @@ class AppApi:
         首屏要快: 只算本地小图 (已有缓存), 云端封面图先给空, 由前端随后调
         :meth:`_push_skin_icons` —— 远程拉图是秒级的, 混进来整个列表就卡住。
         """
-        from functions.base import skin_store
+        from functions.base.ui import skin_store
         from functions.base.player_core.user_system import load_user, _value as _user_value
 
         user_data = load_user()
@@ -2053,7 +2053,7 @@ class AppApi:
         列表先用本地图撑住首屏, 这个桥调用在页面渲染之后才发起, 取完由前端
         原地换图 —— 用户看到的是"卡片先出现、封面稍后到", 而不是整页空等。
         """
-        from functions.base import skin_store
+        from functions.base.ui import skin_store
 
         entries = skin_store.entry_list()
         cloud = skin_store.cloud_theme_map()
@@ -2073,7 +2073,7 @@ class AppApi:
 
         下载动作会阻塞当前桥调用, 进度按下载抽屉的事件格式推给前端。
         """
-        from functions.base import skin_store
+        from functions.base.ui import skin_store
 
         sid = str(skin_id or "").strip()
         if not sid:
@@ -2085,7 +2085,7 @@ class AppApi:
 
     def install_skin(self, skin_id="", download_id=""):
         """强制重新下载并覆盖安装皮肤 (``needs_update`` 的手动入口)。"""
-        from functions.base import skin_store
+        from functions.base.ui import skin_store
 
         sid = str(skin_id or "").strip()
         if not sid:
@@ -2112,7 +2112,7 @@ class AppApi:
         设置里没有皮肤 = 用户就想用默认外观 (不套第三方皮肤), 这里什么都不做,
         直接放行。
         """
-        from functions.base import skin_store
+        from functions.base.ui import skin_store
 
         sid = str(_active_skin_id() or "").strip()
         if not sid:
@@ -2414,7 +2414,7 @@ class AppApi:
         旧接口即使再传 True，也只会按 False 同步（清除绑定）。
         """
         try:
-            from functions.base.launcher_mode import STEAM_BINDING_KEY
+            from functions.base.startup.launcher_mode import STEAM_BINDING_KEY
         except Exception:
             return False
         if str(key) != str(STEAM_BINDING_KEY):
@@ -2714,7 +2714,7 @@ class AppApi:
         except Exception as e:
             print(f"读取贡献者配置失败: {e}")
         try:
-            from functions.base.settings_manager import get_settings_manager
+            from functions.base.config.settings_manager import get_settings_manager
             data.setdefault('program', {})
             data['program']['version'] = str(get_settings_manager().get_setting('version_info') or '')
         except Exception:
@@ -2744,7 +2744,7 @@ class AppApi:
         """获取音效。"""
         try:
             if kind == 'welcome':
-                from functions.base.settings_manager import get_settings_manager
+                from functions.base.config.settings_manager import get_settings_manager
                 p = str(get_settings_manager().get_setting("welcome_sound") or '')
             else:
                 p = 'assets/voices/click.wav'
@@ -2942,7 +2942,7 @@ class AppApi:
     def force_uninstall_all_mods(self):
         """把所有 Mod 对游戏资源的改写还原成原版（强卸载）。"""
         try:
-            from functions.base import mod_force_uninstall as mfu
+            from functions.base.game import mod_force_uninstall as mfu
             plan = mfu.scan()
             if not plan:
                 return {'ok': True, 'total': 0, 'uninstalled': [], 'missing': [],
@@ -2966,7 +2966,7 @@ class AppApi:
         if not mod_name:
             return {'ok': False, 'error': '缺少 Mod 名称'}
         try:
-            from functions.base import mod_force_uninstall as mfu
+            from functions.base.game import mod_force_uninstall as mfu
             plan = mfu.scan_mod(mod_name)
             if not plan:
                 return {'ok': True, 'total': 0, 'uninstalled': [], 'missing': [],
@@ -4030,7 +4030,7 @@ if %errorlevel% equ 0 (
     def _check_dc_config(self):
         """内部检查dc配置。"""
         try:
-            from functions.base.web_config import get_webnote
+            from functions.base.config.web_config import get_webnote
             addon_addr = get_webnote('addon_info')[0]
             mod_addr = get_webnote('mod_info')[0]
             if not addon_addr or not mod_addr:
@@ -4608,7 +4608,7 @@ if %errorlevel% equ 0 (
     def get_changelog(self):
         """获取changelog。"""
         try:
-            from functions.base.web_config import get_webnote
+            from functions.base.config.web_config import get_webnote
             from functions.webFunc.Webnote import Note
             from json import loads
             note = Note("version_info", get_webnote('version_info')[0])
@@ -4719,10 +4719,10 @@ if %errorlevel% equ 0 (
     def check_update(self):
         """检查更新。"""
         try:
-            from functions.base.web_config import get_webnote
+            from functions.base.config.web_config import get_webnote
             from functions.webFunc.Webnote import Note
             from json import loads
-            from functions.base.settings_manager import get_settings_manager
+            from functions.base.config.settings_manager import get_settings_manager
             sm = get_settings_manager()
             current = str(sm.get_setting('version_info') or '')
             note = Note("version_info", get_webnote('version_info')[0])
@@ -4731,7 +4731,7 @@ if %errorlevel% equ 0 (
                 return {'current': current, 'has_update': False, 'error': '未配置版本信息'}
             info = loads(note.note_content)
             latest = (info.get('latest_release_version') or '').strip()
-            from functions.base.version_compare import is_newer_version
+            from functions.base.config.version_compare import is_newer_version
             entry = info.get('versions', {}).get(latest, {}) if latest else {}
             return {
                 'current': current,
@@ -4872,7 +4872,7 @@ if %errorlevel% equ 0 (
         import os
         game_path = ''
         try:
-            from functions.base.settings_manager import get_settings_manager
+            from functions.base.config.settings_manager import get_settings_manager
             game_path = str(get_settings_manager().get_setting('game_path') or '')
         except Exception:
             pass
@@ -5262,7 +5262,7 @@ def _idle_count(pid):
     """
 
     try:
-        from functions.base import hang_probe
+        from functions.base.game import hang_probe
 
         now = hang_probe.cpu_seconds(pid)
     except Exception:
@@ -5293,7 +5293,7 @@ def _monitor_game_process(window_ref):
 
     def _check_hang():
         """只报告持续无响应；窗口消失或低 CPU 都不能证明可安全强杀。"""
-        from functions.base import hang_probe
+        from functions.base.game import hang_probe
         for pid in _game_process_pids():
             try:
                 if hang_probe.find_hung_windows(pid):

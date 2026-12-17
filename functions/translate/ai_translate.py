@@ -1,7 +1,7 @@
 """translate 子模块：<ai_translate>（具体职责见函数文档）。"""
 
 import requests
-from functions.base.settings_manager import get_settings_manager
+from functions.base.config.settings_manager import get_settings_manager
 
 
 class AITranslator:

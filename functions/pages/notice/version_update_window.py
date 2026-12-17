@@ -20,7 +20,7 @@ if _PROJECT_ROOT not in sys.path:
 
 from functions.base.common.path_utils import get_web_root
 from functions.base.common.markdown_render import md_to_html as _common_md_to_html
-from functions.base.skin_theme import window_background
+from functions.base.ui.skin_theme import window_background
 from functions.base.ui.window_chrome import (
     WindowChromeBridge,
     apply_window_chrome,

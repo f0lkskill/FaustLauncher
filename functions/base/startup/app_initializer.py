@@ -15,8 +15,8 @@ from functions.pages.tools.custom_translation_window import run_custom_translati
 from functions.pages.app.app_core import FaustLauncherCore
 from functions.pages.app.app_ui import FaustLauncherUI, check_single_instance
 from functions.pages.notice.loading_info import create_simple_splash
-from functions.base.settings_manager import get_settings_manager
-from functions.base.sound_utils import play_sound
+from functions.base.config.settings_manager import get_settings_manager
+from functions.base.ui.sound_utils import play_sound
 
 WEB_UI_FLAG = 'WEB_UI'
 TK_UI_FLAG = 'TK_UI'
@@ -81,7 +81,7 @@ def run_launcher_mode(debug=False):
     这正是「从 Steam 点启动后弹窗卡死」的原因。mod 加载进度窗口不受影响——它是
     另一个进程，自己跑自己的 mainloop。
     """
-    from functions.base.headless_ui import install as _install_headless_ui
+    from functions.base.startup.headless_ui import install as _install_headless_ui
     _install_headless_ui()
 
     print("[LauncherMode] 以 Steam 启动器模式运行")
@@ -246,7 +246,7 @@ def _reconcile_steam_binding():
     删掉的旧启动器，用户从 Steam 点游戏只会毫无反应，永远走不到启动游戏那段代码。
     只有「启动器自己被打开」这个时刻是必然发生的，所以检查点只能在这里。
     """
-    from functions.base.launcher_mode import is_launcher_mode
+    from functions.base.startup.launcher_mode import is_launcher_mode
     if is_launcher_mode():
         # launcher-mode 是 Steam 按启动项拉起来的：此刻启动项必然指向自己，
         # 再去关 Steam 会把正在拉起的这条链路自己掐断。
@@ -271,7 +271,7 @@ def _start_steam_binding_reconcile():
 
 def detect_ui_mode() -> bool:
     """检测界面mode。"""
-    from functions.base.settings_manager import get_settings_manager
+    from functions.base.config.settings_manager import get_settings_manager
     if "--tk-ui" in sys.argv:
         pass
     elif "--web-ui" in sys.argv or get_settings_manager().get_setting("ui_mode") != 0:
@@ -306,7 +306,7 @@ def launch_app():
         _project_root = os.path.dirname(os.path.abspath(sys.executable))
     else:
         _project_root = os.path.abspath(
-            os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+            os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
     _old_updater = os.path.join(_project_root, "updater.vbs")
     if os.path.exists(_old_updater):
         try:

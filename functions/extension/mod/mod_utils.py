@@ -34,7 +34,7 @@ import hashlib
 import datetime
 import shutil
 from typing import List, Dict, Any
-from functions.base.settings_manager import SettingsManager
+from functions.base.config.settings_manager import SettingsManager
 from functions.base.common.path_utils import get_mod_root_dir
 from functions.web_update.translation_source import get_translation_dir_name as _translation_dir_name
 from subprocess import run, CREATE_NO_WINDOW
@@ -547,7 +547,7 @@ class ModManager:
 
     注意：这里的「卸载」只清理**投放目录**里的副本，不动 Mod 源目录，也
     不还原游戏本体资源；要还原游戏本体被改写的资源请用
-    `functions.base.mod_force_uninstall`（强卸载）。
+    `functions.base.game.mod_force_uninstall`（强卸载）。
 
     Attributes:
         mod_dir: Mod 源目录名，相对于启动器根目录（即 `mods`）。
@@ -1122,7 +1122,7 @@ class ModManager:
            版本标记。
 
         注意：这里**不会**还原游戏本体被 Mod 改写的资源，也不会删除 Mod
-        源目录；完全还原请用 `functions.base.mod_force_uninstall` 的强卸载。
+        源目录；完全还原请用 `functions.base.game.mod_force_uninstall` 的强卸载。
 
         Args:
             mod_name: Mod 目录名。

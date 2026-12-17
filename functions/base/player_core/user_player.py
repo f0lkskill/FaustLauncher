@@ -12,7 +12,7 @@ from datetime import datetime, timezone
 from pathlib import Path
 
 from functions.base.player_core import steam_playtime, user_system
-from functions.base.settings_manager import get_settings_manager
+from functions.base.config.settings_manager import get_settings_manager
 
 
 @dataclass(frozen=True)

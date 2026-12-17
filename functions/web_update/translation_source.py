@@ -9,7 +9,7 @@ from __future__ import annotations
 
 import os
 
-from functions.base.settings_manager import get_settings_manager
+from functions.base.config.settings_manager import get_settings_manager
 
 SOURCE_ZERO = 0
 SOURCE_OURPLAY = 1

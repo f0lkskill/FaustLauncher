@@ -19,7 +19,7 @@
 from __future__ import annotations
 
 from functions.base.steam import steam_launch_options as _slo
-from functions.base.settings_manager import get_settings_manager
+from functions.base.config.settings_manager import get_settings_manager
 
 COMMAND_TOKEN = "%command%"
 D3D11_FLAG = "-force-d3d11"

@@ -12,7 +12,7 @@ Steam 会先拉起启动器（`%command%` 是 Steam 对「游戏本身那条命�
 """
 
 from functions.base.steam import steam_launch_options as _slo
-from functions.base.launcher_mode import LAUNCHER_MODE_FLAG, launcher_command
+from functions.base.startup.launcher_mode import LAUNCHER_MODE_FLAG, launcher_command
 
 __all__ = [
     "COMMAND_TOKEN",
@@ -123,8 +123,8 @@ def reconcile(*, restart_steam: bool = True, kill_timeout: float = 20.0) -> dict
     残缺的绑定）都不作数，以设置项为唯一事实源——开启就写满，关闭就清空。
     已经一致时直接返回，不关 Steam 也不写文件。
     """
-    from functions.base.launcher_mode import STEAM_BINDING_KEY
-    from functions.base.settings_manager import get_settings_manager
+    from functions.base.startup.launcher_mode import STEAM_BINDING_KEY
+    from functions.base.config.settings_manager import get_settings_manager
 
     enabled = bool(get_settings_manager().get_setting(STEAM_BINDING_KEY))
     return apply(enabled, restart_steam=restart_steam, kill_timeout=kill_timeout)

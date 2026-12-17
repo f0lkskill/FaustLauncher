@@ -32,7 +32,7 @@ _session_base = ""
 def api_path(name: str, **parts) -> str:
     """从私有 web_config.json 读取 API 路由，源码里不再硬编码路径。"""
     try:
-        from functions.base.web_config import get_web_config
+        from functions.base.config.web_config import get_web_config
         routes = (get_web_config() or {}).get("routes") or {}
     except Exception:
         routes = {}
@@ -87,7 +87,7 @@ def api_base() -> str:
     """apibase相关处理。"""
     base = ""
     try:
-        from functions.base.web_config import get_api_base
+        from functions.base.config.web_config import get_api_base
         base = get_api_base()
     except Exception:
         base = ""

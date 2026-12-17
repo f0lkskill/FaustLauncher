@@ -1,7 +1,7 @@
 """web_update 子模块：<update_resource>（具体职责见函数文档）。"""
 
 from functions.webFunc import Note
-from functions.base.web_config import get_webnote
+from functions.base.config.web_config import get_webnote
 from functions.web_update.zeroasso_download import download_and_extract_gui, DownloadGUI
 from json import loads,dumps
 from threading import Thread

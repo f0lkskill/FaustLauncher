@@ -75,7 +75,7 @@ def get_note_bases():
     """返回笔记 URL 模板列表，优先取 web_config，缺失时用内置默认地址。"""
     bases = []
     try:
-        from functions.base.web_config import get_web_config
+        from functions.base.config.web_config import get_web_config
         raw = (get_web_config() or {}).get("webnote_bases")
         if isinstance(raw, str):
             raw = [raw]
@@ -100,7 +100,7 @@ def _publish_route(name):
         if from_env.startswith("/"):
             return from_env
     try:
-        from functions.base.web_config import get_web_config
+        from functions.base.config.web_config import get_web_config
         routes = (get_web_config() or {}).get("publish_routes")
         if isinstance(routes, dict):
             path = routes.get(name)
@@ -117,7 +117,7 @@ def get_update_url():
     if from_env.startswith(("http://", "https://")):
         return from_env.rstrip("/")
     try:
-        from functions.base.web_config import get_api_base
+        from functions.base.config.web_config import get_api_base
         path = _publish_route("note_write")
         base = get_api_base()
         if path and base:
@@ -156,7 +156,7 @@ def configured_note_names():
             names.append(text)
 
     try:
-        from functions.base.web_config import get_embedded_webnote_address, get_web_config
+        from functions.base.config.web_config import get_embedded_webnote_address, get_web_config
     except Exception:
         return names
     data = get_web_config() or {}
@@ -560,7 +560,7 @@ def publish_url(name):
     if not path:
         return ""
     try:
-        from functions.base.web_config import get_api_base
+        from functions.base.config.web_config import get_api_base
         base = get_api_base()
     except Exception:
         base = ""
@@ -660,7 +660,7 @@ class Note:
 
         add(self._requested)
         try:
-            from functions.base.web_config import get_embedded_webnote_address
+            from functions.base.config.web_config import get_embedded_webnote_address
             add(get_embedded_webnote_address(self.note_id))
         except Exception:
             pass

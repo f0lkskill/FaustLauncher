@@ -15,7 +15,7 @@ else:
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-from functions.base.skin_theme import window_background  # noqa: E402
+from functions.base.ui.skin_theme import window_background  # noqa: E402
 from functions.base.ui.window_chrome import (  # noqa: E402
     WindowChromeBridge,
     apply_window_chrome,

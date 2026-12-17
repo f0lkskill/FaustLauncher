@@ -236,7 +236,7 @@ _link_cache_loaded = False
 def _LinkCacheTTL():
     """内部Link（缓存）TTL相关处理。"""
     try:
-        from functions.base.web_config import get_lanzou_config
+        from functions.base.config.web_config import get_lanzou_config
         raw = get_lanzou_config().get("link_cache_ttl_sec")
         if raw is not None:
             return max(float(raw), 0.0)
@@ -463,7 +463,7 @@ _acw_lock = threading.Lock()
 def _MinInterval():
     """内部MinInterval相关处理。"""
     try:
-        from functions.base.web_config import get_lanzou_config
+        from functions.base.config.web_config import get_lanzou_config
         raw = get_lanzou_config().get("min_interval_sec")
         if raw is not None:
             return max(float(raw), 0.0)
@@ -485,7 +485,7 @@ class _TokenBucket:
 def _Burst():
     """内部Burst相关处理。"""
     try:
-        from functions.base.web_config import get_lanzou_config
+        from functions.base.config.web_config import get_lanzou_config
         raw = get_lanzou_config().get("burst_requests")
         if raw is not None:
             return max(int(raw), 1)

@@ -2,7 +2,7 @@
 
 import requests
 import json
-from functions.base.web_config import get_webnote
+from functions.base.config.web_config import get_webnote
 
 DEFAULT_API_KEY = get_webnote('simplenote_api_key')[0]
 

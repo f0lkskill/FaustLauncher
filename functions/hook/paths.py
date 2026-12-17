@@ -49,7 +49,7 @@ def get_game_path(explicit: str = "") -> str:
     if explicit:
         return _normalize(explicit)
     try:
-        from functions.base.settings_manager import get_settings_manager
+        from functions.base.config.settings_manager import get_settings_manager
         configured = str(get_settings_manager().get_setting("game_path") or "").strip()
         if configured and os.path.isfile(os.path.join(configured, GAME_EXE)):
             return _normalize(configured)

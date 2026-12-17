@@ -1510,7 +1510,7 @@ def start_battle_watch(log_callback=None, process_name: str = TARGET_PROCESS,
 def log_verbose_enabled() -> bool:
     """日志verboseenabled相关处理。"""
     try:
-        from functions.base.settings_manager import get_settings_manager
+        from functions.base.config.settings_manager import get_settings_manager
         value = get_settings_manager().get_setting("achievement_log_verbose")
         return bool(value) if value is not None else False
     except Exception:

@@ -16,10 +16,10 @@ def skins_root() -> str:
     """内置皮肤目录 (打包后是 ``exe/_internal/web/app_skins``)。
 
     下载的皮肤可能落在别的可写目录, 那种情况请用
-    :func:`functions.base.skin_store.local_skin_dir`, 它会合并所有根目录。
+    :func:`functions.base.ui.skin_store.local_skin_dir`, 它会合并所有根目录。
     """
     try:
-        from functions.base.skin_store import builtin_root
+        from functions.base.ui.skin_store import builtin_root
         return builtin_root()
     except Exception:
         return ""
@@ -39,7 +39,7 @@ def skin_dir(skin_id) -> str:
     if not sid or sid in (".", "..") or os.path.basename(sid) != sid:
         return ""
     try:
-        from functions.base.skin_store import local_skin_dir
+        from functions.base.ui.skin_store import local_skin_dir
         return local_skin_dir(sid)
     except Exception:
         pass
@@ -73,7 +73,7 @@ _SETTINGS_STATE = {"path": "", "mtime": -1.0}
 def refresh_settings() -> bool:
     """刷新设置。"""
     try:
-        from functions.base.settings_manager import get_settings_manager
+        from functions.base.config.settings_manager import get_settings_manager
         mgr = get_settings_manager()
         path = os.path.abspath(mgr.config_path)
         mtime = os.path.getmtime(path)
@@ -97,7 +97,7 @@ def active_skin_id() -> str:
     """active皮肤id相关处理。"""
     refresh_settings()
     try:
-        from functions.base.settings_manager import get_settings_manager
+        from functions.base.config.settings_manager import get_settings_manager
         sid = str(get_settings_manager().get_setting(SKIN_SETTING_KEY) or "").strip()
     except Exception:
         return ""
@@ -238,7 +238,7 @@ def list_skins() -> list[dict]:
     """皮肤列表 (默认皮肤 + 全部已安装皮肤)。
 
     只列本地已安装的皮肤: 云端未安装的条目由
-    :func:`functions.base.skin_store.entry_list` 提供给界面, 因为这里返回的
+    :func:`functions.base.ui.skin_store.entry_list` 提供给界面, 因为这里返回的
     ``profile`` 必须是真实文件路径。
     """
     out: list[dict] = [{
@@ -246,7 +246,7 @@ def list_skins() -> list[dict]:
         "theme_color": "", "unlock": {"type": "free"}, "profile": "",
     }]
     try:
-        from functions.base.skin_store import entry_list
+        from functions.base.ui.skin_store import entry_list
         entries = [item for item in entry_list() if item.get("installed")]
     except Exception:
         entries = []

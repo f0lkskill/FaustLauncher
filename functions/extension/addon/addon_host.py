@@ -422,7 +422,7 @@ def _idle_count(pid) -> int:
     """窗口没响应的前提下，看 CPU 时间还在不在动，返回连续「不动」的次数。"""
 
     try:
-        from functions.base import hang_probe
+        from functions.base.game import hang_probe
 
         now = hang_probe.cpu_seconds(pid)
     except Exception:  # noqa: BLE001
@@ -445,7 +445,7 @@ def _finish(pid) -> None:
     """游戏卡住了：直接结束进程，不再采现场、不写报告。"""
 
     try:
-        from functions.base import hang_probe
+        from functions.base.game import hang_probe
 
         hang_probe.terminate(pid)
     except Exception:  # noqa: BLE001
@@ -464,7 +464,7 @@ def _capture_hang(pids) -> None:
         if pid in _EXIT_KILLED or pid in _HANG_KILLED:
             continue
         try:
-            from functions.base import hang_probe
+            from functions.base.game import hang_probe
 
             hung = bool(hang_probe.find_hung_windows(pid))
         except Exception:  # noqa: BLE001
@@ -480,7 +480,7 @@ def _capture_hang(pids) -> None:
         _IDLE_SEEN.pop(pid, None)
         _IDLE_PREV.pop(pid, None)
         try:
-            from functions.base import hang_probe
+            from functions.base.game import hang_probe
 
             alive_window = hang_probe.has_window(pid)
         except Exception:  # noqa: BLE001
@@ -571,7 +571,7 @@ def run_host(debug: bool = False) -> None:
         pass
 
     try:
-        from functions.base.headless_ui import install as _install_headless
+        from functions.base.startup.headless_ui import install as _install_headless
 
         _install_headless()
     except Exception:

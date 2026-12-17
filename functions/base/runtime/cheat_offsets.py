@@ -6,7 +6,7 @@
 ``cache/hook/hook_index.json``，每次游戏更新后由 hook 流程刷新）。本模块把
 这套索引整理成稳定的 Python API，供 ``addons`` 里的插件直接使用：
 
-    from functions.base.cheat_offsets import get_offsets, verify_local_gameassembly
+    from functions.base.runtime.cheat_offsets import get_offsets, verify_local_gameassembly
     offs = get_offsets()
     if offs and verify_local_gameassembly(offs)["ok"]:
         ...  # 注入用 offs["rva_get_take_attack_dmg_multiplier"] 等
@@ -280,7 +280,7 @@ def get_offsets(force: bool = False, max_age: float = DEFAULT_MAX_AGE,
 def game_dir() -> str:
     """当前设置里的游戏根目录（没有则空串）。"""
     try:
-        from functions.base.settings_manager import get_settings_manager
+        from functions.base.config.settings_manager import get_settings_manager
 
         return str(get_settings_manager().get_setting("game_path") or "")
     except Exception:  # noqa: BLE001

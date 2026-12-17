@@ -2,12 +2,12 @@
 
 from functions.webFunc import *
 from json import loads
-from functions.base.settings_manager import get_settings_manager
-from functions.base.web_config import get_webnote
+from functions.base.config.settings_manager import get_settings_manager
+from functions.base.config.web_config import get_webnote
 from threading import Thread
 from tkinter import messagebox
 from functions.web_update.zeroasso_download import download_and_extract_gui
-from functions.base.version_compare import is_newer_version
+from functions.base.config.version_compare import is_newer_version
 
 settings_manager = get_settings_manager()
 

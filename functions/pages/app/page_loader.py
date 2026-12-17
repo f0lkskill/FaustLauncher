@@ -126,7 +126,7 @@ class PageLoader:
         from functions.fancy.dialog_colorful import test_color_gradient_gui
         from functions.pages.tools.select_font import select_font_gui
         from functions.pages.tools.auto_translate_gui import show_auto_translate_gui
-        from functions.base.settings_manager import get_settings_manager
+        from functions.base.config.settings_manager import get_settings_manager
         from functions.web_tool.launch_babel import launch_babel
         from functions.pages.tools.nyos_prescript import open_prescript_window
         
@@ -1168,7 +1168,7 @@ def sync_cloud_resources(obj=None, force_refresh=False, permanent_only=False,
 
 def download_and_launch(obj=None, need_run_game=False, manual=False):
     """下载和启动相关处理。"""
-    from functions.base.game_launcher import GameLauncher
+    from functions.base.game.game_launcher import GameLauncher
     from functions.web_update.zeroasso_download import main_gui as download_translation, DownloadGUI, download_and_extract_gui
     from functions.web_update.update_resource import check_resource_update
     from functions.fancy.bubble_transfer import main as transfer_bubble
@@ -1180,7 +1180,7 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
     from time import sleep
     
     try:
-        from functions.base.settings_manager import get_settings_manager as _get_sm
+        from functions.base.config.settings_manager import get_settings_manager as _get_sm
         from functions.base.steam.steam_locator import resolve_game_dir as _resolve_game_dir
         _game_path = _get_sm().get_setting('game_path') or ''
         if not _resolve_game_dir(_game_path):
@@ -1233,7 +1233,7 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
             except Exception:
                 pass
 
-        from functions.base.settings_manager import get_settings_manager as _gsm
+        from functions.base.config.settings_manager import get_settings_manager as _gsm
         try:
             _check_tu = bool(_gsm().get_setting("check_translate_update"))
         except Exception:
@@ -1293,7 +1293,7 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
                         elif os.path.exists(lang_path):
                             os.remove(lang_path)
                         try:
-                            from functions.base.game_launcher import safe_merge_dirs
+                            from functions.base.game.game_launcher import safe_merge_dirs
                             safe_merge_dirs(
                                 src_lang,
                                 lang_path

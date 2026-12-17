@@ -3,7 +3,7 @@
 import os
 import re
 from typing import List, Dict, Tuple
-from functions.base.settings_manager import get_settings_manager
+from functions.base.config.settings_manager import get_settings_manager
 from functions.base.ui.window_utils import center_window
 from functions.base.ui.color_scheme import C, darken_color
 from functions.base.common.color_utils import hex_to_rgb, rgb_to_hex, interpolate_color, is_white_color

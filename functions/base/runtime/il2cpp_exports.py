@@ -56,7 +56,7 @@ def cache_path(sha256: str) -> str:
 def canonical_names(path: str = "") -> List[str]:
     """返回 il2cpp C API 基准名字表（234 项，顺序即接口布局）。
 
-    默认直接用内嵌常量 :data:`functions.base.il2cpp_api_names.CANONICAL_NAMES`
+    默认直接用内嵌常量 :data:`functions.base.runtime.il2cpp_api_names.CANONICAL_NAMES`
     —— 启动器自带这张表，不依赖 ``addons/`` 下任何插件目录，也不依赖外部
     文件，打包后同样可用。
 
@@ -73,7 +73,7 @@ def canonical_names(path: str = "") -> List[str]:
             raise Il2cppExportsError(f"il2cpp 基准名字表为空或格式不对: {path}")
         return names
 
-    from functions.base.il2cpp_api_names import CANONICAL_NAMES
+    from functions.base.runtime.il2cpp_api_names import CANONICAL_NAMES
 
     names = list(CANONICAL_NAMES)
     if not names:
@@ -296,7 +296,7 @@ def resolve(game_dir: str = "", *, refresh: bool = False,
     返回同 :func:`scan`，额外带 ``cached`` 与 ``game``（HookIndex 版本信息）。
     """
     if not game_dir:
-        from functions.base.settings_manager import get_settings_manager
+        from functions.base.config.settings_manager import get_settings_manager
 
         game_dir = str(get_settings_manager().get_setting("game_path") or "")
     if not game_dir:

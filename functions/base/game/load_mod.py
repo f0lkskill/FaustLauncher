@@ -5,8 +5,8 @@ import subprocess
 import os
 import threading
 
-from functions.base.settings_manager import get_settings_manager
-from functions.base.launcher_mode import is_launcher_mode, project_root, STEAM_BINDING_KEY
+from functions.base.config.settings_manager import get_settings_manager
+from functions.base.startup.launcher_mode import is_launcher_mode, project_root, STEAM_BINDING_KEY
 from functions.extension.mod.mod_utils import ModManager
 
 STEAM_APP_ID = "1973530"

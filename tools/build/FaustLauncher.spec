@@ -32,6 +32,8 @@ if not _os.path.isdir(_tcl_dir):
     _tcl_dir = _os.path.join(_sys.prefix, 'tcl')
 
 _datas = []
+_datas.append((_os.path.join(_ROOT, 'functions', 'base', 'compat', '*.py'),
+               'functions/base/compat'))
 if _tcl_dir and _os.path.isdir(_tcl_dir):
     _datas.append((_tcl_dir, 'tcl'))
 
@@ -136,8 +138,8 @@ a = Analysis(
     'functions.hook.metadata_recovery.universal.init_locator',
     'functions.hook.metadata_recovery.universal.layouts',
     # 用户系统：app_web 在函数内 import 它们（走服务端 API，不再读写用户笔记），显式列一下更稳
-    'functions.base.user_system',
-    'functions.base.user_api',
+    'functions.base.player_core.user_system',
+    'functions.base.player_core.user_api',
     # 创意工坊：运行时用 --yisang-workflow / --yisang-worker 原生入口加载，
     # 静态分析从 main.py 看不到这些扁平模块。
     'core',
@@ -146,7 +148,7 @@ a = Analysis(
     'package_publish',
     'extension_api',
     # 云端皮肤仓库：skin_store 只在皮肤相关方法里延迟导入，PyInstaller 静态分析看不到
-    'functions.base.skin_store',
+    'functions.base.ui.skin_store',
     # 成就模块：都是**动态/函数内导入**的，PyInstaller 静态分析看不到 —— 漏了就是打包后
     # "[成就] 模块 data.ach_xxx 导入失败: No module named ..."（实测踩过）。
     # 注：achievements.py 里现在也改成静态 import 了一遍（双保险），这里列全是为了
@@ -168,8 +170,8 @@ a = Analysis(
     # il2cpp 导出映射：插件在函数内 import，静态分析看不到。内嵌的基准名字表
     # 也必须一并打包 —— 否则打包后的启动器算不出「标准名 -> 混淆名」映射，
     # 插件只会报「取不到 il2cpp 接口（导出名映射缺失）」。
-    'functions.base.il2cpp_exports',
-    'functions.base.il2cpp_api_names',
+    'functions.base.runtime.il2cpp_exports',
+    'functions.base.runtime.il2cpp_api_names',
     'pefile',
 ],
     hookspath=[],

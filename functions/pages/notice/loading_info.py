@@ -6,7 +6,7 @@ import threading
 import sys
 import os
 from functions.base.ui.window_utils import center_window
-from functions.base.settings_manager import get_settings_manager
+from functions.base.config.settings_manager import get_settings_manager
 
 VERSION_INFO = get_settings_manager().get_setting("version_info")  # type: ignore
 BG_COLOR: str = get_settings_manager().get_setting("bg_color")  # type: ignore

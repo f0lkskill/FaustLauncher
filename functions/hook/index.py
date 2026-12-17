@@ -23,7 +23,7 @@ _SYMBOL_BUDGET_STEPS = ((MAX_PUBLISH_METHODS, MAX_PUBLISH_FIELDS),
 def note_key() -> str:
     """笔记键相关处理。"""
     try:
-        from functions.base.web_config import get_webnote
+        from functions.base.config.web_config import get_webnote
         address, _pwd = get_webnote(CONFIG_NOTE_ID)
         if address:
             return str(address)

@@ -727,7 +727,7 @@ class AddonManager:
             source = os.path.join(self.addons_dir, addon_name, 'extra_files')
             if not os.path.isdir(source):
                 return
-            from functions.base.settings_manager import get_settings_manager
+            from functions.base.config.settings_manager import get_settings_manager
             game_path = str(get_settings_manager().get_setting('game_path') or '')
             if not game_path or not os.path.isdir(game_path):
                 return

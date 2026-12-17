@@ -82,11 +82,11 @@ def _render_markdown_html(description):
 
 def collect_version_info(allow_refresh=False):
     """从云端笔记读版本信息并与本地版本比较，返回结构化结果。"""
-    from functions.base.settings_manager import get_settings_manager
+    from functions.base.config.settings_manager import get_settings_manager
     current = str(get_settings_manager().get_setting("version_info") or "")
     result = {"current": current, "latest": "", "has_update": False, "entry": {}, "error": None}
     try:
-        from functions.base.web_config import get_webnote
+        from functions.base.config.web_config import get_webnote
         from functions.webFunc.Webnote import Note
         from json import loads
 
@@ -100,7 +100,7 @@ def collect_version_info(allow_refresh=False):
         entry = info.get("versions", {}).get(latest, {}) if latest else {}
         result["latest"] = latest
         result["entry"] = entry if isinstance(entry, dict) else {}
-        from functions.base.version_compare import is_newer_version
+        from functions.base.config.version_compare import is_newer_version
         result["has_update"] = bool(latest and is_newer_version(latest, current))
         remember_version_info(result)
     except Exception as e:

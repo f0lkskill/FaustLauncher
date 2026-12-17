@@ -190,7 +190,7 @@ def skin_metadata() -> dict[str, dict]:
     """
     out: dict[str, dict] = {}
     try:
-        from functions.base.skin_store import cloud_theme_map, local_skins
+        from functions.base.ui.skin_store import cloud_theme_map, local_skins
         installed = local_skins()
         themes = cloud_theme_map()
     except Exception:

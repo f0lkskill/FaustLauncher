@@ -40,7 +40,7 @@ import os
 import shutil
 import zipfile
 
-from functions.base.settings_manager import get_settings_manager
+from functions.base.config.settings_manager import get_settings_manager
 
 CARRA_EXT = ".carra2"
 REBANK_EXT = ".rebank"

@@ -14,7 +14,7 @@ import requests
 
 from PIL import Image, ImageDraw, ImageFont
 
-from functions.base.web_config import get_webnote, get_lanzou_config
+from functions.base.config.web_config import get_webnote, get_lanzou_config
 from functions.base.common.json_io import read_json, write_json
 from functions.base.common.cloud_tags import (
     merge_tags_style,

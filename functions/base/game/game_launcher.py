@@ -10,7 +10,7 @@ import ctypes
 import traceback
 import tkinter.messagebox as messagebox
 
-from functions.base.settings_manager import get_settings_manager
+from functions.base.config.settings_manager import get_settings_manager
 import functions.web_update.translation_source as translation_source_lib
 from functions.extension.addon.addon_utils import AddonManager
 from functions.base.common.translation_patches import apply_patch as _apply_patch, positional_entries
@@ -780,7 +780,7 @@ class GameLauncher:
 
     def _launch_game_process(self):
         """内部启动游戏进程。"""
-        from functions.base.load_mod import launch_game_process
+        from functions.base.game.load_mod import launch_game_process
         launch_game_process()
         self._start_achievement_hook()
 
@@ -810,7 +810,7 @@ class GameLauncher:
                 project_root = get_app_root()
             except Exception:  # noqa: BLE001
                 project_root = os.path.dirname(os.path.dirname(os.path.dirname(
-                    os.path.abspath(__file__)
+                    os.path.dirname(os.path.abspath(__file__))
                 )))
             main_script = os.path.join(project_root, "main.py")
             logs_dir = os.path.join(project_root, "logs")

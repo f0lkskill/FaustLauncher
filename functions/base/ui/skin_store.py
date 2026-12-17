@@ -48,7 +48,7 @@ _FROZEN = bool(getattr(sys, "frozen", False))
 if _FROZEN:
     _PROJECT_ROOT = os.path.dirname(os.path.abspath(sys.executable))
 else:
-    _PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
+    _PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
 
 #: 云端皮肤清单所在的笔记名; ``web_config.json`` 的 ``webnote.themes`` 可覆盖。
 THEMES_NOTE = "FaustLauncher.themes"
@@ -330,7 +330,7 @@ def _fetch_note_text(force: bool) -> str:
     """
     try:
         from functions.webFunc import Note
-        from functions.base.web_config import get_webnote
+        from functions.base.config.web_config import get_webnote
     except Exception as exc:  # noqa: BLE001 - 云端模块不可用时皮肤功能降级为本地模式
         print(f"[Skin] 云端笔记模块不可用: {exc}")
         return ""

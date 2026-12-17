@@ -17,7 +17,7 @@ import threading
 
 from functions.base.common import get_launcher_user_dir, md_to_html
 from functions.base.common.json_io import try_read_json, write_json
-from functions.base.web_config import get_webnote
+from functions.base.config.web_config import get_webnote
 from functions.webFunc.Webnote import Note
 
 _READ_FILE_NAME = "notice_reads.json"
