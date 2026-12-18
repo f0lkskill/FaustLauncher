@@ -332,6 +332,33 @@ def ensure_local_identity() -> str:
     return uid
 
 
+def refresh_server_profile() -> dict:
+    """补拉一次当前账号的云端资料（昵称/头像/角色），只写内存缓存。
+
+    启动器重启后 ``server_profile`` 是空的；没有完整同步时用户页就拿不到
+    头像地址，只能显示首字母占位。这里只做一次轻量 ``GET /api/me``。
+
+    Returns:
+        dict: 刷新到的资料；未登录或请求失败时返回空字典。
+    """
+    local = load_user()
+    uid = str(_value(local, "user_id", "") or "").strip()
+    if not uid:
+        return {}
+    result = user_api.me()
+    if not result.get("ok"):
+        return {}
+    data = result.get("data")
+    if not isinstance(data, dict) or not data:
+        return {}
+    remote_id = str(data.get("id") or "").strip()
+    if remote_id and remote_id != uid:
+        # 本地保存的会话属于另一个账号：不能把资料写进当前账号的缓存。
+        return {}
+    _remember_server_profile(uid, data)
+    return data
+
+
 def _apply_user_name(settings_manager, name: str) -> str:
     """把云端昵称写回设置项，供主页问候语和设置页共用。"""
     name = str(name or "").strip()

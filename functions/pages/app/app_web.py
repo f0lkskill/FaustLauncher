@@ -1702,7 +1702,13 @@ class AppApi:
             """工作线程相关处理。"""
             try:
                 from functions.base.player_core.user_system import (
-                    get_player_manager, sync_user)
+                    get_player_manager, refresh_server_profile, sync_user)
+                # 先补拉云端资料（头像/昵称/角色）：server_profile 只在内存里，
+                # 重启后为空，不先刷新用户页就只能显示首字母占位头像。
+                try:
+                    refresh_server_profile()
+                except Exception as exc:  # noqa: BLE001 - 资料刷新失败不影响同步
+                    print(f"[User] 启动刷新云端资料失败: {type(exc).__name__}")
                 manager = get_player_manager()
                 if not manager.wait_startup():
                     print("[User] 启动器初始化未发现启动变化，跳过启动上传")
