@@ -3115,11 +3115,22 @@ body.user-page-active.animating .res-card {
   .ov-bubble { display: none; }
 }
 
-/* 仓库：每行 5 个等边正六边形格子，纯色底板 + 细描边，不叠加彩色渐变。 */
+/* 背包：每行 5 个等边正六边形格子，纯色底板 + 细描边，不叠加彩色渐变。 */
 .ov-items-grid {
   display: grid; grid-template-columns: repeat(5, minmax(0, 1fr));
   gap: 10px 6px; padding: 4px 6px 8px;
   justify-items: center; align-items: start;
+}
+.ov-items-grid.ov-stagger .ov-item {
+  animation: ovItemIn .26s cubic-bezier(.2, .7, .3, 1) backwards;
+  animation-delay: var(--d, 0ms);
+}
+@keyframes ovItemIn {
+  from { opacity: 0; transform: translateY(7px); }
+  to { opacity: 1; transform: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .ov-items-grid.ov-stagger .ov-item { animation: none; }
 }
 .ov-item {
   position: relative; display: flex; align-items: center; justify-content: center;

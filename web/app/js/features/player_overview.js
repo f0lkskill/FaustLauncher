@@ -1,9 +1,9 @@
 /* ==============================================================================
- * js/features/player_overview.js — 用户页玩家数据面板（总览 / 仓库 / 成就）
+ * js/features/player_overview.js — 用户页玩家数据面板（总览 / 背包 / 成就）
  * ------------------------------------------------------------------------------
  * 职责:
- *   · 居中选项卡在「总览」「仓库」「成就」之间切换，默认展示总览
- *   · 总览与仓库只读后端 get_player_overview（内存快照），不额外联网
+ *   · 居中选项卡在「总览」「背包」「成就」之间切换，默认展示总览
+ *   · 总览与背包只读后端 get_player_overview（内存快照），不额外联网
  *   · 未拿到快照时按短间隔重读内存快照
  * 本文件提供:
  *  状态: playerTab / playerOverviewData
@@ -19,6 +19,14 @@ let playerOverviewLoading = null;
 let playerOverviewRetryTimer = null;
 let playerOverviewRetryCount = 0;
 let _lastOverviewFocusSync = 0;
+// 页面切换时一次性消费的渐入标记；普通数据重绘不会重播。
+const ovRevealPending = { warehouse: false };
+// 总览数字 / 资源视觉上次渲染到的目标值，用于仅在有变化时播放过渡。
+let ovNumState = {};
+let ovVisualState = null;
+let ovWarehouseSignature = '';
+let ovCountRaf = null;
+let ovCountAnims = [];
 const PLAYER_OVERVIEW_RETRY_MS = 2500;
 const PLAYER_OVERVIEW_RETRY_MAX = 6;
 const PLAYER_OVERVIEW_FOCUS_GAP = 800;
@@ -39,6 +47,7 @@ function syncPlayerTabs() {
 function switchPlayerTab(tab) {
   if (PLAYER_TABS.indexOf(tab) < 0 || tab === playerTab) return;
   playerTab = tab;
+  if (tab === 'warehouse') ovRevealPending.warehouse = true;
   syncPlayerTabs();
   if (tab === 'achievements') renderAchAll();
   else loadPlayerOverview();
@@ -83,33 +92,162 @@ function ovLoadingHtml(text) {
     '</div>';
 }
 
+function ovPrefersReducedMotion() {
+  return !!(window.matchMedia &&
+    window.matchMedia('(prefers-reduced-motion: reduce)').matches);
+}
+
+function ovCountableHtml(tag, className, key, value, opts) {
+  const options = opts || {};
+  const prefix = options.prefix || '';
+  const suffix = options.suffix || '';
+  const hasValue = value !== null && value !== undefined && value !== '' &&
+    isFinite(Number(value));
+  const text = hasValue
+    ? (prefix + ovFormatNumber(Number(value)) + suffix)
+    : (options.unknown || '未知');
+  let attrs = className ? ' class="' + className + '"' : '';
+  if (hasValue) {
+    attrs += ' data-ov-num="' + esc(key) + '" data-ov-value="' + Number(value) +
+      '" data-ov-prefix="' + esc(prefix) + '"' +
+      (suffix ? ' data-ov-suffix="' + esc(suffix) + '"' : '');
+  }
+  return '<' + tag + attrs + '>' + esc(text) + '</' + tag + '>';
+}
+
+function ovCountFormat(prefix, suffix, value) {
+  return prefix + ovFormatNumber(Math.round(value)) + suffix;
+}
+
+// 数字 count-up：首次从 0 渐增，数据更新时从上次目标值过渡到新值；
+// 数据未变化（普通重绘 / 切页）直接显示最终值，不重播动画。
+function ovApplyCountUps(root) {
+  if (ovCountRaf !== null && typeof cancelAnimationFrame === 'function') {
+    cancelAnimationFrame(ovCountRaf);
+  }
+  ovCountRaf = null;
+  ovCountAnims = [];
+  if (!root) return;
+  const reduce = ovPrefersReducedMotion();
+  const canRaf = typeof requestAnimationFrame === 'function';
+  const now = (typeof performance !== 'undefined' && performance.now)
+    ? performance.now() : Date.now();
+  root.querySelectorAll('[data-ov-num]').forEach(el => {
+    const key = el.dataset.ovNum || '';
+    const to = Number(el.dataset.ovValue);
+    if (!key || !isFinite(to)) return;
+    const prefix = el.dataset.ovPrefix || '';
+    const suffix = el.dataset.ovSuffix || '';
+    const hadPrev = Object.prototype.hasOwnProperty.call(ovNumState, key);
+    const from = hadPrev ? Number(ovNumState[key]) : 0;
+    ovNumState[key] = to;
+    if (!isFinite(from) || from === to || reduce || !canRaf) {
+      el.textContent = ovCountFormat(prefix, suffix, to);
+      return;
+    }
+    el.textContent = ovCountFormat(prefix, suffix, from);
+    ovCountAnims.push({
+      el, from, to, prefix, suffix, start: now,
+      duration: hadPrev ? 420 : 680,
+    });
+  });
+  if (!ovCountAnims.length) return;
+  const frame = t => {
+    let active = false;
+    ovCountAnims.forEach(a => {
+      const p = Math.max(0, Math.min(1, (t - a.start) / a.duration));
+      const eased = 1 - Math.pow(1 - p, 3);
+      a.el.textContent = ovCountFormat(a.prefix, a.suffix,
+        a.from + (a.to - a.from) * eased);
+      if (p < 1) active = true;
+    });
+    if (active) {
+      ovCountRaf = requestAnimationFrame(frame);
+    } else {
+      ovCountRaf = null;
+      ovCountAnims = [];
+    }
+  };
+  ovCountRaf = requestAnimationFrame(frame);
+}
+
+// 资源容量阶段变化：液面高度按帧插值，堆叠板层透明度按旧层数平滑过渡。
+function ovApplyResourceAnimations(root) {
+  if (!root || ovPrefersReducedMotion()) return;
+  const canRaf = typeof requestAnimationFrame === 'function';
+  const now = (typeof performance !== 'undefined' && performance.now)
+    ? performance.now() : Date.now();
+  root.querySelectorAll('.ov-liquid[data-fill-from]').forEach(el => {
+    const from = Number(el.dataset.fillFrom);
+    const to = Number(el.dataset.fillTo);
+    if (!canRaf || !isFinite(from) || !isFinite(to) || from === to) return;
+    const duration = 560;
+    const start = now;
+    el.style.setProperty('--fill', from.toFixed(1) + '%');
+    void el.offsetWidth;
+    const frame = t => {
+      const p = Math.max(0, Math.min(1, (t - start) / duration));
+      const eased = 1 - Math.pow(1 - p, 3);
+      el.style.setProperty('--fill',
+        (from + (to - from) * eased).toFixed(2) + '%');
+      if (p < 1) requestAnimationFrame(frame);
+    };
+    requestAnimationFrame(frame);
+  });
+  root.querySelectorAll('.ov-res-plate[data-plate-anim]').forEach(img => {
+    const from = Number(img.dataset.fromOp || 0);
+    const to = Number(img.dataset.toOp || 0);
+    const delay = Number(img.dataset.delay || 0);
+    const rot = img.dataset.rot || '0deg';
+    if (!isFinite(from) || !isFinite(to)) return;
+    const entering = from <= 0.001 && to > 0.001;
+    img.style.opacity = from.toFixed(3);
+    img.style.transform = 'rotate(' + rot + ')' +
+      (entering ? ' translateY(6px)' : '');
+    img.style.transition = 'opacity .34s ease ' + delay +
+      'ms, transform .34s ease ' + delay + 'ms';
+    void img.offsetWidth;
+    requestAnimationFrame(() => {
+      img.style.opacity = to.toFixed(3);
+      img.style.transform = 'rotate(' + rot + ')';
+      if (to <= 0.001) {
+        setTimeout(() => { img.style.visibility = 'hidden'; }, 380 + delay);
+      }
+    });
+  });
+}
+
 function ovStatsHtml(data) {
   const p = data.profile || {};
   const achTotal = (typeof achLoaded !== 'undefined' && achLoaded &&
     typeof achItems !== 'undefined' && Array.isArray(achItems)) ? achItems.length : null;
   const achSub = achTotal ? ('共 ' + ovFormatNumber(achTotal) + ' 项') : '已完成';
-  const levelValue = p.level !== null && p.level !== undefined ? ('Lv.' + p.level) : '—';
-  const expSub = p.exp !== null && p.exp !== undefined
-    ? ('经验 ' + ovFormatNumber(p.exp)) : '经验未知';
-  const identities = data.identities === null || data.identities === undefined
-    ? '—' : ovFormatNumber(data.identities);
-  const egos = data.egos === null || data.egos === undefined
-    ? '—' : ovFormatNumber(data.egos);
+  const levelValue = ovCountableHtml('strong', 'ov-stat-value', 'level',
+    p.level, { prefix: 'Lv.', unknown: '未知' });
+  const expSub = p.exp !== null && p.exp !== undefined && isFinite(Number(p.exp))
+    ? ('经验 ' + ovCountableHtml('span', '', 'exp', p.exp))
+    : '经验未知';
+  const identities = ovCountableHtml('strong', 'ov-stat-value', 'identities',
+    data.identities, { unknown: '未知' });
+  const egos = ovCountableHtml('strong', 'ov-stat-value', 'egos',
+    data.egos, { unknown: '未知' });
+  const achievements = ovCountableHtml('strong', 'ov-stat-value', 'achievements',
+    p.achievements, { unknown: '未知' });
   return '<div class="ov-stats">' +
     ovStatHtml('等级', levelValue, expSub, 'level') +
     ovStatHtml('人格', identities, '已持有', 'identity') +
     ovStatHtml('E.G.O', egos, '已持有', 'ego') +
-    ovStatHtml('成就', ovFormatNumber(p.achievements), achSub, 'achievement') +
+    ovStatHtml('成就', achievements, achSub, 'achievement') +
     '</div>';
 }
 
-function ovStatHtml(label, value, sub, tone) {
+function ovStatHtml(label, valueHtml, subHtml, tone) {
   return '<div class="ov-stat' + (tone ? ' ov-tone-' + tone : '') + '">' +
     '<span class="ov-stat-mark' + (tone ? ' ov-mark-' + tone : '') +
       '" aria-hidden="true"></span>' +
     '<span class="ov-stat-label">' + esc(label) + '</span>' +
-    '<strong class="ov-stat-value">' + esc(value) + '</strong>' +
-    '<span class="ov-stat-sub">' + esc(sub || '') + '</span>' +
+    valueHtml +
+    '<span class="ov-stat-sub">' + (subHtml || '') + '</span>' +
     '</div>';
 }
 
@@ -171,17 +309,32 @@ const OV_PLATE_PRESETS = [
   [20, 17, -8],
 ];
 
-function ovStackPlatesHtml(src, layers) {
+function ovPlateOpacity(index, count) {
+  if (count <= 0 || index < 0 || index >= count) return 0;
+  const ratio = count <= 1 ? 1 : index / (count - 1);
+  return count <= 1 ? 0.94 : 0.22 + 0.73 * ratio;
+}
+
+function ovStackPlatesHtml(src, layers, fromLayers, animate) {
+  const from = animate ? Math.max(0, fromLayers || 0) : layers;
+  const total = animate ? Math.max(layers, from) : layers;
   let html = '<div class="ov-res-plates" aria-hidden="true">';
-  for (let i = 0; i < layers; i += 1) {
+  for (let i = 0; i < total; i += 1) {
     const preset = OV_PLATE_PRESETS[i % OV_PLATE_PRESETS.length];
     // 越靠上堆叠的图片越不透明（透明度越低），下层图片淡出在后面形成层次。
-    const ratio = layers <= 1 ? 1 : i / (layers - 1);
-    const op = (layers <= 1 ? 0.94 : 0.22 + 0.73 * ratio).toFixed(2);
-    html += '<img class="ov-res-plate" style="--i:' + i +
+    const op = ovPlateOpacity(i, layers).toFixed(2);
+    const oldOp = ovPlateOpacity(i, from).toFixed(3);
+    const rot = preset[2] + 'deg';
+    let attrs = ' style="--i:' + i +
       ';--rx:' + preset[0] + '%;--by:' + preset[1] + '%' +
-      ';--rot:' + preset[2] + 'deg;--op:' + op +
-      '" src="' + esc(src) + '" alt="">';
+      ';--rot:' + rot + ';--op:' + op + '"';
+    if (animate) {
+      // 数据变化时从旧层数平滑过渡：新层逐层入场，消失的层淡出。
+      attrs += ' data-plate-anim="1" data-from-op="' + oldOp +
+        '" data-to-op="' + Number(op).toFixed(3) + '" data-rot="' + rot +
+        '" data-delay="' + Math.min(260, i * 40) + '"';
+    }
+    html += '<img class="ov-res-plate"' + attrs + ' src="' + esc(src) + '" alt="">';
   }
   return html + '</div>';
 }
@@ -327,7 +480,8 @@ function ovStartLiquidAnim() {
   ovLiquidRaf = requestAnimationFrame(ovLiquidFrame);
 }
 
-function ovLiquidHtml(percent) {
+function ovLiquidHtml(percent, opts) {
+  const options = opts || {};
   const fill = Math.max(0, Math.min(100, percent));
   const intensity = fill / 100;
   // 液面最高停在卡片顶部下方，满液时仍能看到波浪而不会被卡片裁成一片浅色。
@@ -335,8 +489,14 @@ function ovLiquidHtml(percent) {
   // 液体越满波动越柔和，避免满液时波峰越过顶部。
   const calm = fill > 82 ? 1 - (fill - 82) / 18 * 0.45 : 1;
   const rise = Math.max(18, Math.round(108 * fill / 100) + 10);
-  return '<div class="ov-liquid" data-intensity="' + intensity.toFixed(3) +
-    '" style="--fill:' + visualFill.toFixed(1) + '%;--intensity:' + intensity.toFixed(2) +
+  let animAttrs = '';
+  if (options.animate && options.fromFill !== undefined) {
+    animAttrs = ' data-fill-from="' + Number(options.fromFill).toFixed(1) +
+      '" data-fill-to="' + visualFill.toFixed(1) + '"';
+  }
+  return '<div class="ov-liquid" data-intensity="' + intensity.toFixed(3) + '"' +
+    animAttrs +
+    ' style="--fill:' + visualFill.toFixed(1) + '%;--intensity:' + intensity.toFixed(2) +
     ';--rise:' + rise + 'px" aria-hidden="true">' +
     ovWaveSvg(2, intensity, 'back', 1.08 * calm) +
     ovWaveSvg(1, intensity, 'front', 0.92 * calm) +
@@ -384,11 +544,11 @@ function ovStartStaminaTicker() {
   ovStaminaTicker = setInterval(ovStaminaTick, 15000);
 }
 
-function ovResourceCardHtml(res, data) {
+function ovResourceMeta(res, data, nowMs) {
   const key = res.key || '';
   const isStamina = key === 'stamina';
   const count = isStamina
-    ? ovStaminaClientCount(res, data, Date.now())
+    ? ovStaminaClientCount(res, data, nowMs)
     : res.count;
   const max = ovResourceMax(key, data);
   const percent = ovResourcePercent(count, max);
@@ -397,22 +557,50 @@ function ovResourceCardHtml(res, data) {
     layers = Math.max(1, Math.min(OV_RES_STACK_LAYERS,
       Math.ceil(percent / 100 * OV_RES_STACK_LAYERS - 1e-9)));
   }
+  return {
+    key,
+    isStamina,
+    count,
+    max,
+    percent,
+    layers,
+    fill: isStamina ? Math.max(0, Math.min(92, percent)) : 0,
+  };
+}
+
+function ovResourceCardHtml(res, data, meta, visualAnim) {
+  const info = meta || ovResourceMeta(res, data, Date.now());
+  const key = info.key;
+  const anim = visualAnim || { animate: false, fromFill: 0, fromLayers: 0 };
+  const percent = info.percent;
+  const layers = info.layers;
   // 图标统一由后端从项目根 assets/images/items 读取并转为 data URI，
   // 不再拼相对路径（pywebview 本地 HTTP 根目录是 web/app，父目录会 404）。
   const iconMap = data && data.resource_icons ? data.resource_icons : null;
   const src = (iconMap && iconMap[key]) || '';
   let effect = '';
-  if (isStamina) effect = percent > 0 ? ovLiquidHtml(percent) : '';
-  else if (src) effect = ovStackPlatesHtml(src, layers);
-  const sub = isStamina
-    ? '<span class="ov-res-sub">' + Math.round(percent) + '%</span>'
+  if (info.isStamina) {
+    if (percent > 0 || (anim.animate && anim.fromFill > 0)) {
+      effect = ovLiquidHtml(percent, {
+        animate: anim.animate,
+        fromFill: anim.fromFill,
+      });
+    }
+  } else if (src) {
+    effect = ovStackPlatesHtml(src, layers, anim.fromLayers, anim.animate);
+  }
+  const sub = info.isStamina
+    ? '<span class="ov-res-sub">' +
+      ovCountableHtml('span', '', 'res-stamina-pct', Math.round(percent),
+        { suffix: '%' }) + '</span>'
     : '';
   return '<div class="ov-res-card ov-res-' + esc(key) +
-    (isStamina ? ' ov-res-liquid-card' : '') + '">' +
+    (info.isStamina ? ' ov-res-liquid-card' : '') +
+    '" data-res-key="' + esc(key) + '">' +
     effect +
     '<div class="ov-res-body">' +
       '<span class="ov-res-name">' + esc(res.name || key) + '</span>' +
-      '<strong class="ov-res-count">' + esc(ovFormatNumber(count)) + '</strong>' +
+      ovCountableHtml('strong', 'ov-res-count', 'res-' + key, info.count) +
       sub +
     '</div>' +
     '</div>';
@@ -458,10 +646,30 @@ function renderPlayerOverview() {
     };
     const core = (Array.isArray(data.core_resources) ? data.core_resources.slice() : [])
       .sort((a, b) => orderIndex(a.key) - orderIndex(b.key));
+    if (!ovVisualState) ovVisualState = {};
+    const reduce = ovPrefersReducedMotion();
     html += '<section class="ov-section">' +
       '<div class="ov-res-grid">';
     core.forEach(res => {
-      html += ovResourceCardHtml(res, data);
+      const key = res && res.key ? String(res.key) : '';
+      const info = ovResourceMeta(res, data, Date.now());
+      const prev = ovVisualState[key];
+      const target = {
+        fill: info.isStamina ? info.fill : 0,
+        layers: info.layers,
+      };
+      const changed = !prev ||
+        Math.abs((prev.fill || 0) - target.fill) > 1e-6 ||
+        (prev.layers || 0) !== target.layers;
+      const visualAnim = changed && !reduce
+        ? {
+            animate: true,
+            fromFill: prev ? (prev.fill || 0) : 0,
+            fromLayers: prev ? (prev.layers || 0) : 0,
+          }
+        : null;
+      ovVisualState[key] = target;
+      html += ovResourceCardHtml(res, data, info, visualAnim);
     });
     html += '</div></section>';
   }
@@ -473,26 +681,34 @@ function renderPlayerOverview() {
       ? ('节点 #' + data.current_story_node) : '未知');
   const friendCode = p.friend_code ? String(p.friend_code) : '';
   const mailCount = data.mail_count;
+  const mailHtml = ovCountableHtml('span', 'ov-info-value', 'mail_count',
+    mailCount, { suffix: ' 封', unknown: '未知' });
+  const launchesHtml = ovCountableHtml('span', 'ov-info-value',
+    'game_launches', p.game_launches, { suffix: ' 次', unknown: '未知' });
   const infoRows = [
-    ['好友码', friendCode || '未知', !!friendCode],
-    ['未领取邮件', mailCount === null || mailCount === undefined
-      ? '未知' : (ovFormatNumber(mailCount) + ' 封'), false],
-    ['主线进度', storyText, false],
-    ['游戏时长', ovFormatDuration(p.steam_seconds), false],
-    ['数据更新', ovFormatDateTime(data.game_updated_at || data.captured_at), false],
-    ['上次合成模块', data.modules_crafted_at
-      ? ovFormatDateTime(data.modules_crafted_at) : '未知', false],
+    ['好友码', friendCode || '未知', !!friendCode, null],
+    ['未领取邮件', '', false, mailHtml],
+    ['主线进度', storyText, false, null],
+    ['游戏时长', ovFormatDuration(p.steam_seconds), false, null],
+    ['数据更新', ovFormatDateTime(data.game_updated_at || data.captured_at),
+      false, null],
+    ['启动游戏次数', '', false, launchesHtml],
   ];
   html += '<section class="ov-section ov-info-section">' +
     '<div class="ov-info-grid">';
   infoRows.forEach(row => {
-    const value = row[2]
-      ? '<button type="button" class="ov-friend-code" data-copy="' + esc(row[1]) +
-        '" title="点击复制好友码">' + esc(row[1]) + '</button>'
-      : '<span class="ov-info-value">' + esc(row[1]) + '</span>';
+    let valueHtml;
+    if (row[3]) {
+      valueHtml = row[3];
+    } else if (row[2]) {
+      valueHtml = '<button type="button" class="ov-friend-code" data-copy="' +
+        esc(row[1]) + '" title="点击复制好友码">' + esc(row[1]) + '</button>';
+    } else {
+      valueHtml = '<span class="ov-info-value">' + esc(row[1]) + '</span>';
+    }
     html += '<div class="ov-info-item">' +
       '<span class="ov-info-label">' + esc(row[0]) + '</span>' +
-      value +
+      valueHtml +
       '</div>';
   });
   html += '</div></section>';
@@ -501,6 +717,8 @@ function renderPlayerOverview() {
     html += '<div class="ov-sub-empty">尚未获取到官方游戏数据，启动器刷新后会显示资源与进度。</div>';
   }
   root.innerHTML = html;
+  ovApplyCountUps(root);
+  ovApplyResourceAnimations(root);
   ovStaminaRendered = ovStaminaCurrentValue();
   ovStartStaminaTicker();
   ovStartLiquidAnim();
@@ -515,10 +733,12 @@ function renderPlayerWarehouse() {
     return;
   }
   if (data.ok === false) {
+    ovRevealPending.warehouse = false;
     root.innerHTML = ovEmptyHtml('读取玩家数据失败', data.error || '未知错误');
     return;
   }
   if (!data.available) {
+    if (data.enabled === false) ovRevealPending.warehouse = false;
     root.innerHTML = data.enabled === false
       ? ovEmptyForData(data,
         '启动器会在初始化、账号切换、游戏启动与退出时按需刷新。')
@@ -527,20 +747,34 @@ function renderPlayerWarehouse() {
   }
   const allItems = Array.isArray(data.items) ? data.items : [];
   if (!data.has_game_data) {
+    ovRevealPending.warehouse = false;
+    ovWarehouseSignature = '';
     root.innerHTML = '<div class="ov-sub-empty">尚未获取到官方游戏数据。</div>';
     return;
   }
-  // 仓库展示全部有对应图片的物品（包含狂气与脑啡肽模块），无图物品直接隐藏。
+  // 背包展示全部有对应图片的物品（包含狂气与脑啡肽模块），无图物品直接隐藏。
   const items = allItems.filter(item => item && item.icon);
   if (!items.length) {
-    root.innerHTML = '<div class="ov-sub-empty">仓库中暂无可展示道具。</div>';
+    ovRevealPending.warehouse = false;
+    ovWarehouseSignature = '';
+    root.innerHTML = '<div class="ov-sub-empty">背包中暂无可展示道具。</div>';
     return;
   }
-  let html = '<div class="ov-items-grid">';
-  items.forEach(item => {
+  const signature = items.map(item => [item.id, item.count, item.icon].join(':'))
+    .join('|');
+  const shouldStagger = (!!ovRevealPending.warehouse ||
+    !ovWarehouseSignature || signature !== ovWarehouseSignature) &&
+    !ovPrefersReducedMotion();
+  ovRevealPending.warehouse = false;
+  ovWarehouseSignature = signature;
+  let html = '<div class="ov-items-grid' +
+    (shouldStagger ? ' ov-stagger' : '') + '">';
+  items.forEach((item, index) => {
     const label = esc(item.name) + '，持有 ' + esc(ovFormatNumber(item.count));
     html += '<button class="ov-item" type="button" data-item-id="' + esc(item.id) +
-      '" aria-label="' + label + '">' +
+      '" aria-label="' + label + '"' +
+      (shouldStagger ? ' style="--d:' + Math.min(index * 22, 300) + 'ms"' : '') +
+      '>' +
       ovItemHexSvg() +
       '<span class="ov-item-icon-wrap"><img class="ov-item-icon" src="' +
         esc(item.icon) + '" alt=""></span>' +
@@ -668,6 +902,7 @@ function enterPlayerPanel() {
     clearTimeout(playerOverviewRetryTimer);
     playerOverviewRetryTimer = null;
   }
+  if (playerTab === 'warehouse') ovRevealPending.warehouse = true;
   syncPlayerTabs();
   loadPlayerOverview();
   if (typeof enterAchievementPage === 'function') enterAchievementPage();
