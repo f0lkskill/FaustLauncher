@@ -475,8 +475,79 @@ def sync_playtime(overwrite: bool = True) -> dict:
     }
 
 
+def _build_player_payload() -> dict | None:
+    """整理当前内存玩家快照，只保留服务器公开展示所需字段。"""
+    try:
+        from functions.base.player_core import player_view
+        overview = player_view.get_player_overview()
+    except Exception as exc:
+        print(f"[User] 读取玩家快照失败: {exc}")
+        return None
+    if not isinstance(overview, dict) or not overview.get("available"):
+        return None
+
+    profile_src = overview.get("profile")
+    if not isinstance(profile_src, dict):
+        profile_src = {}
+    profile = {
+        "level": profile_src.get("level"),
+        "exp": profile_src.get("exp"),
+        "friend_code": profile_src.get("friend_code"),
+        "steam_seconds": profile_src.get("steam_seconds"),
+        "achievements": profile_src.get("achievements"),
+        "game_launches": profile_src.get("game_launches"),
+    }
+
+    items = []
+    for row in overview.get("items") or []:
+        if not isinstance(row, dict):
+            continue
+        items.append({
+            "id": row.get("id"),
+            "name": row.get("name") or "",
+            "count": row.get("count"),
+            "desc": row.get("desc") or "",
+            "flavor": row.get("flavor") or "",
+        })
+
+    resources = overview.get("core_resources")
+    return {
+        "available": True,
+        "enabled": True,
+        "has_game_data": bool(overview.get("has_game_data")),
+        "profile": profile,
+        "identities": overview.get("identities"),
+        "egos": overview.get("egos"),
+        "core_resources": resources if isinstance(resources, list) else [],
+        "items": items,
+        "current_story_node": overview.get("current_story_node"),
+        "story_progress": overview.get("story_progress"),
+        "stamina_recover_at": overview.get("stamina_recover_at"),
+        "stamina_as_of": overview.get("stamina_as_of"),
+        "stamina_max": overview.get("stamina_max"),
+        "mail_count": overview.get("mail_count"),
+        "captured_at": overview.get("captured_at"),
+        "game_updated_at": overview.get("game_updated_at"),
+    }
+
+
+def sync_player_snapshot() -> dict:
+    """把本地官方玩家快照上传到服务器，供用户主页公开展示。"""
+    payload = _build_player_payload()
+    if payload is None:
+        print("[User] 玩家快照未就绪，跳过上传")
+        return {"ok": False, "skipped": True}
+    result = user_api.push_player(payload)
+    if result.get("ok"):
+        print("[User] 玩家快照已同步")
+    else:
+        print(f"[User] 玩家快照同步失败: "
+              f"{result.get('error') or '云端无响应'}")
+    return result
+
+
 def sync_user(settings_manager=None) -> dict:
-    """执行完整的账号云同步：身份、皮肤、成就、游玩时长/启动次数、昵称。"""
+    """执行完整的账号云同步：身份、皮肤、成就、游玩时长/启动次数、玩家快照、昵称。"""
     drop_legacy_user_cache()
     with _USER_LOCK:
         local = load_user()
@@ -543,7 +614,13 @@ def sync_user(settings_manager=None) -> dict:
         except Exception as exc:
             print(f"[User] 游玩时长同步失败，已跳过: {exc}")
 
-        # 5. 以云端昵称回写本地设置（云端有值时）。
+        # 5. 玩家官方快照（总览 / 背包 / 成就等），供官网用户主页展示。
+        try:
+            sync_player_snapshot()
+        except Exception as exc:
+            print(f"[User] 玩家快照同步失败，已跳过: {exc}")
+
+        # 6. 以云端昵称回写本地设置（云端有值时）。
         remote_name = str(data.get("user_name") or "").strip()
         if remote_name:
             _apply_user_name(settings_manager, remote_name)

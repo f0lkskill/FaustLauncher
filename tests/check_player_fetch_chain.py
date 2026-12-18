@@ -626,6 +626,78 @@ def main():
     finally:
         official_login._fetch_materials_remote = remote
         official_login.reset_materials_cache()
+
+    # 玩家快照上传：整理公开字段，并通过配置的 me_player 路由提交。
+    from functions.base.player_core import player_view, user_api
+    saved_overview = player_view.get_player_overview
+    try:
+        player_view.get_player_overview = lambda: {
+            "ok": True, "available": True, "enabled": True,
+            "has_game_data": True,
+            "profile": {
+                "level": 12, "exp": 345, "friend_code": "FRIEND01",
+                "steam_seconds": 7200, "achievements": 2,
+                "game_launches": 3,
+            },
+            "identities": 3, "egos": 2,
+            "core_resources": [
+                {"key": "lunacy", "name": "狂气", "count": 30},
+                {"key": "stamina", "name": "脑啡肽", "count": 16},
+                {"key": "modules", "name": "脑啡肽模块", "count": 7},
+            ],
+            "items": [{
+                "id": 201, "name": "纺锤", "count": 9,
+                "desc": "可兑换物品", "flavor": "背景故事",
+            }],
+            "current_story_node": 1234,
+            "story_progress": {
+                "subchapter_id": 110, "label": "章节X",
+                "cleared_nodes": 6, "total_nodes": 7,
+            },
+            "stamina_recover_at": "2026-12-17T02:00:00Z",
+            "stamina_as_of": "2026-12-17T02:25:00+00:00",
+            "stamina_max": 88,
+            "mail_count": 3,
+            "captured_at": "2026-12-17T02:25:00+00:00",
+            "game_updated_at": "2026-12-17T02:00:00+00:00",
+        }
+        payload = up.user_system._build_player_payload()
+        assert payload and payload["available"]
+        assert payload["profile"]["level"] == 12
+        assert payload["profile"]["game_launches"] == 3
+        assert payload["items"] == [{
+            "id": 201, "name": "纺锤", "count": 9,
+            "desc": "可兑换物品", "flavor": "背景故事",
+        }]
+        assert "game_uid" not in payload["profile"]
+        captured = {}
+        old_request = user_api._request
+        try:
+            def fake_request(method, path, payload=None, **kwargs):
+                captured.update({
+                    "method": method, "path": path, "payload": payload,
+                })
+                return {"ok": True, "data": {}}
+
+            user_api._request = fake_request
+            res = user_api.push_player(payload)
+            assert res.get("ok")
+            assert captured["method"] == "POST"
+            config_path = user_api.api_path("me_player")
+            if config_path:
+                assert captured["path"] == config_path
+                assert config_path.endswith("/api/me/player")
+            assert captured["payload"] is payload
+        finally:
+            user_api._request = old_request
+
+        # 没有可用快照时跳过上传。
+        player_view.get_player_overview = lambda: {
+            "ok": True, "available": False, "enabled": True,
+        }
+        assert up.user_system._build_player_payload() is None
+    finally:
+        player_view.get_player_overview = saved_overview
     print("Passed player fetch chain checks")
 
 

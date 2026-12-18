@@ -114,6 +114,7 @@ _PATH_LABELS = {
     "me_achievements": "上报成就 (用户信息路径)",
     "achievements_overwrite": "上报成就 (覆写)",
     "me_playtime": "上报游玩时长",
+    "me_player": "上报玩家数据",
     "achievements_add": "上报成就 (单条添加)",
     "leaderboard": "读取排行榜信息",
     "download": "上报资源下载数据",
@@ -569,6 +570,12 @@ def report_playtime(seconds: int, overwrite: bool = True, game_launches=None) ->
             pass
     return _request("POST", api_path("me_playtime"), payload,
                     note=f"{'覆盖' if overwrite else '累加'} {value} 秒")
+
+
+def push_player(payload: dict) -> dict:
+    """上传官方玩家快照（公开展示字段），需已登录会话与设备令牌。"""
+    body = payload if isinstance(payload, dict) else {}
+    return _request("POST", api_path("me_player"), body, note="玩家快照")
 
 def leaderboard(kind: str = "playtime", limit: int = 20) -> dict:
     """leaderboard相关处理。"""
