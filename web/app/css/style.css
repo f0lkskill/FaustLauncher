@@ -2915,8 +2915,33 @@ body.user-page-active.animating .res-card {
   color: var(--text); font-weight: 600;
   background: rgba(var(--accent-rgb), .10);
 }
-.player-pane { position: relative; display: none; }
+/* 三个分区共用固定高度：不随内容自适应，内容超出时分区内部滚动。 */
+.player-pane {
+  position: relative; display: none;
+  height: 440px; overflow-y: auto; overflow-x: hidden;
+  scrollbar-gutter: stable;
+}
 .player-pane.active { display: block; animation: pageIn .22s ease; }
+/* 同步云端进行中：刷新图标持续旋转。 */
+#user-sync.is-syncing .ico { animation: spin .9s linear infinite; }
+#user-sync.is-syncing { cursor: progress; }
+
+/* 无本地玩家数据时的居中加载转圈 */
+.ov-loading {
+  position: absolute; inset: 0; z-index: 2;
+  display: flex; flex-direction: column; align-items: center; justify-content: center;
+  gap: 10px; padding: 16px; text-align: center;
+  color: var(--text-3); font-size: 12.5px; pointer-events: none;
+}
+.ov-spinner {
+  width: 26px; height: 26px; box-sizing: border-box; border-radius: 50%;
+  border: 3px solid rgba(var(--accent-rgb), .2); border-top-color: var(--accent);
+  animation: spin .8s linear infinite;
+}
+@media (prefers-reduced-motion: reduce) {
+  .ov-spinner { animation-duration: 2s; }
+  #user-sync.is-syncing .ico { animation-duration: 2s; }
+}
 
 /* ---------- 总览: 统计卡 / 资源 / 道具 / 进度 ---------- */
 .player-overview {
@@ -3064,8 +3089,8 @@ body.user-page-active.animating .res-card {
 }
 .ov-liquid-wave {
   position: absolute; left: -6%; width: 112%; display: block;
-  height: 120px;
-  bottom: calc(var(--fill) - 90px);
+  height: 240px;
+  bottom: calc(var(--fill) - 210px);
   z-index: 1; pointer-events: none;
 }
 .ov-wave-back path { fill: url(#ovLiqBack); }

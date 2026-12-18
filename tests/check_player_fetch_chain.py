@@ -330,6 +330,25 @@ def main():
                     managers.remove(manager)
                     manager._pool.shutdown(wait=True)
 
+                # 官方资料超过一天未同步时，初始化即使标签为 clean 也强制刷新一次。
+                with closing(sqlite3.connect(path)) as db, db:
+                    row = db.execute(
+                        "SELECT payload FROM profiles WHERE account=?",
+                        (legacy_key,)).fetchone()
+                    stale = json.loads(row[0])
+                    stale["game_updated_at"] = "2000-01-01T00:00:00+00:00"
+                    db.execute("UPDATE profiles SET payload=? WHERE account=?",
+                               (json.dumps(stale), legacy_key))
+                before = len(calls)
+                m10 = new_manager()
+                daily = m10.trigger("startup").result(timeout=5)
+                assert calls[-1] == "startup" and len(calls) == before + 1
+                assert daily.profile.level == 9
+                for manager in (m10,):
+                    managers.remove(manager)
+                    manager._pool.shutdown(wait=True)
+                before = len(calls)
+
                 # 游戏运行中启动器初始化只读缓存并保持待刷新；退出时仍获取。
                 m7.trigger("game_start").result(timeout=5)
                 locked = new_manager(game_running=lambda: True)

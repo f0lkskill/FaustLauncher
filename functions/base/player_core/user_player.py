@@ -8,7 +8,7 @@ import threading
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import closing
 from dataclasses import asdict, dataclass, replace
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 
 from functions.base.player_core import steam_playtime, user_system
@@ -299,6 +299,26 @@ def _dirty(db, account_key):
     return True if row is None else bool(row[0])
 
 
+_STALE_SYNC_INTERVAL = timedelta(days=1)
+
+
+def _stale_sync_due(data, now=None):
+    """上次同步官方资料距今超过一天时强制同步一次。"""
+    if data is None or data.resources is None:
+        return False
+    stamp = data.game_updated_at or data.captured_at
+    if not isinstance(stamp, str) or not stamp:
+        return True
+    try:
+        when = datetime.fromisoformat(stamp.replace("Z", "+00:00"))
+    except ValueError:
+        return True
+    if when.tzinfo is None:
+        when = when.replace(tzinfo=timezone.utc)
+    current = now or datetime.now(timezone.utc)
+    return current - when >= _STALE_SYNC_INTERVAL
+
+
 def _set_dirty(db, account_key, dirty):
     _ensure_state(db)
     db.execute("INSERT INTO states VALUES (?, ?) "
@@ -418,11 +438,13 @@ class PlayerManager:
                 if event in ("game_exit", "manual"):
                     want_fetch = True
                 elif event == "startup":
-                    # 旧快照缺少后来新增的好友码时，初始化补取一次。
+                    # 旧快照缺少后来新增的好友码时，初始化补取一次；
+                    # 官方资料超过一天未同步时强制走完整链路刷新一次。
                     needs_friend_code = (
                         data is not None and data.resources is not None
                         and not data.profile.friend_code)
-                    want_fetch = refresh_start and (dirty or needs_friend_code)
+                    want_fetch = (_stale_sync_due(data) or
+                                  (refresh_start and (dirty or needs_friend_code)))
                 else:  # account
                     want_fetch = dirty
                 running = self._game_running()

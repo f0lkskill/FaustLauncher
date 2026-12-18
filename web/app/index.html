@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>FaustLauncher 浮士德启动器</title>
-<link rel="stylesheet" href="css/style.css?v=267">
+<link rel="stylesheet" href="css/style.css?v=268">
 </head>
 <body>
 <div id="titlebar">
@@ -271,12 +271,12 @@
             </div>
             <div id="player-pane-overview" class="player-pane active">
               <div id="player-overview" class="player-overview">
-                <div class="ov-empty">正在读取玩家数据...</div>
+                <div class="ov-loading" role="status"><span class="ov-spinner" aria-hidden="true"></span><span class="ov-loading-text">正在读取玩家数据...</span></div>
               </div>
             </div>
             <div id="player-pane-warehouse" class="player-pane">
               <div id="player-warehouse" class="player-overview">
-                <div class="ov-empty">正在读取玩家数据...</div>
+                <div class="ov-loading" role="status"><span class="ov-spinner" aria-hidden="true"></span><span class="ov-loading-text">正在读取玩家数据...</span></div>
               </div>
             </div>
             <div id="player-pane-achievements" class="player-pane">
@@ -375,9 +375,9 @@
 <script src="js/features/about.js?v=171"></script>
 <!-- 玻璃窗 (皮肤系统) -->
 <script src="js/features/skins.js?v=180"></script>
-<script src="js/features/user.js?v=175"></script>
+<script src="js/features/user.js?v=176"></script>
 <!-- 玩家数据总览 (官方快照只读展示) -->
-<script src="js/features/player_overview.js?v=38"></script>
+<script src="js/features/player_overview.js?v=39"></script>
 <!-- 成就页 (本地完成记录, 云端后续接入) -->
 <script src="js/features/achievements.js?v=181"></script>
 <!-- 入口: 启动流程 + 对外插件 API (必须最后) -->

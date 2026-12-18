@@ -76,6 +76,13 @@ function ovEmptyHtml(title, desc) {
     '</div>';
 }
 
+function ovLoadingHtml(text) {
+  return '<div class="ov-loading" role="status">' +
+    '<span class="ov-spinner" aria-hidden="true"></span>' +
+    '<span class="ov-loading-text">' + esc(text || '正在读取玩家数据...') + '</span>' +
+    '</div>';
+}
+
 function ovStatsHtml(data) {
   const p = data.profile || {};
   const achTotal = (typeof achLoaded !== 'undefined' && achLoaded &&
@@ -196,7 +203,8 @@ function ovWaveParams(seed) {
 
 function ovWavePathAt(seed, intensity, time, ampFactor) {
   const width = 260;
-  const height = 120;
+  // SVG 向下多留一段液体填充区，避免卡片底部露出空隙。
+  const height = 240;
   const base = 30;
   const amp = (2.2 + intensity * 7.6) * ampFactor;
   const params = ovWaveParams(seed);
@@ -241,9 +249,10 @@ function ovWaveSvg(seed, intensity, layer, ampFactor) {
       '<stop offset=".45" stop-color="#26b579"/>' +
       '<stop offset="1" stop-color="#0b6e4b"/>';
   return '<svg class="ov-liquid-wave ov-wave-' + layer + '"' +
-    ' viewBox="0 0 260 120" preserveAspectRatio="none" aria-hidden="true"' +
+    ' viewBox="0 0 260 240" preserveAspectRatio="none" aria-hidden="true"' +
     ' data-seed="' + seed + '" data-amp="' + ampFactor + '">' +
-    '<defs><linearGradient id="' + gradId + '" x1="0" y1="0" x2="0" y2="1">' +
+    '<defs><linearGradient id="' + gradId + '" gradientUnits="userSpaceOnUse"' +
+    ' x1="0" y1="21" x2="0" y2="130">' +
     grad + '</linearGradient></defs>' +
     '<path d="' + ovWavePathAt(seed, intensity, 0, ampFactor) + '"/></svg>';
 }
@@ -333,12 +342,51 @@ function ovLiquidHtml(percent) {
     '</div>';
 }
 
+const OV_STAMINA_RECOVER_MS = 5 * 60 * 1000;
+let ovStaminaTicker = null;
+let ovStaminaRendered = null;
+
+// 脑啡肽每 5 分钟恢复 1 点，到等级上限停止；只在客户端按上次快照时间推算显示。
+function ovStaminaClientCount(res, data, nowMs) {
+  const raw = Number(res && res.count);
+  if (!isFinite(raw) || raw < 0) return res ? res.count : raw;
+  const max = ovResourceMax('stamina', data);
+  if (!(max > 0)) return raw;
+  if (raw >= max) return max;
+  const stamp = data && (data.game_updated_at || data.captured_at);
+  const since = stamp ? Date.parse(stamp) : NaN;
+  if (!isFinite(since)) return raw;
+  const gained = Math.floor(Math.max(0, nowMs - since) / OV_STAMINA_RECOVER_MS);
+  return Math.min(max, raw + gained);
+}
+
+function ovStaminaCurrentValue() {
+  const data = playerOverviewData;
+  if (!data || !data.available || !Array.isArray(data.core_resources)) return null;
+  const res = data.core_resources.find(r => r && r.key === 'stamina');
+  return res ? ovStaminaClientCount(res, data, Date.now()) : null;
+}
+
+function ovStaminaTick() {
+  if (typeof currentPage !== 'undefined' && currentPage !== 'user') return;
+  const value = ovStaminaCurrentValue();
+  if (value === null || value === ovStaminaRendered) return;
+  renderPlayerOverview();
+}
+
+function ovStartStaminaTicker() {
+  if (ovStaminaTicker !== null || typeof setInterval !== 'function') return;
+  ovStaminaTicker = setInterval(ovStaminaTick, 15000);
+}
+
 function ovResourceCardHtml(res, data) {
   const key = res.key || '';
-  const count = res.count;
+  const isStamina = key === 'stamina';
+  const count = isStamina
+    ? ovStaminaClientCount(res, data, Date.now())
+    : res.count;
   const max = ovResourceMax(key, data);
   const percent = ovResourcePercent(count, max);
-  const isStamina = key === 'stamina';
   let layers = 0;
   if (Number(count) > 0 && max > 0) {
     layers = Math.max(1, Math.min(OV_RES_STACK_LAYERS,
@@ -378,7 +426,7 @@ function renderPlayerOverview() {
   if (!root) return;
   const data = playerOverviewData;
   if (!data) {
-    root.innerHTML = ovEmptyHtml('正在读取玩家数据...', '');
+    root.innerHTML = ovLoadingHtml('正在读取玩家数据...');
     return;
   }
   if (data.ok === false) {
@@ -386,8 +434,10 @@ function renderPlayerOverview() {
     return;
   }
   if (!data.available) {
-    root.innerHTML = ovEmptyForData(data,
-      '启动器会在初始化、账号切换、游戏启动与退出时按需刷新。');
+    root.innerHTML = data.enabled === false
+      ? ovEmptyForData(data,
+        '启动器会在初始化、账号切换、游戏启动与退出时按需刷新。')
+      : ovLoadingHtml('正在读取玩家数据...');
     return;
   }
 
@@ -442,6 +492,8 @@ function renderPlayerOverview() {
     html += '<div class="ov-sub-empty">尚未获取到官方游戏数据，启动器刷新后会显示资源与进度。</div>';
   }
   root.innerHTML = html;
+  ovStaminaRendered = ovStaminaCurrentValue();
+  ovStartStaminaTicker();
   ovStartLiquidAnim();
 }
 
@@ -450,7 +502,7 @@ function renderPlayerWarehouse() {
   if (!root) return;
   const data = playerOverviewData;
   if (!data) {
-    root.innerHTML = ovEmptyHtml('正在读取玩家数据...', '');
+    root.innerHTML = ovLoadingHtml('正在读取玩家数据...');
     return;
   }
   if (data.ok === false) {
@@ -458,8 +510,10 @@ function renderPlayerWarehouse() {
     return;
   }
   if (!data.available) {
-    root.innerHTML = ovEmptyForData(data,
-      '启动器会在初始化、账号切换、游戏启动与退出时按需刷新。');
+    root.innerHTML = data.enabled === false
+      ? ovEmptyForData(data,
+        '启动器会在初始化、账号切换、游戏启动与退出时按需刷新。')
+      : ovLoadingHtml('正在读取玩家数据...');
     return;
   }
   const items = Array.isArray(data.items) ? data.items : [];

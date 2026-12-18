@@ -331,9 +331,13 @@ function enterUserPage() {
 async function syncUserFromPage() {
   if (!api) return;
   const btn = $('#user-sync');
-  if (btn) btn.disabled = true;
-  const result = await api.sync_user().catch(e => ({ ok: false, error: String(e) }));
-  if (btn) btn.disabled = false;
+  if (btn) { btn.disabled = true; btn.classList.add('is-syncing'); }
+  let result;
+  try {
+    result = await api.sync_user().catch(e => ({ ok: false, error: String(e) }));
+  } finally {
+    if (btn) { btn.disabled = false; btn.classList.remove('is-syncing'); }
+  }
   if (!result || !result.ok) toast((result && result.error) || '同步失败', 'error');
   else {
     // 同步成功后**重新拉一次完整资料**再渲染。
