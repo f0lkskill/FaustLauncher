@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import struct
+import sys
 import threading
 from pathlib import Path
 
@@ -240,12 +241,38 @@ def resolve_packet_ids(dump_path: Path, game_assembly: Path, names=None) -> dict
     return result
 
 
+def _dump_search_roots() -> list[Path]:
+    """可能存放 ``cache/hook/dump`` 的根目录。
+
+    源码运行时是项目根；打包运行时会话目录在 ``_internal`` 里，找不到 dump，
+    所以还要看 exe 所在目录及其上级（开发构建产物位于项目的 cache/artifacts 下）。
+    """
+    roots = [Path(__file__).resolve().parents[3]]
+    if getattr(sys, "frozen", False):
+        exe_dir = Path(sys.executable).resolve().parent
+        roots.append(exe_dir)
+        roots.extend(list(exe_dir.parents)[:3])
+    return roots
+
+
 def find_dump_cs():
     """返回 cache/hook/dump 下最新的转储 dump.cs；找不到返回 None。"""
-    root = Path(__file__).resolve().parents[3] / "cache" / "hook" / "dump"
-    candidates = sorted(root.glob("*/out/dump.cs"), key=lambda p: p.stat().st_mtime,
-                        reverse=True)
-    return candidates[0] if candidates else None
+    candidates = []
+    seen = set()
+    for root in _dump_search_roots():
+        dump_root = root / "cache" / "hook" / "dump"
+        try:
+            key = str(dump_root.resolve()).lower()
+        except OSError:
+            key = str(dump_root).lower()
+        if key in seen or not dump_root.is_dir():
+            continue
+        seen.add(key)
+        candidates.extend(dump_root.glob("*/out/dump.cs"))
+    if not candidates:
+        return None
+    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return candidates[0]
 
 
 def find_game_assembly():
