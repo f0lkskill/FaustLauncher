@@ -28,72 +28,7 @@ def _writable_root() -> str:
 
 ACHIEVEMENT_POLL_SEC = 1.0
 
-class LogReader:
-
-    """日志读取器。"""
-    def __init__(self, log_path: str):
-        """初始化对象状态。"""
-        self.log_path = log_path
-        self.last_position = 0
-        self.lock = threading.Lock()
-        self.last_size = 0
-
-    def _get_file_size(self) -> int:
-        """内部获取文件尺寸。"""
-        for _ in range(RETRY_COUNT):
-            try:
-                return os.path.getsize(self.log_path)
-            except (PermissionError, OSError):
-                time.sleep(0.1)
-        return self.last_size
-
-    def read_new_lines(self) -> list[str]:
-        """读取newlines。"""
-        with self.lock:
-            current_size = self._get_file_size()
-            if current_size == self.last_size:
-                return []
-
-            if current_size < self.last_position:
-                self.last_position = 0
-
-            try:
-                with open(self.log_path, 'rb') as f:
-                    f.seek(self.last_position)
-                    data = f.read()
-            except (PermissionError, OSError):
-                return []
-
-            if not data:
-                self.last_size = current_size
-                return []
-
-            text = data.decode('utf-8', errors='replace')
-            text = text.replace('\r\n', '\n').replace('\r', '\n')
-            lines = text.split('\n')
-            last_size = current_size
-
-            if text.endswith('\n'):
-                self.last_position = self.last_position + len(data)
-                self.last_size = last_size
-                if lines and lines[-1] == '':
-                    lines.pop()
-                return lines
-
-            if len(lines) > 1:
-                complete = lines[:-1]
-                partial_len = len(lines[-1].encode('utf-8'))
-                self.last_position = self.last_position + len(data) - partial_len
-                self.last_size = last_size
-                return complete
-            self.last_size = last_size
-            return []
-
-    def sync_to_end(self):
-        """同步toend。"""
-        size = self._get_file_size()
-        self.last_position = size
-        self.last_size = size
+from functions.base.game.game_log import LogReader, game_log_path
 
 def with_timestamp(message: str) -> str:
     """withtimestamp相关处理。"""
@@ -522,7 +457,7 @@ class AchievementHook:
         """初始化对象状态。"""
         self.log_path = log_path
         self.log_callback = log_callback
-        self.log_reader = LogReader(log_path)
+        self.log_reader = LogReader(log_path, retries=RETRY_COUNT)
         self.log_processor = LogProcessor(log_callback)
         self.running = True
         self.monitor_thread: threading.Thread | None = None
@@ -762,10 +697,7 @@ def run_achievement_hook(debug = False):
         _boot("未指定 --output，日志走 stdout")
 
     if not os.path.isabs(args.log):
-        log_path = os.path.join(
-            r"C:\Users\folkskill\AppData\LocalLow\ProjectMoon\LimbusCompany",
-            args.log,
-        )
+        log_path = game_log_path(args.log)
     else:
         log_path = args.log
 

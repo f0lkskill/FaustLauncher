@@ -101,6 +101,38 @@ HTML_PATH = _resolve_html_path()
 _log_lock = threading.Lock()
 _log_lines: list[str] = []
 
+# 仓库物品图片从项目根 assets/images/items 读取并转为 data URI：
+# pywebview 本地页面由临时 HTTP 服务以 web/app 为根目录提供，浏览器里的
+# ../../assets/... 会被归一化成站点根 /assets/... 从而 404；data URI 不依赖
+# 页面 URL 与 HTTP 根目录，开发版和打包版都能直接显示。
+_item_icon_uri_cache: dict[str, tuple[float, int, str]] = {}
+
+def _item_icon_data_uri(path: str) -> str:
+    """读取项目根物品图片并返回 data URI；文件不存在时返回空串。"""
+    try:
+        stat = os.stat(path)
+    except OSError:
+        return ""
+    if not os.path.isfile(path):
+        return ""
+    key = os.path.normcase(os.path.abspath(path))
+    with _log_lock:
+        cached = _item_icon_uri_cache.get(key)
+        if cached and cached[0] == stat.st_mtime and cached[1] == stat.st_size:
+            return cached[2]
+    try:
+        with open(path, "rb") as fh:
+            raw = fh.read()
+    except OSError:
+        return ""
+    ext = os.path.splitext(path)[1].lower()
+    mime = {".png": "image/png", ".jpg": "image/jpeg", ".jpeg": "image/jpeg",
+            ".webp": "image/webp", ".gif": "image/gif"}.get(ext, "image/png")
+    uri = "data:" + mime + ";base64," + base64.b64encode(raw).decode("ascii")
+    with _log_lock:
+        _item_icon_uri_cache[key] = (stat.st_mtime, stat.st_size, uri)
+    return uri
+
 def _msgbox(title, text, is_error=True):
     """内部msgbox相关处理。"""
     try:
@@ -1838,8 +1870,47 @@ class AppApi:
     def get_player_overview(self):
         """读取当前账号的官方玩家数据快照（只读，不触发联网）。"""
         try:
-            from functions.base.player_core.player_view import get_player_overview
-            return get_player_overview()
+            from functions.base.player_core.player_view import (
+                attach_item_icons, get_player_overview as read_player_overview)
+            data = read_player_overview()
+            # 物品图片随资源包放在项目根 assets/images/items，不入代码仓库。
+            candidates = (
+                os.path.join(_PROJECT_ROOT, "assets", "images", "items"),
+                os.path.join(_PROJECT_ROOT, "_internal", "assets", "images", "items"),
+            )
+            art_dir = next((p for p in candidates if os.path.isdir(p)),
+                           candidates[0])
+            # 打包后 index.html 在 _internal/web/app，而资源在 exe 同级的
+            # assets/；按页面到资源目录的真实相对路径生成 URL，开发/打包通用。
+            prefix = "../../assets/images/items/"
+            try:
+                html_dir = os.path.dirname(_resolve_html_path())
+                rel = os.path.relpath(art_dir, html_dir).replace("\\", "/")
+                prefix = rel.rstrip("/") + "/"
+            except Exception:  # noqa: BLE001
+                pass
+            result = attach_item_icons(data, art_dir, prefix)
+            if isinstance(result, dict):
+                result = dict(result)
+                items = []
+                for item in result.get("items") or []:
+                    if not isinstance(item, dict):
+                        continue
+                    row = dict(item)
+                    rel = str(row.get("icon") or "").replace("\\", "/")
+                    name = os.path.basename(rel)
+                    uri = (_item_icon_data_uri(os.path.join(art_dir, name))
+                           if name else "")
+                    if not uri:
+                        continue
+                    row["icon"] = uri
+                    items.append(row)
+                result["items"] = items
+                result["resource_icons"] = {
+                    "lunacy": _item_icon_data_uri(os.path.join(art_dir, "3.png")),
+                    "modules": _item_icon_data_uri(os.path.join(art_dir, "11.png")),
+                }
+            return result
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "available": False, "enabled": True,
                     "error": f"{type(exc).__name__}: {exc}"}

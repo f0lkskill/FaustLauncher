@@ -13,6 +13,7 @@ from pathlib import Path
 
 from functions.base.player_core import steam_playtime, user_system
 from functions.base.config.settings_manager import get_settings_manager
+from functions.base.game.game_log import game_launched_since, latest_log_activity
 
 
 @dataclass(frozen=True)
@@ -433,6 +434,22 @@ class PlayerManager:
                 if event == "game_exit" and not dirty:
                     _set_dirty(db, key, True)
                     dirty = True
+                if event == "startup" and data is not None:
+                    # 启动器未运行时玩家自己开过游戏：日志时间晚于上次官方同步，
+                    # 说明快照可能已过期，按 dirty 处理并补取一次官方资料。
+                    stamp = data.game_updated_at or data.captured_at
+                    try:
+                        launched_offline = game_launched_since(stamp)
+                    except Exception:  # noqa: BLE001
+                        launched_offline = False
+                    if launched_offline:
+                        activity = latest_log_activity()
+                        print("[Player] 启动器初始化：检测到游戏日志晚于上次刷新"
+                              f"（{activity.get('path') or 'Player.log'}），标记待刷新")
+                        _set_dirty(db, key, True)
+                        dirty = True
+                    else:
+                        print("[Player] 启动器初始化：未发现启动器关闭期间的游戏启动记录")
                 refresh_start = get_settings_manager().get_setting(
                     "refresh_player_on_start") is not False
                 if event in ("game_exit", "manual"):

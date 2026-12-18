@@ -2,13 +2,15 @@
 import json
 import sys
 import tempfile
+from datetime import datetime, timezone
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from functions.base.common import path_utils
 from functions.base.player_core import player_view
 from functions.base.player_core.player_view import (
-    _load_item_names, _load_stage_chapters, format_player_overview)
+    _load_item_details, _load_item_names, _load_stage_chapters,
+    effective_stamina, format_player_overview, stamina_cap)
 from functions.base.player_core.user_player import PlayerProfile, PlayerSnapshot
 from functions.web_update import translation_source as ts
 
@@ -45,24 +47,44 @@ def main():
     )
     data = format_player_overview(
         snapshot, enabled=True,
-        item_names={1: "付费狂气", 201: "纺锤"},
-        chapter_names={110: {"chapter": "章节X", "title": "凝视之下"}})
+        item_names={1: "付费狂气", 2: "免费狂气", 11: "脑啡肽模块", 201: "纺锤"},
+        item_details={201: {"name": "纺锤", "desc": "可兑换物品",
+                            "flavor": "背景故事"}},
+        chapter_names={110: {"chapter": "章节X", "title": "凝视之下"}},
+        now=datetime(2026, 12, 17, 2, 25, tzinfo=timezone.utc))
     assert data["available"] and data["has_game_data"]
     assert data["profile"]["level"] == 12
     assert data["profile"]["game_uid"] == 99
     assert data["profile"]["friend_code"] == "FRIEND01"
     assert data["profile"]["achievements"] == 2
     assert data["identities"] == 3 and data["egos"] == 2
+    # 云端恢复时间 02:00，基准 11，到 02:25 恢复 5 点，上限按 Lv.12 插值为 88。
     assert data["core_resources"] == [
         {"key": "lunacy", "name": "狂气", "count": 30},
-        {"key": "stamina", "name": "脑啡肽", "count": 11},
+        {"key": "stamina", "name": "脑啡肽", "count": 16},
         {"key": "modules", "name": "脑啡肽模块", "count": 7},
     ]
-    assert data["items"] == [
-        {"id": 1, "name": "付费狂气", "count": 5},
-        {"id": 201, "name": "纺锤", "count": 9},
-        {"id": 999, "name": "物品 #999", "count": 2},
-    ]
+    assert data["stamina_as_of"] == "2026-12-17T02:25:00+00:00"
+    assert data["stamina_max"] == 88 and data["stamina_recover_at"] == "2026-12-17T02:00:00Z"
+    items = {row["id"]: row for row in data["items"]}
+    assert sorted(items) == [1, 2, 11, 201, 999]
+    assert items[2]["name"] == "免费狂气" and items[2]["desc"] == ""
+    assert items[11]["name"] == "脑啡肽模块"
+    assert items[201] == {"id": 201, "name": "纺锤", "count": 9,
+                          "desc": "可兑换物品", "flavor": "背景故事"}
+    assert items[999]["name"] == "物品 #999"
+    # 已达上限时不继续增加；基准 02:05 对齐最近一次恢复点。
+    at_ticks = format_player_overview(
+        snapshot, enabled=True, now=datetime(2026, 12, 17, 2, 12,
+                                            tzinfo=timezone.utc))
+    assert at_ticks["core_resources"][1]["count"] == 13
+    assert at_ticks["stamina_as_of"] == "2026-12-17T02:10:00+00:00"
+    full = PlayerSnapshot(snapshot.profile, "t0",
+                          resources=(("stamina", 88),),
+                          stamina_recover_at="2026-12-17T02:00:00Z")
+    assert effective_stamina(full, datetime(2026, 12, 18, tzinfo=timezone.utc))[0] == 88
+    assert [stamina_cap(lv) for lv in (1, 8, 12, 21, 50, 86, 100, 300)] == [
+        60, 80, 88, 105, 130, 145, 150, 216]
     assert data["current_story_node"] == 1234
     assert data["story_progress"] == {
         "subchapter_id": 110, "label": "章节X · 凝视之下",
@@ -79,6 +101,7 @@ def main():
     assert old["core_resources"] == [] and old["items"] == []
     assert old["identities"] is None and old["egos"] is None
     assert old["story_progress"] is None
+    assert old["stamina_as_of"] is None and old["stamina_max"] is None
 
     # 已确认的空集合应保留为 0，不能退化成未知。
     zero = PlayerSnapshot(PlayerProfile("new", (), None, 0), "t0",
@@ -91,19 +114,56 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         lang = Path(tmp)
         (lang / "Items.json").write_text(json.dumps({"dataList": [
-            {"id": 2, "name": "免费狂气"}, {"id": 201, "name": "纺锤"}]},
+            {"id": 2, "name": "免费狂气", "desc": "免费描述"},
+            {"id": 201, "name": "纺锤", "flavor": "纺锤背景"}]},
             ensure_ascii=False), encoding="utf-8")
         (lang / "Items-a1c9p1.json").write_text(json.dumps({"dataList": [
-            {"id": 111, "name": "第8赛季提取券"}]}, ensure_ascii=False),
-            encoding="utf-8")
+            {"id": 111, "name": "第8赛季提取券", "desc": "提取券描述"}]},
+            ensure_ascii=False), encoding="utf-8")
         (lang / "StageChapterText.json").write_text(json.dumps({"dataList": [
             {"id": "chapter_n_110", "chapter": "章节X",
              "chapterNumber": "10", "chaptertitle": "凝视之下"}]},
             ensure_ascii=False), encoding="utf-8")
         names = _load_item_names(str(lang))
         assert names == {2: "免费狂气", 201: "纺锤", 111: "第8赛季提取券"}
+        details = _load_item_details(str(lang))
+        assert details[2] == {"name": "免费狂气", "desc": "免费描述", "flavor": ""}
+        assert details[201] == {"name": "纺锤", "desc": "", "flavor": "纺锤背景"}
+        assert details[111]["desc"] == "提取券描述"
         chapters = _load_stage_chapters(str(lang))
         assert chapters[110] == {"chapter": "章节X", "title": "凝视之下"}
+
+    # 物品图标：按物品 ID 匹配，x 为任意单字符通配；无图片物品隐藏。
+    with tempfile.TemporaryDirectory() as tmp:
+        art = Path(tmp)
+        for name in ("201.png", "110x.png", "120x.png", "3.png"):
+            (art / name).write_bytes(b"")
+        assert player_view.find_item_icon(str(art), 201) == "../../assets/images/items/201.png"
+        assert player_view.find_item_icon(str(art), 1101) == "../../assets/images/items/110x.png"
+        assert player_view.find_item_icon(str(art), 1108) == "../../assets/images/items/110x.png"
+        assert player_view.find_item_icon(str(art), 1207) == "../../assets/images/items/120x.png"
+        assert player_view.find_item_icon(
+            str(art), 201, "../../../assets/images/items/") == "../../../assets/images/items/201.png"
+        assert player_view.find_item_icon(str(art), 110) == ""
+        assert player_view.find_item_icon(str(art), 1110) == ""
+        assert player_view.find_item_icon(str(art), 999) == ""
+        # 精确文件名优先于通配文件。
+        (art / "1201.png").write_bytes(b"")
+        assert player_view.find_item_icon(str(art), 1201) == "../../assets/images/items/1201.png"
+        raw_view = {"ok": True, "items": [
+            {"id": 201, "name": "纺锤", "count": 9},
+            {"id": 999, "name": "无图物品", "count": 2},
+            {"id": 1207, "name": "自选箱", "count": 1},
+        ]}
+        with_icons = player_view.attach_item_icons(
+            raw_view, str(art), "../../../assets/images/items/")
+        assert with_icons["items"] == [
+            {"id": 201, "name": "纺锤", "count": 9,
+             "icon": "../../../assets/images/items/201.png"},
+            {"id": 1207, "name": "自选箱", "count": 1,
+             "icon": "../../../assets/images/items/120x.png"},
+        ]
+        assert len(raw_view["items"]) == 3
 
     # 插件自定义汉化源不在 lang/ 下, 必须按来源目录读取; 目录缺失时回退内置。
     with tempfile.TemporaryDirectory() as tmp:

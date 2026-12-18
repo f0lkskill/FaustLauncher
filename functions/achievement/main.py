@@ -91,11 +91,8 @@ def main():
 
     log_path = args.log
     if log_path is None:
-        game_dir = os.environ.get('LIMBUS_LOG_DIR', None)
-        if game_dir:
-            log_path = os.path.join(game_dir, 'Player.log')
-        else:
-            log_path = LOG_FILE
+        from functions.base.game.game_log import game_log_path
+        log_path = game_log_path()
 
     run_hidden(log_path, args.debug)
 

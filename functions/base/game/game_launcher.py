@@ -800,10 +800,8 @@ class GameLauncher:
             else:
                 print("[Achievement] 成就观测已关闭。")
 
-            from functions.achievement.achievements import LOG_FILE as _player_log_name
-            log_dir = os.path.join(os.path.expanduser("~"), "AppData", "LocalLow",
-                                   "ProjectMoon", "LimbusCompany")
-            game_log_path = os.path.join(log_dir, _player_log_name)
+            from functions.base.game.game_log import game_log_path as _game_log_path
+            game_log_path = _game_log_path()
 
             try:
                 from functions.base.common.path_utils import get_app_root
