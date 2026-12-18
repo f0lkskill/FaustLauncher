@@ -30,7 +30,7 @@ from typing import Any, Callable, Dict, List, Optional
 REQUIRED_ADDONS: Dict[str, Dict[str, Any]] = {
     'achievement': {
         'addon': 'WarpHook',
-        'reason': '成就需要 WarpHook 提供钩子引擎与事件总线',
+        'reason': '',
         'min_version': '',
     },
 }
@@ -140,10 +140,10 @@ def ensure(
         return state
     if installer is None:
         state.update(ok=False, status='no-installer')
-        log(f"缺少必需插件 {state['addon']}（{state['reason']}），但没有可用的下载器")
+        log(f"缺少必需插件 {state['addon']}，但没有可用的下载器")
         return state
     try:
-        log(f"缺少必需插件 {state['addon']}（{state['reason']}），开始自动安装")
+        log(f"缺少必需插件 {state['addon']}，开始自动安装")
         installed = bool(installer(state['addon']))
     except Exception as exc:  # 下载链路出什么错都不该拖垮启动
         state.update(ok=False, status='error', error=str(exc))
@@ -155,7 +155,7 @@ def ensure(
         log(f"必需插件 {state['addon']} 安装完成")
         return after
     after.update(ok=False, status='install-failed')
-    log(f"必需插件 {state['addon']} 安装后仍不可用（可能云端没有条目）")
+    log(f"必需插件 {state['addon']} 安装后仍不可用")
     return after
 
 
