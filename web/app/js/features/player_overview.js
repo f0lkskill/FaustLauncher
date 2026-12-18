@@ -31,6 +31,11 @@ const PLAYER_OVERVIEW_RETRY_MS = 2500;
 const PLAYER_OVERVIEW_RETRY_MAX = 6;
 const PLAYER_OVERVIEW_FOCUS_GAP = 800;
 const PLAYER_TABS = ['overview', 'warehouse', 'achievements'];
+const OV_COUNT_DURATION_INITIAL = 1200;
+const OV_COUNT_DURATION_UPDATE = 1400;
+const OV_COUNT_DURATION_SYNC = 1400;
+const OV_LIQUID_ANIM_MS = 1000;
+const OV_PLATE_ANIM_MS = 600;
 
 function syncPlayerTabs() {
   $$('.player-tab').forEach(btn => {
@@ -120,8 +125,10 @@ function ovCountFormat(prefix, suffix, value) {
 }
 
 // 数字 count-up：首次从 0 渐增，数据更新时从上次目标值过渡到新值；
-// 数据未变化（普通重绘 / 切页）直接显示最终值，不重播动画。
-function ovApplyCountUps(root) {
+// 手动同步后的强制刷新会完整重播（即使数值没有变化也从 0 渐增）；
+// 普通无变化重绘 / 切页仍直接显示最终值，不重播动画。
+function ovApplyCountUps(root, options) {
+  const force = !!(options && options.force);
   if (ovCountRaf !== null && typeof cancelAnimationFrame === 'function') {
     cancelAnimationFrame(ovCountRaf);
   }
@@ -139,7 +146,10 @@ function ovApplyCountUps(root) {
     const prefix = el.dataset.ovPrefix || '';
     const suffix = el.dataset.ovSuffix || '';
     const hadPrev = Object.prototype.hasOwnProperty.call(ovNumState, key);
-    const from = hadPrev ? Number(ovNumState[key]) : 0;
+    let from = hadPrev ? Number(ovNumState[key]) : 0;
+    if (force && isFinite(from) && from === to) {
+      from = 0;
+    }
     ovNumState[key] = to;
     if (!isFinite(from) || from === to || reduce || !canRaf) {
       el.textContent = ovCountFormat(prefix, suffix, to);
@@ -148,7 +158,8 @@ function ovApplyCountUps(root) {
     el.textContent = ovCountFormat(prefix, suffix, from);
     ovCountAnims.push({
       el, from, to, prefix, suffix, start: now,
-      duration: hadPrev ? 420 : 680,
+      duration: force ? OV_COUNT_DURATION_SYNC
+        : (hadPrev ? OV_COUNT_DURATION_UPDATE : OV_COUNT_DURATION_INITIAL),
     });
   });
   if (!ovCountAnims.length) return;
@@ -172,16 +183,18 @@ function ovApplyCountUps(root) {
 }
 
 // 资源容量阶段变化：液面高度按帧插值，堆叠板层透明度按旧层数平滑过渡。
-function ovApplyResourceAnimations(root) {
+function ovApplyResourceAnimations(root, options) {
+  const force = !!(options && options.force);
   if (!root || ovPrefersReducedMotion()) return;
   const canRaf = typeof requestAnimationFrame === 'function';
   const now = (typeof performance !== 'undefined' && performance.now)
     ? performance.now() : Date.now();
   root.querySelectorAll('.ov-liquid[data-fill-from]').forEach(el => {
-    const from = Number(el.dataset.fillFrom);
+    let from = Number(el.dataset.fillFrom);
     const to = Number(el.dataset.fillTo);
+    if (force && isFinite(from) && isFinite(to) && from === to) from = 0;
     if (!canRaf || !isFinite(from) || !isFinite(to) || from === to) return;
-    const duration = 560;
+    const duration = OV_LIQUID_ANIM_MS;
     const start = now;
     el.style.setProperty('--fill', from.toFixed(1) + '%');
     void el.offsetWidth;
@@ -195,23 +208,28 @@ function ovApplyResourceAnimations(root) {
     requestAnimationFrame(frame);
   });
   root.querySelectorAll('.ov-res-plate[data-plate-anim]').forEach(img => {
-    const from = Number(img.dataset.fromOp || 0);
+    let from = Number(img.dataset.fromOp || 0);
     const to = Number(img.dataset.toOp || 0);
     const delay = Number(img.dataset.delay || 0);
     const rot = img.dataset.rot || '0deg';
+    if (force && isFinite(from) && isFinite(to) && Math.abs(from - to) < 1e-6) {
+      from = 0;
+    }
     if (!isFinite(from) || !isFinite(to)) return;
     const entering = from <= 0.001 && to > 0.001;
     img.style.opacity = from.toFixed(3);
     img.style.transform = 'rotate(' + rot + ')' +
       (entering ? ' translateY(6px)' : '');
-    img.style.transition = 'opacity .34s ease ' + delay +
-      'ms, transform .34s ease ' + delay + 'ms';
+    img.style.transition = 'opacity ' + (OV_PLATE_ANIM_MS / 1000).toFixed(2) +
+      's ease ' + delay + 'ms, transform ' +
+      (OV_PLATE_ANIM_MS / 1000).toFixed(2) + 's ease ' + delay + 'ms';
     void img.offsetWidth;
     requestAnimationFrame(() => {
       img.style.opacity = to.toFixed(3);
       img.style.transform = 'rotate(' + rot + ')';
       if (to <= 0.001) {
-        setTimeout(() => { img.style.visibility = 'hidden'; }, 380 + delay);
+        setTimeout(() => { img.style.visibility = 'hidden'; },
+          OV_PLATE_ANIM_MS + 40 + delay);
       }
     });
   });
@@ -633,9 +651,10 @@ function ovEmptyForData(data, titleWhenEmpty) {
   return '';
 }
 
-function renderPlayerOverview() {
+function renderPlayerOverview(options) {
   const root = $('#player-overview');
   if (!root) return;
+  const forceRefresh = !!(options && options.force);
   const data = playerOverviewData;
   if (!data) {
     root.innerHTML = ovLoadingHtml('正在读取玩家数据...');
@@ -675,14 +694,17 @@ function renderPlayerOverview() {
         fill: info.isStamina ? info.fill : 0,
         layers: info.layers,
       };
-      const changed = !prev ||
-        Math.abs((prev.fill || 0) - target.fill) > 1e-6 ||
-        (prev.layers || 0) !== target.layers;
-      const visualAnim = changed && !reduce
+      const sameAsPrev = !!prev &&
+        Math.abs((prev.fill || 0) - target.fill) <= 1e-6 &&
+        (prev.layers || 0) === target.layers;
+      const changed = !prev || !sameAsPrev;
+      const shouldAnimate = !reduce && (changed || forceRefresh);
+      const resetForSync = forceRefresh && !changed;
+      const visualAnim = shouldAnimate
         ? {
             animate: true,
-            fromFill: prev ? (prev.fill || 0) : 0,
-            fromLayers: prev ? (prev.layers || 0) : 0,
+            fromFill: resetForSync ? 0 : (prev ? (prev.fill || 0) : 0),
+            fromLayers: resetForSync ? 0 : (prev ? (prev.layers || 0) : 0),
           }
         : null;
       ovVisualState[key] = target;
@@ -734,8 +756,8 @@ function renderPlayerOverview() {
     html += '<div class="ov-sub-empty">尚未获取到官方游戏数据，启动器刷新后会显示资源与进度。</div>';
   }
   root.innerHTML = html;
-  ovApplyCountUps(root);
-  ovApplyResourceAnimations(root);
+  ovApplyCountUps(root, { force: forceRefresh });
+  ovApplyResourceAnimations(root, { force: forceRefresh });
   ovStaminaRendered = ovStaminaCurrentValue();
   ovStartStaminaTicker();
   ovStartLiquidAnim();
@@ -881,7 +903,7 @@ async function loadPlayerOverview(force) {
   if (typeof api === 'undefined' || !api ||
       typeof api.get_player_overview !== 'function') {
     playerOverviewData = { ok: true, available: false, enabled: true };
-    renderPlayerOverview();
+    renderPlayerOverview({ force: !!force });
     renderPlayerWarehouse();
     return playerOverviewData;
   }
@@ -900,7 +922,7 @@ async function loadPlayerOverview(force) {
       }
     } finally {
       playerOverviewLoading = null;
-      renderPlayerOverview();
+      renderPlayerOverview({ force: !!force });
       renderPlayerWarehouse();
       schedulePlayerOverviewRetry();
     }
@@ -933,7 +955,7 @@ function enterPlayerPanel(forceReload) {
     clearTimeout(playerOverviewRetryTimer);
     playerOverviewRetryTimer = null;
   }
-  if (playerTab === 'warehouse') ovRevealPending.warehouse = true;
+  if (forceReload || playerTab === 'warehouse') ovRevealPending.warehouse = true;
   syncPlayerTabs();
   const task = loadPlayerOverview(!!forceReload);
   if (forceReload && task && typeof task.finally === 'function') {
