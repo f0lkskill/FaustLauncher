@@ -1,8 +1,10 @@
-"""本机单次验证链路：Steam 票据 -> 官方登录 -> 游戏会话（只读验证）。
+"""本机官方玩家数据读取链路：Steam 票据 -> 官方登录 -> 游戏会话（只读）。
 
 只使用用户自己的 Steam 会话与游戏安装。票据与游戏会话凭据只存在于内存，
-不打印、不写文件；输出只含脱敏状态字段。游戏运行期间拒绝执行。
+不打印、不写文件；失败时抛出的异常只包含稳定原因码，不含原始响应。
+不再因为游戏进程正在运行而拒绝访问。
 """
+
 from __future__ import annotations
 
 import base64
@@ -19,7 +21,12 @@ from dataclasses import dataclass, field
 from urllib.request import Request, urlopen
 
 from functions.base.player_core import protocol_probe
-from functions.base.player_core.steam_ticket import SteamTicketError, SteamTicketSession
+from functions.base.player_core.steam_ticket import (
+    SteamTicketError,
+    SteamTicketSession,
+)
+
+# ---- 官方接口与协议常量 ----------------------------------------------------
 
 SERVER_ORIGIN = "https://www.limbuscompanyapi.com"
 MATERIALS_ORIGIN = protocol_probe.DEFAULT_BASE_URL
@@ -40,21 +47,26 @@ class SimpleCryptoCodec:
     def __init__(self, xor_source: str, base64_source: str):
         self._xor_source = xor_source.encode("utf-8")
         try:
-            self._base64_source = base64.b64decode(base64_source, validate=True)
+            self._base64_source = base64.b64decode(
+                base64_source, validate=True)
         except (ValueError, binascii.Error) as exc:
             raise OfficialProtocolError("codec_literals_invalid") from exc
         if not self._xor_source or not self._base64_source:
             raise OfficialProtocolError("codec_literals_invalid")
+
         mid = bytearray()
         for index, byte in enumerate(self._base64_source):
-            value = ((byte ^ self._xor_source[index % len(self._xor_source)]) + 5) & 0xFF
+            value = ((byte ^ self._xor_source[
+                index % len(self._xor_source)]) + 5) & 0xFF
             mid.append(((value >> 4) | (value << 4)) & 0xFF)
         self._key = hashlib.sha512(bytes(mid)).digest()
 
     def _xor_stream(self, data: bytes, unix_ms: int) -> bytes:
         start = (unix_ms - 3) % len(self._key)
-        return bytes(byte ^ self._key[(start + index) % len(self._key)]
-                     for index, byte in enumerate(data))
+        return bytes(
+            byte ^ self._key[(start + index) % len(self._key)]
+            for index, byte in enumerate(data)
+        )
 
     def encode_request(self, envelope: dict, unix_ms: int) -> bytes:
         plain = json.dumps(envelope, separators=(",", ":")).encode("utf-8")
@@ -107,13 +119,16 @@ class OfficialSession:
 
 
 def _fetch_json(url):
+    """GET 公开材料；只对连接阶段做有限重试，不重试游戏业务请求。"""
     request = Request(url, headers={
-        "Accept": "application/json", "User-Agent": protocol_probe.USER_AGENT})
-    # 公开材料接口偶发连接重置；仅对连接阶段做有限重试，不重试游戏业务请求。
+        "Accept": "application/json",
+        "User-Agent": protocol_probe.USER_AGENT,
+    })
     raw = None
     for attempt in range(3):
         try:
-            # 材料主机的 TLS 握手偶发很慢；单次超时收紧，失败时由调用方决定是否沿用旧材料。
+            # 材料主机的 TLS 握手偶发很慢；单次超时收紧，失败时由调用方
+            # 决定是否沿用旧材料。
             with urlopen(request, timeout=6) as response:
                 if response.geturl() != url:
                     raise OfficialProtocolError("materials_redirected")
@@ -125,6 +140,9 @@ def _fetch_json(url):
             if attempt == 2:
                 raise OfficialProtocolError("materials_unavailable") from exc
             time.sleep(0.4)
+
+    if raw is None:
+        raise OfficialProtocolError("materials_unavailable")
     if len(raw) > protocol_probe.MAX_BYTES:
         raise OfficialProtocolError("materials_too_large")
     try:
@@ -142,22 +160,33 @@ def _fetch_materials_remote():
     """并发拉取两份公开材料并校验完整性；材料不稳定，单次刷新内只取一次。"""
     urls = {
         "profile": f"{MATERIALS_ORIGIN}/api/v1/protocol/profile",
-        "codec-literals": f"{MATERIALS_ORIGIN}/api/v1/protocol/codec-literals",
+        "codec-literals": (
+            f"{MATERIALS_ORIGIN}/api/v1/protocol/codec-literals"),
     }
-    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="materials") as pool:
-        futures = {kind: pool.submit(_fetch_json, url)
-                   for kind, url in urls.items()}
-        envelopes = {kind: future.result() for kind, future in futures.items()}
+    with ThreadPoolExecutor(max_workers=2,
+                            thread_name_prefix="materials") as pool:
+        futures = {
+            kind: pool.submit(_fetch_json, url)
+            for kind, url in urls.items()
+        }
+        envelopes = {
+            kind: future.result()
+            for kind, future in futures.items()
+        }
+
     for kind, envelope in envelopes.items():
         check = protocol_probe.inspect_material(kind, envelope)
         if check["status"] != "shape_valid" or not check["integrity_verified"]:
             raise OfficialProtocolError(f"{kind}_integrity_failed")
+
     profile = envelopes["profile"].get("profile", envelopes["profile"])
-    literals = envelopes["codec-literals"].get("literals", envelopes["codec-literals"])
+    literals = envelopes["codec-literals"].get(
+        "literals", envelopes["codec-literals"])
     packet_ids = profile.get("packet_ids", {})
     if SIGN_IN_OP not in packet_ids:
         raise OfficialProtocolError("sign_in_operation_missing")
-    codec = SimpleCryptoCodec(literals["xor_source"], literals["base64_source"])
+    codec = SimpleCryptoCodec(
+        literals["xor_source"], literals["base64_source"])
     return ProtocolMaterials(profile=profile, literals=literals, codec=codec)
 
 
@@ -173,10 +202,14 @@ def fetch_materials(force=False):
     if not force:
         with _materials_lock:
             cached = _materials_cache["materials"]
-            fresh = (cached is not None and
-                     time.monotonic() - _materials_cache["at"] < _MATERIALS_TTL_SECONDS)
+            fresh = (
+                cached is not None
+                and time.monotonic() - _materials_cache["at"]
+                < _MATERIALS_TTL_SECONDS
+            )
         if fresh:
             return cached
+
     try:
         materials = _fetch_materials_remote()
     except OfficialProtocolError:
@@ -188,6 +221,7 @@ def fetch_materials(force=False):
             print("[Player] 协议材料获取失败，沿用上次材料")
             return stale
         raise
+
     with _materials_lock:
         _materials_cache["materials"] = materials
         _materials_cache["at"] = time.monotonic()
@@ -195,8 +229,13 @@ def fetch_materials(force=False):
 
 
 def _post_encrypted(path, body, unix_ms, packet_id):
+    """向官方接口发送加密请求体并读取原始响应。"""
     connection = http.client.HTTPSConnection(
-        "www.limbuscompanyapi.com", 443, timeout=15, context=ssl.create_default_context())
+        "www.limbuscompanyapi.com",
+        443,
+        timeout=15,
+        context=ssl.create_default_context(),
+    )
     headers = {
         "Content-Type": "application/json",
         "Content-Encrypted": str(unix_ms),
@@ -213,18 +252,23 @@ def _post_encrypted(path, body, unix_ms, packet_id):
         connection.send(body)
         response = connection.getresponse()
         status = response.status
-        response_headers = {name.lower(): value for name, value in response.getheaders()}
+        response_headers = {
+            name.lower(): value
+            for name, value in response.getheaders()
+        }
         raw = response.read(MAX_RESPONSE_BYTES + 1)
     except (OSError, http.client.HTTPException) as exc:
         raise OfficialProtocolError("transport_failed") from exc
     finally:
         connection.close()
+
     if len(raw) > MAX_RESPONSE_BYTES:
         raise OfficialProtocolError("response_too_large")
     return status, raw, response_headers
 
 
 def _packet_pair(materials, operation):
+    """从材料中读取某个操作对应的 (request_id, response_id)。"""
     if operation not in materials.profile.get("packet_ids", {}):
         raise OfficialProtocolError(f"{operation}_operation_missing")
     pair = materials.profile["packet_ids"][operation]
@@ -237,16 +281,22 @@ def _decode_envelope(materials, status, raw, headers):
     """按官方传输约定解码响应信封，返回 (decoded|None, error|None)。"""
     if status != 200:
         return None, "http_status"
+
     encrypted_header = headers.get("content-encrypted")
     try:
-        decrypt_ms = int(str(encrypted_header).strip()) if encrypted_header is not None else 0
+        decrypt_ms = (
+            int(str(encrypted_header).strip())
+            if encrypted_header is not None else 0
+        )
     except ValueError:
         return None, "response_header_invalid"
+
     if decrypt_ms > 0:
         try:
             return materials.codec.decode_response(raw, decrypt_ms), None
         except OfficialProtocolError as exc:
             return None, str(exc)
+
     try:
         decoded = json.loads(raw.decode("utf-8"))
     except (ValueError, UnicodeDecodeError):
@@ -257,7 +307,7 @@ def _decode_envelope(materials, status, raw, headers):
 
 
 def _checked_state(decoded, response_id):
-    """返回 (state, error|None)；state 非 ok 或 packetId 不符时同时给出原因。"""
+    """返回 ``(state, error|None)``；state 非 ok 或 packetId 不符时给出原因。"""
     state = decoded.get("state")
     if not isinstance(state, str) or state.lower() != "ok":
         return state, "state_rejected"
@@ -267,11 +317,12 @@ def _checked_state(decoded, response_id):
 
 
 def _sign_in(materials):
-    """取票并单次请求官方登录，返回 (脱敏摘要, OfficialSession|None)。"""
+    """取 Steam 票据并单次请求官方登录，返回 ``(脱敏摘要, 会话)``。"""
     request_id, response_id = _packet_pair(materials, SIGN_IN_OP)
     game_version = materials.profile["game_version"]
     synchronous_version = materials.profile["synchronous_data_version"]
 
+    # 票据只在本轮请求内存中使用，结束后立即清零。
     with SteamTicketSession() as steam:
         ticket = steam.acquire_ticket()
         try:
@@ -298,7 +349,8 @@ def _sign_in(materials):
             for index in range(len(ticket)):
                 ticket[index] = 0
             del ticket
-        status, raw, headers = _post_encrypted(SIGN_IN_PATH, body, unix_ms, request_id)
+        status, raw, headers = _post_encrypted(
+            SIGN_IN_PATH, body, unix_ms, request_id)
         del body
 
     summary = {
@@ -314,17 +366,22 @@ def _sign_in(materials):
     if error is not None:
         summary["error"] = error
         return summary, None
+
     state, error = _checked_state(decoded, response_id)
     summary["state"] = state
     summary["packet_id_matched"] = decoded.get("packetId") == response_id
     if error is not None:
         summary["error"] = error
         return summary, None
+
     result = decoded.get("result")
-    if not isinstance(result, dict) or not isinstance(result.get("userAuth"), dict):
+    if (not isinstance(result, dict)
+            or not isinstance(result.get("userAuth"), dict)):
         summary["error"] = "no_userauth_block"
         return summary, None
-    summary["result_fields"] = sorted(str(key) for key in result.keys())[:32]
+    summary["result_fields"] = sorted(
+        str(key) for key in result.keys())[:32]
+
     user_auth = result["userAuth"]
     uid = user_auth.get("uid")
     auth_code = user_auth.get("auth_code", user_auth.get("authCode"))
@@ -335,15 +392,21 @@ def _sign_in(materials):
     if uid <= 0 or not auth_code or len(auth_code) > 512:
         summary["error"] = "session_shape_invalid"
         return summary, None
+
     summary["ok"] = True
-    session = OfficialSession(uid=uid, game_version=game_version,
-                              synchronous_data_version=synchronous_version,
-                              materials=materials, auth_code=auth_code)
+    session = OfficialSession(
+        uid=uid,
+        game_version=game_version,
+        synchronous_data_version=synchronous_version,
+        materials=materials,
+        auth_code=auth_code,
+    )
     return summary, session
 
 
-def _authenticated_request(session, path, parameters, request_id, response_id):
-    """携带游戏会话的只读请求；返回 (decoded|None, http_status, error|None)。"""
+def _authenticated_request(session, path, parameters,
+                           request_id, response_id):
+    """携带游戏会话的只读请求；返回 ``(decoded|None, status, error|None)``。"""
     unix_ms = int(time.time() * 1000)
     envelope = {
         "userAuth": {
@@ -358,11 +421,15 @@ def _authenticated_request(session, path, parameters, request_id, response_id):
     }
     body = session.materials.codec.encode_request(envelope, unix_ms)
     del envelope
-    status, raw, headers = _post_encrypted(path, body, unix_ms, request_id)
+    status, raw, headers = _post_encrypted(
+        path, body, unix_ms, request_id)
     del body
-    decoded, error = _decode_envelope(session.materials, status, raw, headers)
+
+    decoded, error = _decode_envelope(
+        session.materials, status, raw, headers)
     if error is not None:
         return None, status, error
+
     state, error = _checked_state(decoded, response_id)
     if error is not None:
         return decoded, status, f"{error}:{state}"
@@ -374,9 +441,11 @@ def _load_user_data_packet_ids():
     from functions.base.player_core import dump_packet_ids
 
     try:
-        values = dump_packet_ids.resolve_current_packet_ids({"LoadUserDataAll"})
+        values = dump_packet_ids.resolve_current_packet_ids(
+            {"LoadUserDataAll"})
     except dump_packet_ids.PacketIdError as exc:
-        raise OfficialProtocolError(f"packet_id_resolve_failed:{exc}") from None
+        raise OfficialProtocolError(
+            f"packet_id_resolve_failed:{exc}") from None
     entry = values.get("LoadUserDataAll") or {}
     if type(entry.get("req")) is not int or type(entry.get("res")) is not int:
         raise OfficialProtocolError("load_user_data_packet_ids_missing")
@@ -398,7 +467,8 @@ def _summarize_updated(updated):
         "item_row_count": len(items) if isinstance(items, list) else 0,
     }
     if isinstance(info, dict):
-        summary["user_info_fields"] = sorted(str(key) for key in info.keys())[:80]
+        summary["user_info_fields"] = sorted(
+            str(key) for key in info.keys())[:80]
     return summary
 
 
@@ -414,6 +484,18 @@ def _load_user_data(session):
     return decoded, status, error, response_id
 
 
+def _extract_public_uid(decoded):
+    """从官方响应顶层 result.profile 中取出好友码。"""
+    result = decoded.get("result") if isinstance(decoded, dict) else None
+    result_profile = (
+        result.get("profile") if isinstance(result, dict) else None)
+    raw = (result_profile.get("public_uid")
+           if isinstance(result_profile, dict) else None)
+    if isinstance(raw, str) and raw.strip():
+        return raw.strip()
+    return None
+
+
 def fetch_profile_response():
     """取票 -> 登录 -> 单次 LoadUserDataAll，返回供解析的完整响应。
 
@@ -421,17 +503,15 @@ def fetch_profile_response():
     任一步失败抛出 ``OfficialProtocolError``，错误信息只含稳定原因码，
     不包含凭据或原始响应。
     """
-    from functions.extension.addon.addon_host import game_running
-
-    if game_running():
-        raise OfficialProtocolError("game_running_skipped")
     materials = fetch_materials()
     summary, session = _sign_in(materials)
     if session is None:
         if summary.get("error") in ("state_rejected", "packet_id_mismatch"):
             # 材料可能已随游戏更新过期；清缓存，下次刷新重新拉取。
             reset_materials_cache()
-        raise OfficialProtocolError(summary.get("error") or "sign_in_failed")
+        raise OfficialProtocolError(
+            summary.get("error") or "sign_in_failed")
+
     decoded, status, error, response_id = _load_user_data(session)
     if error is not None:
         raise OfficialProtocolError(error)
@@ -440,36 +520,32 @@ def fetch_profile_response():
     updated = decoded.get("updated")
     if not isinstance(updated, dict):
         raise OfficialProtocolError("no_updated_block")
-    result = decoded.get("result")
-    result_profile = result.get("profile") if isinstance(result, dict) else None
-    public_uid = (result_profile.get("public_uid")
-                  if isinstance(result_profile, dict) else None)
-    public_uid = (public_uid.strip()
-                  if isinstance(public_uid, str) and public_uid.strip() else None)
-    return {"updated": updated, "public_uid": public_uid}
+
+    return {
+        "updated": updated,
+        "public_uid": _extract_public_uid(decoded),
+    }
 
 
 def fetch_profile_once():
     """取票 -> 登录 -> 单次 LoadUserDataAll，返回脱敏摘要与白名单解析结果。"""
-    from functions.extension.addon.addon_host import game_running
-
-    if game_running():
-        raise OfficialProtocolError("game_running_skipped")
     materials = fetch_materials()
     summary, session = _sign_in(materials)
     if session is None:
         return {"ok": False, "stage": "sign_in", "sign_in": summary}
 
     decoded, status, error, response_id = _load_user_data(session)
-
     outcome = {
         "ok": False,
         "stage": "load_user_data",
         "sign_in": summary,
         "http_status": status,
-        "state": None if not isinstance(decoded, dict) else decoded.get("state"),
-        "packet_id_matched": isinstance(decoded, dict)
-        and decoded.get("packetId") == response_id,
+        "state": (None if not isinstance(decoded, dict)
+                  else decoded.get("state")),
+        "packet_id_matched": (
+            isinstance(decoded, dict)
+            and decoded.get("packetId") == response_id
+        ),
     }
     if error is not None:
         outcome["error"] = error
@@ -477,37 +553,44 @@ def fetch_profile_once():
     if not isinstance(decoded, dict):
         outcome["error"] = "response_unreadable"
         return outcome
+
     updated = decoded.get("updated")
     outcome["updated"] = _summarize_updated(updated)
     if not isinstance(updated, dict):
         outcome["error"] = "no_updated_block"
         return outcome
+
     try:
-        from functions.base.player_core.user_player import (PlayerProfile,
-                                                           PlayerSnapshot,
-                                                           parse_full_response)
+        from functions.base.player_core.user_player import (
+            PlayerProfile,
+            PlayerSnapshot,
+            parse_full_response,
+        )
         placeholder = PlayerSnapshot(PlayerProfile("", (), None, 0), "")
-        result = decoded.get("result")
-        result_profile = result.get("profile") if isinstance(result, dict) else None
-        public_uid = (result_profile.get("public_uid")
-                      if isinstance(result_profile, dict) else None)
-        parsed = parse_full_response(
-            placeholder, {"updated": updated, "public_uid": public_uid})
+        parsed = parse_full_response(placeholder, {
+            "updated": updated,
+            "public_uid": _extract_public_uid(decoded),
+        })
     except (ValueError, TypeError) as exc:
         outcome["error"] = f"parse_failed:{exc}"
         return outcome
+
     outcome["parsed"] = {
         "level_present": type(parsed.profile.level) is int,
         "game_uid_present": parsed.profile.game_uid is not None,
         "friend_code_present": parsed.profile.friend_code is not None,
         "exp_present": parsed.profile.exp is not None,
-        "identity_count": 0 if parsed.identities is None else len(parsed.identities),
+        "identity_count": (
+            0 if parsed.identities is None else len(parsed.identities)),
         "ego_count": 0 if parsed.egos is None else len(parsed.egos),
-        "resource_count": 0 if parsed.resources is None else len(parsed.resources),
-        "lunacy_present": parsed.resources is not None
-        and any(key == "lunacy" for key, _ in parsed.resources),
-        "modules_present": parsed.resources is not None
-        and any(key == "modules" for key, _ in parsed.resources),
+        "resource_count": (
+            0 if parsed.resources is None else len(parsed.resources)),
+        "lunacy_present": (
+            parsed.resources is not None
+            and any(key == "lunacy" for key, _ in parsed.resources)),
+        "modules_present": (
+            parsed.resources is not None
+            and any(key == "modules" for key, _ in parsed.resources)),
         "story_node_present": parsed.current_story_node is not None,
         "stamina_recover_present": parsed.stamina_recover_at is not None,
     }
@@ -516,11 +599,7 @@ def fetch_profile_once():
 
 
 def login_once():
-    """取票并单次请求官方登录；游戏运行期间拒绝。返回脱敏摘要。"""
-    from functions.extension.addon.addon_host import game_running
-
-    if game_running():
-        raise OfficialProtocolError("game_running_skipped")
+    """取票并单次请求官方登录，返回脱敏摘要（游戏运行中同样可用）。"""
     summary, session = _sign_in(fetch_materials())
     if session is not None:
         session.auth_code = ""

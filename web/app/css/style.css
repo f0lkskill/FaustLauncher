@@ -3301,18 +3301,7 @@ body.user-page-active.animating .res-card {
 #page-user .res-pagination { margin-top: 6px; padding-bottom: 0; }
 #page-user .res-pagination button { width: 28px; height: 28px; font-size: 12px; }
 
-/* ---------- 操作冷却提示 ---------- */
-.user-limit-note {
-  position: relative; z-index: 1;
-  display: flex; flex-direction: column; gap: 5px; margin-top: 8px;
-}
-.user-limit-item {
-  font-size: 12px; line-height: 1.55; color: var(--warn);
-  padding: 6px 10px; border-radius: 8px;
-  background: rgba(245, 158, 11, .11);
-  border: 1px solid rgba(245, 158, 11, .30);
-}
-/* 冷却期内按钮明确表现为不可用 */
+/* 同步进行中等状态的按钮不可用样式 */
 .user-actions .btn:disabled { opacity: .45; cursor: not-allowed; transform: none; }
 
 /* ---------- 已解锁皮肤 ---------- */

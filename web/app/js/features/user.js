@@ -6,7 +6,6 @@
 let userPageReady = false;
 let userPageData = null;
 let userIdVisible = false;   // 用户 ID 默认打码, 点"显示"才明文
-let userLimitTimer = null;   // 冷却到期后的自动刷新定时器
 let userAvatarUrl = '';      // 当前展示的头像 URL (完整 URL, 带 ?v=)
 const userAvatarCache = new Map();      // 完整 URL -> data-uri
 const userAvatarInflight = new Map();   // URL -> 正在请求的 Promise
@@ -25,7 +24,12 @@ function userDataValues(data) {
   const profile = (data && data.profile) || {};
   const get = (key, fallback) => {
     const item = user[key];
-    return item && item.value !== undefined ? item.value : fallback;
+    if (item === undefined || item === null) return fallback;
+    // 新版本后端直接返回扁平值；保留旧版 {value: ...} 兼容。
+    if (typeof item === 'object' && !Array.isArray(item) && 'value' in item) {
+      return item.value;
+    }
+    return item;
   };
   return {
     id: String(get('user_id', '')),
@@ -122,61 +126,7 @@ async function loadUserPage() {
   if (!data) return;
   userPageData = data;
   renderUserPage();
-  renderRestrictions(data.restrictions);
   if (typeof renderSkinList === 'function' && skinList.length) renderSkinList();
-}
-
-// ---------------- 操作冷却 (改名 1 小时 / 登录 12 小时, 独立计时) ----------------
-function formatLeft(seconds) {
-  const t = Math.max(0, Math.floor(Number(seconds) || 0));
-  if (!t) return '';
-  if (t >= 86400) {
-    const d = Math.floor(t / 86400), h = Math.floor((t % 86400) / 3600);
-    return d + ' 天' + (h ? ' ' + h + ' 小时' : '');
-  }
-  if (t >= 3600) {
-    const h = Math.floor(t / 3600), m = Math.floor((t % 3600) / 60);
-    return h + ' 小时' + (m ? ' ' + m + ' 分钟' : '');
-  }
-  return Math.max(1, Math.floor(t / 60)) + ' 分钟';
-}
-
-// 只重拉冷却状态 (改名/登录成功后调用, 让限制提示与按钮禁用立刻生效)
-async function refreshRestrictions() {
-  if (!api) return;
-  const r = await api.get_restrictions().catch(() => null);
-  if (!r) return;
-  if (userPageData) userPageData.restrictions = r;
-  renderRestrictions(r);
-}
-
-// 冷却期内直接禁用对应按钮 (后端还有一道硬拦截, 这里只是让用户一眼看到原因)
-function renderRestrictions(r) {
-  r = r || {};
-  const renameLeft = formatLeft(r.rename_left);
-  const loginLeft = formatLeft(r.login_left);
-
-  const renameBtn = $('#user-name-open');
-  if (renameBtn) renameBtn.disabled = !!renameLeft;
-  const loginBtn = $('#user-login-open');
-  if (loginBtn) loginBtn.disabled = !!loginLeft;
-
-  const note = $('#user-limit-note');
-  if (!note) return;
-  const lines = [];
-  if (renameLeft) lines.push('用户名修改冷却中：还需 ' + renameLeft);
-  if (loginLeft) lines.push('账号登录冷却中：还需 ' + loginLeft);
-  note.hidden = !lines.length;
-  note.innerHTML = lines.map(t => '<span class="user-limit-item">' + esc(t) + '</span>').join('');
-
-  // 冷却到期后自动刷新一次, 届时按钮会自己恢复可用 (用户不必手动切页)
-  if (userLimitTimer) { clearTimeout(userLimitTimer); userLimitTimer = null; }
-  const lefts = [Number(r.rename_left) || 0, Number(r.login_left) || 0].filter(v => v > 0);
-  if (lefts.length) {
-    // 上限 30 分钟: 长冷却(12 小时)不必挂一个整天的定时器, 到期前分段复查即可
-    const wait = Math.min(Math.min.apply(null, lefts) * 1000 + 1000, 30 * 60 * 1000);
-    userLimitTimer = setTimeout(refreshRestrictions, wait);
-  }
 }
 
 // 用户 ID 打码: 默认只露首尾, 避免在共享屏幕/截图时直接暴露完整凭据
@@ -250,8 +200,6 @@ async function submitUserName(value, current) {
   if (typeof updateHeroUser === 'function') updateHeroUser();
   if (userPageData) userPageData.user_name = value;
   renderUserPage();
-  // 立刻拉一次冷却状态: 本次改名刚开始计时, 不刷新的话按钮还是可点的
-  await refreshRestrictions();
   toast('名称已保存', 'success');
   return true;
 }
@@ -440,31 +388,6 @@ function bindUserEvents() {
   on('#user-open-profile', 'click', () => openSitePage('profile_url', '我的主页'));
   on('#user-open-leaderboard', 'click', () => openSitePage('leaderboard_url', '排行榜'));
   on('#user-login-open', 'click', openUserLoginModal);
-  bindRestrictionsRefresh();
-}
-
-// ---------------- 窗口聚焦时刷新冷却时间 ----------------
-// 为什么要监听焦点: 窗口在后台时 setTimeout 会被浏览器大幅节流(最短也常驻 1 分钟),
-// 上一步挂的"冷却到期自动刷新"定时器在后台并不可靠;
-// 而且用户可能刚从设置页改名、或切到别的窗口待了很久才回来。
-// 每次窗口重新获得焦点就重新取一次冷却余量, 提示与按钮状态立刻回到准确值。
-let _lastLimitSync = 0;
-const LIMIT_SYNC_MIN_GAP = 8000;    // 8 秒内不重复请求 (alt-tab 来回切时避免刷接口)
-
-function syncRestrictionsOnFocus() {
-  const now = Date.now();
-  if (now - _lastLimitSync < LIMIT_SYNC_MIN_GAP) return;
-  _lastLimitSync = now;
-  refreshRestrictions();
-}
-
-function bindRestrictionsRefresh() {
-  window.addEventListener('focus', syncRestrictionsOnFocus);
-  // 窗口最小化/恢复时 visibilitychange 也会触发, 作为 focus 的补充
-  document.addEventListener('visibilitychange', () => {
-    if (!document.hidden) syncRestrictionsOnFocus();
-  });
-  syncRestrictionsOnFocus();   // 启动时先取一次, 不必等第一次聚焦
 }
 
 function openSkinUnlockModal(skin) {

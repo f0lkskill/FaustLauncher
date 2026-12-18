@@ -182,20 +182,94 @@ def main():
     assert not _check_binding(db2, "b", 77)
     assert _check_binding(db2, "b", 99)
 
-    # 完整提供器接入 PlayerManager：游戏运行中拒绝执行。
+    # 官方登录入口不再因为游戏正在运行而提前拒绝，能够继续进入取材料阶段。
     from functions.base.player_core import official_login
     from functions.extension.addon import addon_host
     saved_running = addon_host.game_running
+    saved_materials = official_login.fetch_materials
     addon_host.game_running = lambda: True
+
+    def _probe_materials():
+        raise OfficialProtocolError("materials_probe")
+
+    official_login.fetch_materials = _probe_materials
     try:
-        try:
-            official_login.fetch_profile_response()
-        except OfficialProtocolError as exc:
-            assert str(exc) == "game_running_skipped"
-        else:
-            raise AssertionError("official fetch accepted while game running")
+        for fetch in (official_login.fetch_profile_response,
+                      official_login.fetch_profile_once,
+                      official_login.login_once):
+            try:
+                fetch()
+            except OfficialProtocolError as exc:
+                assert str(exc) == "materials_probe"
+            else:
+                raise AssertionError("fetch stopped before materials stage")
     finally:
+        official_login.fetch_materials = saved_materials
         addon_host.game_running = saved_running
+
+    # 本地用户文件迁移：旧包装结构变扁平值，server_profile 不再写入文件。
+    import tempfile as _tempfile
+    from functions.base.player_core import user_system
+    with _tempfile.TemporaryDirectory() as user_tmp:
+        user_path = Path(user_tmp) / "settings.json"
+        legacy_record = {
+            "user_id": {"name": "用户ID", "type": "string",
+                        "default": "", "value": "FL-OLD",
+                        "description": "x"},
+            "unlocked_skins": {"name": "已解锁皮肤", "type": "list",
+                               "default": [], "value": ["faust"],
+                               "description": "x"},
+            "completed_achievements": {"name": "已完成成就", "type": "list",
+                                       "default": [], "value": ["ach"],
+                                       "description": "x"},
+            "game_launches": {"name": "游戏启动次数", "type": "int",
+                              "default": 0, "value": 4,
+                              "description": "x"},
+            "launch_log_mark": {"name": "游戏日志启动标记", "type": "float",
+                                "default": 0.0, "value": 1.5,
+                                "description": "x"},
+            "launch_upload_pending": {"name": "启动次数待上传", "type": "bool",
+                                      "default": False, "value": True,
+                                      "description": "x"},
+            "server_profile": {"name": "服务端资料", "type": "dict",
+                               "default": {}, "value": {"id": "FL-OLD"},
+                               "description": "x"},
+        }
+        user_path.write_text(json.dumps(legacy_record, ensure_ascii=False),
+                             encoding="utf-8")
+        restrictions_path = Path(user_tmp) / "restrictions.json"
+        restrictions_path.write_text("{}", encoding="utf-8")
+
+        saved_user_dir = user_system.user_dir
+        saved_restrictions_flag = user_system._legacy_restrictions_checked
+        saved_profile = (user_system._PROFILE_CACHE["uid"],
+                         user_system._PROFILE_CACHE["profile"])
+        user_system.user_dir = lambda: user_tmp
+        user_system._legacy_restrictions_checked = False
+        try:
+            migrated = user_system.load_user()
+            assert migrated["user_id"] == "FL-OLD"
+            assert migrated["game_launches"] == 4
+            assert migrated["launch_upload_pending"] is True
+            assert "server_profile" not in migrated
+            on_disk = json.loads(user_path.read_text(encoding="utf-8"))
+            assert "server_profile" not in on_disk
+            assert isinstance(on_disk["unlocked_skins"], list)
+            assert on_disk["game_launches"] == 4
+            assert not restrictions_path.exists()
+
+            # 服务端资料只放内存缓存，不会重新写入用户文件。
+            user_system._remember_server_profile(
+                "FL-OLD", {"ok": True, "profile_token": "tok",
+                           "user_name": "name"})
+            assert user_system.server_profile()["profile_token"] == "tok"
+            after_cache = json.loads(user_path.read_text(encoding="utf-8"))
+            assert "server_profile" not in after_cache
+        finally:
+            user_system.user_dir = saved_user_dir
+            user_system._legacy_restrictions_checked = saved_restrictions_flag
+            user_system._PROFILE_CACHE["uid"] = saved_profile[0]
+            user_system._PROFILE_CACHE["profile"] = saved_profile[1]
 
     # PlayerManager 接入模拟提供器：首次绑定、冲突保留旧快照、失败保留旧值。
     import copy
@@ -232,7 +306,7 @@ def main():
         old_log_env = os.environ.get("LIMBUS_LOG_DIR")
         os.environ["LIMBUS_LOG_DIR"] = log_dir
         state = {"user": up.user_system._new_user("FL-TEST")}
-        state["user"]["completed_achievements"]["value"] = ["ach"]
+        state["user"]["completed_achievements"] = ["ach"]
 
         def _load_user():
             return copy.deepcopy(state["user"])
@@ -399,7 +473,7 @@ def main():
 
                 # 模拟启动器关闭期间游戏自行启动两次：日志活动时间晚于标记。
                 old_mark = time.time() - 100
-                state["user"]["launch_log_mark"]["value"] = old_mark
+                state["user"]["launch_log_mark"] = old_mark
                 for idx, name in enumerate(("Player-prev.log", "Player.log")):
                     log_path = os.path.join(log_dir, name)
                     with open(log_path, "w", encoding="utf-8") as fh:
@@ -472,7 +546,7 @@ def main():
                     user_api._request = old_request
 
                 # 成功上报启动次数后清除待上传标记；失败时保留以便下次重试。
-                state["user"]["launch_upload_pending"]["value"] = True
+                state["user"]["launch_upload_pending"] = True
                 old_report = user_api.report_playtime
                 old_playtime = up.steam_playtime.read_playtime
                 reported = []
@@ -486,7 +560,7 @@ def main():
                     assert synced.get("ok") is True
                     assert reported == [(120, True, 3)]
                     assert up.user_system.launches_upload_pending() is False
-                    state["user"]["launch_upload_pending"]["value"] = True
+                    state["user"]["launch_upload_pending"] = True
                     user_api.report_playtime = lambda *args, **kwargs: {
                         "ok": False, "error": "offline"}
                     failed = up.user_system.sync_playtime(overwrite=True)

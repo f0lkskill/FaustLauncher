@@ -2460,31 +2460,6 @@ class AppApi:
             print(f"读取汉化源名称失败: {e}")
             return ""
 
-    def _guard_user_name(self, key, value):
-        """内部guard用户名称相关处理。"""
-        if str(key) != "user_name":
-            return ""
-        try:
-            cur = str(self.core.settings_manager.get_setting("user_name") or "")
-        except Exception:
-            cur = ""
-        if str(value) == cur:
-            return ""
-        try:
-            from functions.base.player_core.user_system import check_rename_allowed
-            return check_rename_allowed()
-        except Exception as exc:
-            print(f"[User] 检查改名限制失败(按放行处理): {exc}")
-            return ""
-
-    def _mark_user_name_changed(self):
-        """内部mark用户名称changed相关处理。"""
-        try:
-            from functions.base.player_core.user_system import mark_renamed
-            mark_renamed()
-        except Exception as exc:
-            print(f"[User] 记录改名时间失败: {exc}")
-
     def _apply_steam_binding(self, enabled):
         """设置项变化时同步 Steam 启动项：开启 -> 关 Steam / 写入 / 开 Steam；
         关闭 -> 还原成绑定前的启动项。会强杀 Steam，所以丢到后台线程做。"""
@@ -2522,43 +2497,23 @@ class AppApi:
         return True
 
     def set_setting(self, key, value):
-        """写一个设置项并处理昵称冷却、Steam 绑定等副作用。"""
-        blocked = self._guard_user_name(key, value)
-        if blocked:
-            print(f"[User] 改名被冷却限制拒绝: {blocked}")
-            return {"ok": False, "limited": True, "error": blocked}
+        """写一个设置项并处理昵称同步、Steam 绑定等副作用。"""
         if not self.core.settings_manager.commit_changes({key: value}):
             return {"ok": False, "error": "设置保存失败，请检查配置文件是否可写。"}
         if str(key) == "user_name":
-            self._mark_user_name_changed()
             self._push_user_name()
         self._sync_steam_binding_setting(key, value)
         return True
 
     def save_settings(self, changes: dict):
-        """批量写设置并落盘：被冷却拦下的昵称改动会跳过，其余照常写入。"""
+        """批量写设置并落盘，同时处理昵称同步、Steam 绑定等副作用。"""
         changes = changes or {}
-        blocked = ""
-        renamed = False
-        accepted = {}
-        for key, value in changes.items():
-            reason = self._guard_user_name(key, value)
-            if reason:
-                blocked = reason
-                continue
-            accepted[key] = value
-            if str(key) == "user_name":
-                renamed = True
-        if accepted and not self.core.settings_manager.commit_changes(accepted):
+        if changes and not self.core.settings_manager.commit_changes(changes):
             return {"ok": False, "error": "设置保存失败，请检查配置文件是否可写。"}
-        if renamed:
-            self._mark_user_name_changed()
+        if "user_name" in changes:
             self._push_user_name()
         for key, value in changes.items():
             self._sync_steam_binding_setting(key, value)
-        if blocked:
-            print(f"[User] 改名被冷却限制拒绝: {blocked}")
-            return {"ok": False, "limited": True, "error": blocked}
         return True
 
     def sync_steam_launch_options(self):
@@ -2583,11 +2538,6 @@ class AppApi:
         except Exception as exc:  # noqa: BLE001
             print(f"[SteamOptions] 同步异常: {type(exc).__name__}: {exc}")
             return {"ok": False, "error": str(exc)}
-
-    def get_restrictions(self):
-        """获取restrictions。"""
-        from functions.base.player_core.user_system import get_restrictions
-        return get_restrictions()
 
     def _push_user_name(self):
         """内部推送用户名称。"""
