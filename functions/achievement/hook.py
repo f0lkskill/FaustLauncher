@@ -583,6 +583,7 @@ class AchievementHook:
 
     def start_monitoring(self):
         """启动monitoring。"""
+        self._seed_official_achievements()
         self.monitor_thread = threading.Thread(
             target=self._monitor_logs,
             daemon=False,
@@ -633,6 +634,24 @@ class AchievementHook:
             except Exception as e:
                 self.log_callback(f"[AchievementHook] 监控错误: {e}")
                 time.sleep(1)
+
+    def _seed_official_achievements(self):
+        """初始化时读取一次官方脑啡肽与章节进度，补齐两个线上成就。"""
+        try:
+            from functions.achievement.official_seed import seed_official_achievements
+            unlocked = seed_official_achievements()
+        except Exception as exc:  # noqa: BLE001
+            self.log_callback(
+                "[Achievement] 官方数据初始化失败（不影响其它成就）: "
+                f"{type(exc).__name__}: {exc}")
+            return
+        if not unlocked:
+            return
+        self.log_callback(
+            "[Achievement] 初始化读取官方数据，解锁: "
+            + "、".join(str(getattr(a, "name", "")) for a in unlocked))
+        _report_unlocks(self.log_callback, unlocked)
+        _notify_toast(unlocked)
 
     def _check_memory_achievements(self):
         """内部检查内存achievements。"""

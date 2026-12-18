@@ -134,6 +134,27 @@ def _cache(db, key):
         return None
 
 
+def read_cached_snapshot():
+    """读取当前账号在 player.db 中缓存的官方快照（只读，不触发网络请求）。
+
+    成就监听等子进程与主进程共享同一份落库数据，初始化时可以直接读，
+    不必再次向官方接口取数。没有缓存或数据损坏时返回 None。
+
+    Returns:
+        PlayerSnapshot | None: 最近一次落库的玩家快照。
+    """
+    try:
+        user = user_system.load_user()
+        key = _account(user)
+        path = Path(user_system.user_dir()) / "player.db"
+        if not path.exists():
+            return None
+        with closing(sqlite3.connect(path)) as db:
+            return _cache(db, key)
+    except Exception:
+        return None
+
+
 def _collect(user, previous):
     """用本地用户记录更新快照中的本地字段，保留上次官方数据。"""
     # Steam 现有读取器取本机多个账号中的最大时长，不代表已绑定游戏账号。
