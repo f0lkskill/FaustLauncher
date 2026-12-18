@@ -78,22 +78,33 @@ def main():
             assert user_system.ensure_local_identity() == ""
             assert calls == []
 
-            # 残留的空身份（旧版 bug 生成的新账号）：用 Steam 身份找回并覆盖。
+            # 残留的空身份（旧版 bug 生成的新账号）：用 Steam 身份找回并覆盖，
+            # 云端成就与启动次数必须一起恢复。
             Path(path).write_text(json.dumps(
                 user_system._new_user("FL-FRESH0000000000"),
                 ensure_ascii=False), encoding="utf-8")
             user_api.login_steam = lambda sid: {
-                "ok": True, "data": {"found": True, "id": RECOVERED, "skins": []}}
+                "ok": True, "data": {"found": True, "id": RECOVERED, "skins": ["faust"],
+                                     "achievements": ["ach_steam", "ach_click_1"],
+                                     "game_launches": 3}}
             assert user_system.ensure_local_identity() == RECOVERED
-            assert json.loads(Path(path).read_text(
-                encoding="utf-8"))["user_id"] == RECOVERED
+            restored = json.loads(Path(path).read_text(encoding="utf-8"))
+            assert restored["user_id"] == RECOVERED
+            assert restored["completed_achievements"] == ["ach_steam", "ach_click_1"]
+            assert restored["game_launches"] == 3
 
-            # 空身份但服务器返回的就是当前账号：不重写本地记录。
-            before = Path(path).read_text(encoding="utf-8")
+            # 空身份且服务器返回的就是当前账号：把云端成就并回本地。
+            Path(path).write_text(json.dumps(
+                user_system._new_user(RECOVERED), ensure_ascii=False),
+                encoding="utf-8")
             user_api.login_steam = lambda sid: {
-                "ok": True, "data": {"found": True, "id": RECOVERED, "skins": []}}
+                "ok": True, "data": {"found": True, "id": RECOVERED, "skins": [],
+                                     "achievements": ["ach_battle_01"],
+                                     "game_launches": 5}}
             assert user_system.ensure_local_identity() == ""
-            assert Path(path).read_text(encoding="utf-8") == before
+            merged = json.loads(Path(path).read_text(encoding="utf-8"))
+            assert merged["completed_achievements"] == ["ach_battle_01"]
+            assert merged["game_launches"] == 5
 
             # 注册时自动带上 Steam 身份。
             seen = {}

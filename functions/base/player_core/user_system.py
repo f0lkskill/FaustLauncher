@@ -190,11 +190,11 @@ def _normalize(data: dict) -> dict:
             done.append(aid)
 
     try:
-        launches = max(0, int(_value(data, "game_launches", 0) or 0))
+        launches = max(0, int(_value(data, "game_launches", 0) or 0)) # type: ignore
     except (TypeError, ValueError):
         launches = 0
     try:
-        mark = max(0.0, float(_value(data, "launch_log_mark", 0.0) or 0.0))
+        mark = max(0.0, float(_value(data, "launch_log_mark", 0.0) or 0.0)) # type: ignore
     except (TypeError, ValueError):
         mark = 0.0
     pending = bool(_value(data, "launch_upload_pending", False))
@@ -302,7 +302,7 @@ def _local_identity_unused() -> bool:
     if _value(local, "completed_achievements", []):
         return False
     try:
-        if int(_value(local, "game_launches", 0) or 0) > 0:
+        if int(_value(local, "game_launches", 0) or 0) > 0: # type: ignore
             return False
     except (TypeError, ValueError):
         return False
@@ -351,19 +351,49 @@ def ensure_local_identity() -> str:
     with _USER_LOCK:
         if os.path.isfile(user_file()) and not _local_identity_unused():
             return ""      # 并发下别处已有真实登录态，绝不覆盖
-        current = str(_value(load_user(), "user_id", "") or "").strip()
-        if current == uid:
-            # 已经是这个账号：只补云端资料，不重写本地记录。
+        local = load_user()
+        current = str(_value(local, "user_id", "") or "").strip()
+        if current != uid:
+            # 用云端账号覆盖这份空身份：成就、启动次数、皮肤一起恢复，
+            # 否则找回来的账号会在本地显示成 0 成就。
+            local = _new_user(uid)
+            local["unlocked_skins"] = [
+                str(s) for s in (data.get("skins") or []) if str(s).strip()]
+            local["completed_achievements"] = [
+                str(a) for a in (data.get("achievements") or [])
+                if str(a).strip()]
+            try:
+                local["game_launches"] = max(0, int(data.get("game_launches") or 0))
+            except (TypeError, ValueError):
+                pass
+            if not save_user(local):
+                return ""
             _remember_server_profile(uid, data)
-            return ""
-        local = _new_user(uid)
-        local["unlocked_skins"] = [
-            str(s) for s in (data.get("skins") or []) if str(s).strip()]
-        if not save_user(local):
-            return ""
+            print("[User] 已通过 Steam 身份找回账号。")
+            return uid
+
+        # 已经是这个账号（本地仍是空身份）：把云端成就 / 启动次数并回本地。
+        merged = [
+            str(a) for a in (_value(local, "completed_achievements", []) or [])
+            if str(a).strip()]
+        changed = False
+        for item in (data.get("achievements") or []):
+            text = str(item).strip()
+            if text and text not in merged:
+                merged.append(text)
+                changed = True
+        local["completed_achievements"] = merged
+        try:
+            launches = max(0, int(data.get("game_launches") or 0))
+        except (TypeError, ValueError):
+            launches = 0
+        if launches > int(_value(local, "game_launches", 0) or 0):
+            local["game_launches"] = launches
+            changed = True
+        if changed:
+            save_user(local)
         _remember_server_profile(uid, data)
-    print(f"[User] 已通过 Steam 身份找回旧账号: {uid}")
-    return uid
+        return ""
 
 
 def refresh_server_profile() -> dict:
@@ -508,6 +538,7 @@ def push_achievement(achievement_id: str, uid: str = "") -> dict:
     result = user_api.add_achievement(aid, target)
     data = result.get("data") if isinstance(result.get("data"), dict) else {}
     if result.get("ok"):
+        assert data is not None
         return {
             "ok": True,
             "added": bool(data.get("added")),
