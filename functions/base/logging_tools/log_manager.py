@@ -56,8 +56,11 @@ def _cleanup_folder(folder: str, cutoff: datetime.date) -> None:
                     pass
 
 def init_logger():
-    """初始化logger。"""
+    """初始化logger（同一进程内重复调用只初始化一次）。"""
     global _logger
+
+    if _logger is not None:
+        return _logger
 
     # 成就监测子进程不落主日志：它的输出由主进程泵进 achievement_hook.log，
     # 自己再建一份按时间戳命名的 logs/*.log 只会让人误以为开了两次程序。
