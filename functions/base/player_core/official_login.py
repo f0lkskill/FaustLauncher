@@ -492,20 +492,16 @@ def _authenticated_request(session, path, parameters,
 
 
 def _load_user_data_packet_ids():
-    """从本机当前构建静态解析全量资料接口的请求/响应 packetId。"""
-    from functions.base.player_core import dump_packet_ids
+    """从服务器获取全量资料接口的请求/响应 packetId（记录缓存在 user_status）。"""
+    from functions.base.player_core import packet_ids
 
     operation = _required_text(
         _official_config(), "load_user_data_operation")
     try:
-        values = dump_packet_ids.resolve_current_packet_ids({operation})
-    except dump_packet_ids.PacketIdError as exc:
+        return packet_ids.get_operation_pair(operation)
+    except packet_ids.PacketIdsError as exc:
         raise OfficialProtocolError(
             f"packet_id_resolve_failed:{exc}") from None
-    entry = values.get(operation) or {}
-    if type(entry.get("req")) is not int or type(entry.get("res")) is not int:
-        raise OfficialProtocolError("load_user_data_packet_ids_missing")
-    return entry["req"], entry["res"]
 
 
 def _summarize_updated(updated):

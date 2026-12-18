@@ -1,4 +1,8 @@
-"""从本机当前版本的 dump.cs 与 GameAssembly.dll 静态解析 PacketId。
+"""【已废弃】从本机当前版本的 dump.cs 与 GameAssembly.dll 静态解析 PacketId。
+
+运行期不再使用本模块：官方玩法的 ``LoadUserDataAll`` packetId 改为从服务器
+固定记录获取（见 :mod:`packet_ids`）。本文件仅供游戏版本更新时重新生成
+服务器 ``data/protocol_packet_ids.json`` 的开发工具使用。
 
 只做离线读取：解析 ReqPacket_*/ResPacket_* 的 get_PacketId 地址，再对混淆函数做
 小型指令求值。不启动游戏，不联网，结果按当前构建有效。

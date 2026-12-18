@@ -713,6 +713,15 @@ class PlayerManager:
                 else:  # account
                     want_fetch = dirty
 
+                # 每日同步链路顺带刷新操作 packetId 记录：未满一天直接用
+                # user_status.json 里的缓存，过期或缺失才向服务器拉取。
+                if want_fetch:
+                    try:
+                        from functions.base.player_core import packet_ids
+                        packet_ids.ensure_packet_ids()
+                    except Exception:
+                        pass
+
                 # 3. 再次检查代际与轮次：游戏运行中同样允许取数，不再拦截。
                 with self._lock:
                     if generation != self._generation:
