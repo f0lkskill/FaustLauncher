@@ -4,7 +4,7 @@ import json
 import sqlite3
 import sys
 from contextlib import closing
-from dataclasses import asdict
+from dataclasses import asdict, replace
 from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
@@ -12,7 +12,7 @@ from functions.base.player_core.official_login import (
     OfficialProtocolError, ProtocolMaterials, SimpleCryptoCodec,
     _checked_state, _decode_envelope, _packet_pair, _summarize_updated)
 from functions.base.player_core.user_player import (
-    PlayerProfile, PlayerSnapshot, _account, parse_full_response)
+    PlayerProfile, PlayerSnapshot, _account, _snapshot_signature, parse_full_response)
 
 
 def main():
@@ -127,6 +127,21 @@ def main():
         "steam_seconds": 60, "steam_accounts": 1,
         "identities": 2, "egos": 2, "stamina": 12, "lunacy": 3, "modules": 4}
 
+    # 官方数据「是否有变化」的签名：只比较服务器展示字段。
+    base_snap = PlayerSnapshot(
+        PlayerProfile("n", ("a",), 60, 1, level=5, game_uid=77), "t1",
+        resources=(("stamina", 12),), story_subchapter_id=110, mail_count=2)
+    same_snap = replace(
+        base_snap, captured_at="t2", game_updated_at="t3",
+        profile=replace(base_snap.profile, steam_seconds=99,
+                        achievements=("b",), game_launches=9))
+    assert _snapshot_signature(base_snap) == _snapshot_signature(same_snap)
+    assert _snapshot_signature(base_snap) != _snapshot_signature(
+        replace(base_snap, resources=(("stamina", 13),)))
+    assert _snapshot_signature(base_snap) != _snapshot_signature(
+        replace(base_snap, story_subchapter_id=111))
+    assert _snapshot_signature(None) is None
+
     # 空持有列表是已确认的空，不等于未知。
     empty = dict(payload, personalityList=[], egoList=[])
     parsed_empty = parse_full_response(placeholder, {"updated": empty})
@@ -207,9 +222,9 @@ def main():
         official_login.fetch_materials = saved_materials
         addon_host.game_running = saved_running
 
-    # 本地用户文件迁移：旧包装结构变扁平值，server_profile 不再写入文件。
+    # 旧版分散状态文件不再识别：内容视为丢失，只做残留清理。
     import tempfile as _tempfile
-    from functions.base.player_core import user_system
+    from functions.base.player_core import user_status, user_system
     with _tempfile.TemporaryDirectory() as user_tmp:
         user_path = Path(user_tmp) / "settings.json"
         legacy_record = {
@@ -241,32 +256,36 @@ def main():
         restrictions_path.write_text("{}", encoding="utf-8")
 
         saved_user_dir = user_system.user_dir
+        saved_status_dir = user_status.status_dir
         saved_restrictions_flag = user_system._legacy_restrictions_checked
         saved_profile = (user_system._PROFILE_CACHE["uid"],
                          user_system._PROFILE_CACHE["profile"])
         user_system.user_dir = lambda: user_tmp
+        user_status.status_dir = lambda: user_tmp
         user_system._legacy_restrictions_checked = False
         try:
-            migrated = user_system.load_user()
-            assert migrated["user_id"] == "FL-OLD"
-            assert migrated["game_launches"] == 4
-            assert migrated["launch_upload_pending"] is True
-            assert "server_profile" not in migrated
-            on_disk = json.loads(user_path.read_text(encoding="utf-8"))
-            assert "server_profile" not in on_disk
-            assert isinstance(on_disk["unlocked_skins"], list)
-            assert on_disk["game_launches"] == 4
+            fresh = user_system.load_user()
+            # 旧记录不被承认：重新生成身份，旧文件被删除。
+            assert fresh["user_id"] != "FL-OLD"
+            assert fresh["game_launches"] == 0
+            assert fresh["launch_upload_pending"] is False
+            assert not user_path.exists()
             assert not restrictions_path.exists()
+            status_path = Path(user_tmp) / "user_status.json"
+            on_disk = json.loads(status_path.read_text(encoding="utf-8"))
+            assert "server_profile" not in on_disk["user"]
+            assert isinstance(on_disk["user"]["unlocked_skins"], list)
 
-            # 服务端资料只放内存缓存，不会重新写入用户文件。
+            # 服务端资料只放内存缓存，不会写入状态文件。
             user_system._remember_server_profile(
-                "FL-OLD", {"ok": True, "profile_token": "tok",
-                           "user_name": "name"})
+                fresh["user_id"], {"ok": True, "profile_token": "tok",
+                                   "user_name": "name"})
             assert user_system.server_profile()["profile_token"] == "tok"
-            after_cache = json.loads(user_path.read_text(encoding="utf-8"))
-            assert "server_profile" not in after_cache
+            after_cache = json.loads(status_path.read_text(encoding="utf-8"))
+            assert "server_profile" not in after_cache["user"]
         finally:
             user_system.user_dir = saved_user_dir
+            user_status.status_dir = saved_status_dir
             user_system._legacy_restrictions_checked = saved_restrictions_flag
             user_system._PROFILE_CACHE["uid"] = saved_profile[0]
             user_system._PROFILE_CACHE["profile"] = saved_profile[1]
