@@ -8,7 +8,6 @@ STAGE_10_4_WATCH_IDS = (10,)
 class Story10_4Achievement(StageClearTurnAchievement):
 
     """Story104成就类。"""
-    wip = True
 
     def __init__(self):
         """初始化对象状态。"""
