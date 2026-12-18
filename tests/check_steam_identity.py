@@ -8,9 +8,6 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from functions.base.player_core import steam_profile, user_api, user_system
 
-STEAM_ID = "76561198000000123"
-RECOVERED = "FL-TEST0000000000AA"
-
 
 def main():
     # 注册表取不到账号时回退 userdata 目录（Steam 客户端未运行）。
@@ -33,8 +30,8 @@ def main():
     old_local = steam_profile.local_steam_id
     steam_profile.local_steam_id = lambda: None
     assert steam_profile.local_steam_id_text() == ""
-    steam_profile.local_steam_id = lambda: int(STEAM_ID)
-    assert steam_profile.local_steam_id_text() == STEAM_ID
+    steam_profile.local_steam_id = lambda: int("76561198000000123")
+    assert steam_profile.local_steam_id_text() == "76561198000000123"
     steam_profile.local_steam_id = old_local
 
     old_file = user_system.user_file
@@ -47,7 +44,7 @@ def main():
         path = os.path.join(tmp, "settings.json")
         user_system.user_file = lambda: path
         user_system.user_dir = lambda: tmp
-        user_system._local_steam_id = lambda: STEAM_ID
+        user_system._local_steam_id = lambda: "76561198000000123"
         try:
             # 找不到绑定账号：什么都不写，后续走原注册流程。
             user_api.login_steam = lambda sid: {"ok": True, "data": {"found": False}}
@@ -60,13 +57,13 @@ def main():
             def fake_login(sid):
                 seen_ids.append(sid)
                 return {"ok": True,
-                        "data": {"found": True, "id": RECOVERED, "skins": ["faust"]}}
+                        "data": {"found": True, "id": "FL-TEST0000000000AA", "skins": ["faust"]}}
 
             user_api.login_steam = fake_login
-            assert user_system.ensure_local_identity() == RECOVERED
-            assert seen_ids == [STEAM_ID]
+            assert user_system.ensure_local_identity() == "FL-TEST0000000000AA"
+            assert seen_ids == ["76561198000000123"]
             saved = json.loads(Path(path).read_text(encoding="utf-8"))
-            assert saved["user_id"] == RECOVERED
+            assert saved["user_id"] == "FL-TEST0000000000AA"
             assert "faust" in saved["unlocked_skins"]
 
             # 已有真实进度的登录态文件：不再发起查询。
@@ -84,21 +81,21 @@ def main():
                 user_system._new_user("FL-FRESH0000000000"),
                 ensure_ascii=False), encoding="utf-8")
             user_api.login_steam = lambda sid: {
-                "ok": True, "data": {"found": True, "id": RECOVERED, "skins": ["faust"],
+                "ok": True, "data": {"found": True, "id": "FL-TEST0000000000AA", "skins": ["faust"],
                                      "achievements": ["ach_steam", "ach_click_1"],
                                      "game_launches": 3}}
-            assert user_system.ensure_local_identity() == RECOVERED
+            assert user_system.ensure_local_identity() == "FL-TEST0000000000AA"
             restored = json.loads(Path(path).read_text(encoding="utf-8"))
-            assert restored["user_id"] == RECOVERED
+            assert restored["user_id"] == "FL-TEST0000000000AA"
             assert restored["completed_achievements"] == ["ach_steam", "ach_click_1"]
             assert restored["game_launches"] == 3
 
             # 空身份且服务器返回的就是当前账号：把云端成就并回本地。
             Path(path).write_text(json.dumps(
-                user_system._new_user(RECOVERED), ensure_ascii=False),
+                user_system._new_user("FL-TEST0000000000AA"), ensure_ascii=False),
                 encoding="utf-8")
             user_api.login_steam = lambda sid: {
-                "ok": True, "data": {"found": True, "id": RECOVERED, "skins": [],
+                "ok": True, "data": {"found": True, "id": "FL-TEST0000000000AA", "skins": [],
                                      "achievements": ["ach_battle_01"],
                                      "game_launches": 5}}
             assert user_system.ensure_local_identity() == ""
@@ -135,7 +132,7 @@ def main():
             user_api.register = fake_register
             data, err = user_system._server_identity("FL-TEST0000000000BB")
             assert err is None and data["id"] == "FL-TEST0000000000BB"
-            assert seen.get("steam_id") == STEAM_ID, seen
+            assert seen.get("steam_id") == "76561198000000123", seen
         finally:
             user_system.user_file = old_file
             user_system.user_dir = old_dir
