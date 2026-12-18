@@ -288,19 +288,47 @@ def _local_steam_id() -> str:
         return ""
 
 
-def ensure_local_identity() -> str:
-    """本地没有登录态文件时，先用 Steam 身份找回旧账号。
+def _local_identity_unused() -> bool:
+    """本地账号是否还是一份没用过的空身份。
 
-    只在 ``user/settings.json`` 不存在时静默执行：向服务器查询该 Steam
-    账号是否已经绑定过启动器账号，查到就把账号写回本地登录态，避免把
-    启动器复制到别的机器后反复注册新空号；查不到（或没登录 Steam）时
-    什么都不做，后续仍走原来的注册流程。
+    判据：没有已完成成就、没有启动次数、本地玩家快照也没有有效等级。
+    这种身份可以安全地被 Steam 身份找回的旧账号覆盖；已有真实进度的
+    账号绝不参与找回，避免把数据换掉。
+    """
+    try:
+        local = load_user()
+    except Exception:
+        return False
+    if _value(local, "completed_achievements", []):
+        return False
+    try:
+        if int(_value(local, "game_launches", 0) or 0) > 0:
+            return False
+    except (TypeError, ValueError):
+        return False
+    try:
+        from functions.base.player_core.user_player import read_cached_snapshot
+        snapshot = read_cached_snapshot()
+    except Exception:
+        snapshot = None
+    if snapshot is not None and snapshot.profile.level is not None:
+        return False
+    return True
+
+
+def ensure_local_identity() -> str:
+    """本地没有登录态、或只有一份空身份时，先用 Steam 找回旧账号。
+
+    在启动器创建/使用本地账号之前静默执行：向服务器查询该 Steam 账号
+    是否已经绑定过启动器账号，查到就写回本地，避免把启动器复制到别的
+    机器后反复注册新空号；查不到（或没登录 Steam）时什么都不做，后续
+    仍走原来的注册流程。
 
     Returns:
         str: 找回的用户 ID；没有找回时返回空串。
     """
     try:
-        if os.path.isfile(user_file()):
+        if os.path.isfile(user_file()) and not _local_identity_unused():
             return ""
     except Exception:
         return ""
@@ -321,8 +349,13 @@ def ensure_local_identity() -> str:
     if not uid:
         return ""
     with _USER_LOCK:
-        if os.path.isfile(user_file()):
-            return ""      # 并发下别处已有登录态，绝不覆盖
+        if os.path.isfile(user_file()) and not _local_identity_unused():
+            return ""      # 并发下别处已有真实登录态，绝不覆盖
+        current = str(_value(load_user(), "user_id", "") or "").strip()
+        if current == uid:
+            # 已经是这个账号：只补云端资料，不重写本地记录。
+            _remember_server_profile(uid, data)
+            return ""
         local = _new_user(uid)
         local["unlocked_skins"] = [
             str(s) for s in (data.get("skins") or []) if str(s).strip()]

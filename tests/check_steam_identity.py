@@ -38,6 +38,7 @@ def main():
     steam_profile.local_steam_id = old_local
 
     old_file = user_system.user_file
+    old_dir = user_system.user_dir
     old_steam = user_system._local_steam_id
     old_login = user_api.login_steam
     old_me = user_api.me
@@ -45,6 +46,7 @@ def main():
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "settings.json")
         user_system.user_file = lambda: path
+        user_system.user_dir = lambda: tmp
         user_system._local_steam_id = lambda: STEAM_ID
         try:
             # 找不到绑定账号：什么都不写，后续走原注册流程。
@@ -67,11 +69,31 @@ def main():
             assert saved["user_id"] == RECOVERED
             assert "faust" in saved["unlocked_skins"]
 
-            # 已有登录态文件：不再发起查询。
+            # 已有真实进度的登录态文件：不再发起查询。
+            saved["completed_achievements"] = ["ach_steam"]
+            Path(path).write_text(json.dumps(saved, ensure_ascii=False),
+                                  encoding="utf-8")
             calls = []
             user_api.login_steam = lambda sid: calls.append(sid) or {"ok": False}
             assert user_system.ensure_local_identity() == ""
             assert calls == []
+
+            # 残留的空身份（旧版 bug 生成的新账号）：用 Steam 身份找回并覆盖。
+            Path(path).write_text(json.dumps(
+                user_system._new_user("FL-FRESH0000000000"),
+                ensure_ascii=False), encoding="utf-8")
+            user_api.login_steam = lambda sid: {
+                "ok": True, "data": {"found": True, "id": RECOVERED, "skins": []}}
+            assert user_system.ensure_local_identity() == RECOVERED
+            assert json.loads(Path(path).read_text(
+                encoding="utf-8"))["user_id"] == RECOVERED
+
+            # 空身份但服务器返回的就是当前账号：不重写本地记录。
+            before = Path(path).read_text(encoding="utf-8")
+            user_api.login_steam = lambda sid: {
+                "ok": True, "data": {"found": True, "id": RECOVERED, "skins": []}}
+            assert user_system.ensure_local_identity() == ""
+            assert Path(path).read_text(encoding="utf-8") == before
 
             # 注册时自动带上 Steam 身份。
             seen = {}
@@ -87,6 +109,7 @@ def main():
             assert seen.get("steam_id") == STEAM_ID, seen
         finally:
             user_system.user_file = old_file
+            user_system.user_dir = old_dir
             user_system._local_steam_id = old_steam
             user_api.login_steam = old_login
             user_api.me = old_me
