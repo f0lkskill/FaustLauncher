@@ -222,35 +222,119 @@ def _is_self_image(image: str) -> bool:
     return image in _self_image_paths()
 
 def _other_hook_running(pid_file: str = "") -> int:
-    """内部other钩子running相关处理。"""
+    """检查 pid 文件指向的监测子进程是否仍真实存活。
+
+    除了比对映像（兼容 venv 的 ``python.exe`` 跳板与真实解释器两个路径），
+    还比对文件写入时间与进程创建时间：PID 被系统复用时，新进程创建时间会
+    晚于 pid 文件 mtime，此时只删掉失效文件、不把无辜进程当成旧实例杀掉。
+
+    Returns:
+        int: 仍存活的旧实例 PID；不存在、已失效或 PID 被复用时返回 0。
+    """
     import ctypes
+    path = pid_file or _default_pid_file()
     try:
-        with open(pid_file or _default_pid_file(), "r", encoding="utf-8") as fh:
-            pid = int(fh.read().strip() or 0)
-    except (OSError, ValueError):
+        with open(path, "r", encoding="utf-8") as fh:
+            raw = fh.read().strip()
+    except OSError:
         return 0
-    if pid <= 0 or pid == os.getpid():
+    try:
+        pid = int(raw or 0)
+    except ValueError:
+        _forget_pid_file(path)
         return 0
+    if pid <= 0:
+        _forget_pid_file(path)
+        return 0
+    if pid == os.getpid():
+        return 0
+    try:
+        pid_mtime = os.path.getmtime(path)
+    except OSError:
+        pid_mtime = None
     try:
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.OpenProcess.argtypes = [ctypes.c_ulong, ctypes.c_int, ctypes.c_ulong]
+        kernel32.OpenProcess.restype = ctypes.c_void_p
+        kernel32.CloseHandle.argtypes = [ctypes.c_void_p]
         handle = kernel32.OpenProcess(0x1000, False, pid)
         if not handle:
+            if ctypes.get_last_error() != 5:  # 非 ACCESS_DENIED 说明进程已不存在
+                _forget_pid_file(path, str(pid))
             return 0
         try:
             buf = ctypes.create_unicode_buffer(1024)
             size = ctypes.c_ulong(len(buf))
             if not kernel32.QueryFullProcessImageNameW(handle, 0, buf, ctypes.byref(size)):
+                _forget_pid_file(path, str(pid))
                 return 0
             image = buf.value
+            created = _process_creation_epoch(handle)
         finally:
             kernel32.CloseHandle(handle)
     except Exception:
         return 0
     if pid in _self_and_ancestors():
         return 0
+    if pid_mtime is not None and created is not None and created > pid_mtime + 10.0:
+        _forget_pid_file(path, str(pid))
+        return 0
     if not _is_self_image(image):
+        _forget_pid_file(path, str(pid))
         return 0
     return pid
+
+
+def _process_creation_epoch(handle) -> float | None:
+    """取进程创建时间（Unix 时间戳秒）；读不到返回 None。
+
+    Args:
+        handle: ``OpenProcess`` 返回的、带查询权限的进程句柄。
+
+    Returns:
+        float | None: 创建时间戳；失败或时间戳为 0 时返回 None。
+    """
+    import ctypes
+    from ctypes import wintypes
+    try:
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetProcessTimes.argtypes = [
+            ctypes.c_void_p,
+            ctypes.POINTER(wintypes.FILETIME),
+            ctypes.POINTER(wintypes.FILETIME),
+            ctypes.POINTER(wintypes.FILETIME),
+            ctypes.POINTER(wintypes.FILETIME),
+        ]
+        creation = wintypes.FILETIME()
+        dummy = (wintypes.FILETIME(), wintypes.FILETIME(), wintypes.FILETIME())
+        if not kernel32.GetProcessTimes(handle, ctypes.byref(creation),
+                                        ctypes.byref(dummy[0]),
+                                        ctypes.byref(dummy[1]),
+                                        ctypes.byref(dummy[2])):
+            return None
+        ticks = (int(creation.dwHighDateTime) << 32) | int(creation.dwLowDateTime)
+        if not ticks:
+            return None
+        return ticks / 10_000_000.0 - 11644473600.0
+    except Exception:  # noqa: BLE001
+        return None
+
+
+def _forget_pid_file(pid_file: str, expected_content: str | None = None) -> None:
+    """删掉失效的 pid 文件；给了 ``expected_content`` 时只在内容一致时删。
+
+    Args:
+        pid_file: pid 文件路径。
+        expected_content: 期望的文件文本（已 strip）；不一致说明已被别处改写。
+    """
+    try:
+        if expected_content is not None:
+            with open(pid_file, "r", encoding="utf-8") as fh:
+                if fh.read().strip() != expected_content:
+                    return
+        os.remove(pid_file)
+    except OSError:
+        pass
 
 def _default_pid_file() -> str:
     """内部defaultpid文件相关处理。"""
@@ -262,6 +346,32 @@ WAIT_ABANDONED = 0x00000080
 WAIT_TIMEOUT = 0x00000102
 ERROR_ALREADY_EXISTS = 183
 
+_pid_cleanup_registered: set[str] = set()
+
+
+def _cleanup_own_pid_file(pid_file: str = "") -> None:
+    """退出时移除仍记录着本进程 PID 的 pid 文件。
+
+    只在文件内容仍等于当前进程 PID 时才删除，避免误删新实例已经接管写入的
+    文件；文件已被别处改写或已不存在时保持原样。
+
+    Args:
+        pid_file: pid 文件路径；省略时使用默认的 ``cache/achievement/hook.pid``。
+    """
+    path = pid_file or _default_pid_file()
+    try:
+        with open(path, "r", encoding="utf-8") as fh:
+            content = fh.read().strip()
+    except OSError:
+        return
+    if content != str(os.getpid()):
+        return
+    try:
+        os.remove(path)
+    except OSError:
+        pass
+
+
 def _write_own_pid(pid_file: str = "") -> None:
     """内部写入ownpid。"""
     try:
@@ -270,6 +380,14 @@ def _write_own_pid(pid_file: str = "") -> None:
         with open(path, "w", encoding="utf-8") as fh:
             fh.write(str(os.getpid()))
     except OSError:
+        return
+    try:
+        import atexit as _atexit
+        key = os.path.normcase(os.path.abspath(path))
+        if key not in _pid_cleanup_registered:
+            _pid_cleanup_registered.add(key)
+            _atexit.register(_cleanup_own_pid_file, path)
+    except Exception:  # noqa: BLE001
         pass
 
 def _terminate_pid(pid: int, on_log=None) -> bool:
@@ -790,6 +908,7 @@ def run_achievement_hook(debug = False):
         if _hook_instance:
             _hook_instance.stop_monitoring()
         log_callback("[AchMonitor] 已停止")
+        _cleanup_own_pid_file(pid_file)
 
 
 def run_achievement_keepalive(debug=False):
@@ -829,6 +948,8 @@ def run_achievement_keepalive(debug=False):
         log_callback(
             f"[AchMonitor] WarpHook 保活异常: {type(exc).__name__}: {exc}")
         code = 1
+    finally:
+        _cleanup_own_pid_file(pid_file)
     raise SystemExit(code)
 
 

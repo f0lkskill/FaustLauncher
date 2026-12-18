@@ -1355,6 +1355,11 @@ def _exit_headless() -> None:
     """游戏已退出、仍处于无头：回收插件并结束进程。"""
 
     print("[Headless] 游戏已退出，无头进程安全退出")
+    try:
+        from functions.base.game.game_launcher import GameLauncher
+        GameLauncher.cleanup_stale_hook_child(wait_seconds=2.0)
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Headless] 退出前清理成就子进程失败: {exc}")
     _unload_addons_for_exit()
     _goodbye_to_console()
     os._exit(0)
@@ -5482,6 +5487,15 @@ def _start_game_state_watcher(window_ref):
                     if alive != previous_alive:
                         from functions.base.player_core.user_system import get_player_manager
                         get_player_manager().trigger("game_start" if alive else "game_exit")
+                        if previous_alive and not alive:
+                            try:
+                                from functions.base.game.game_launcher import GameLauncher
+                                threading.Thread(
+                                    target=GameLauncher.cleanup_stale_hook_child,
+                                    kwargs={"wait_seconds": 5.0},
+                                    name="hook-exit-cleanup", daemon=True).start()
+                            except Exception as exc:  # noqa: BLE001
+                                print(f"[Achievement] 游戏退出后清理子进程失败: {exc}")
                     if changed:
                         print(f"[Game] 状态跳变: game_alive={bool(alive)} "
                               f"game_busy={bool(busy)}")

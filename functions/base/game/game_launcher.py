@@ -945,43 +945,134 @@ class GameLauncher:
             print(f"[Achievement] 子进程健康检查线程启动失败: {exc}")
 
     @staticmethod
-    def _kill_stale_hook_child(pid_file: str) -> None:
-        """内部killstale钩子child相关处理。"""
+    def _kill_stale_hook_child(pid_file: str, wait_seconds: float = 0.0) -> bool:
+        """清理 pid 文件指向的成就监测 / WarpHook 保活子进程。
+
+        为避免 PID 复用误杀：先核对映像是否为本启动器使用的 Python，再比较
+        进程创建时间与 pid 文件 mtime（文件写出后新创建的进程说明 PID 已被
+        复用），并在仍持有句柄时结束进程。失效的 pid 文件一律删除。
+
+        Args:
+            pid_file: ``cache/achievement/hook.pid`` 路径。
+            wait_seconds: 大于 0 时先等该进程自行退出这么多秒，再强制结束。
+
+        Returns:
+            bool: 是否真的强制结束了一个仍在运行的旧子进程。
+        """
         import ctypes
         from ctypes import wintypes
+
+        def _drop_file(expected: str | None = None) -> None:
+            try:
+                if expected is not None:
+                    with open(pid_file, "r", encoding="utf-8") as fh:
+                        if fh.read().strip() != expected:
+                            return
+                os.remove(pid_file)
+            except OSError:
+                pass
+
         try:
             with open(pid_file, "r", encoding="utf-8") as fh:
-                pid = int(fh.read().strip() or 0)
-        except (OSError, ValueError):
-            return
-        if pid <= 0 or pid == os.getpid() or pid == os.getppid():
-            return
+                raw = fh.read().strip()
+        except OSError:
+            return False
+        if not raw:
+            _drop_file()
+            return False
+        try:
+            pid = int(raw)
+        except ValueError:
+            _drop_file()
+            return False
+        if pid <= 0:
+            _drop_file()
+            return False
+        if pid == os.getpid():
+            return False
+        if pid == os.getppid():
+            _drop_file(str(pid))
+            return False
+        try:
+            pid_mtime = os.path.getmtime(pid_file)
+        except OSError:
+            pid_mtime = None
+
         kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
-        handle = kernel32.OpenProcess(0x1000, False, pid)
+        kernel32.OpenProcess.argtypes = [wintypes.DWORD, wintypes.BOOL, wintypes.DWORD]
+        kernel32.OpenProcess.restype = wintypes.HANDLE
+        kernel32.CloseHandle.argtypes = [wintypes.HANDLE]
+        kernel32.CloseHandle.restype = wintypes.BOOL
+        kernel32.QueryFullProcessImageNameW.argtypes = [
+            wintypes.HANDLE, wintypes.DWORD, wintypes.LPWSTR,
+            ctypes.POINTER(wintypes.DWORD)]
+        kernel32.QueryFullProcessImageNameW.restype = wintypes.BOOL
+        kernel32.WaitForSingleObject.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+        kernel32.WaitForSingleObject.restype = wintypes.DWORD
+        kernel32.TerminateProcess.argtypes = [wintypes.HANDLE, wintypes.UINT]
+        kernel32.TerminateProcess.restype = wintypes.BOOL
+
+        handle = kernel32.OpenProcess(0x1000 | 0x0001 | 0x00100000, False, pid)
         if not handle:
-            GameLauncher._forget_pid_file(pid_file)
-            return
+            if ctypes.get_last_error() != 5:  # 非 ACCESS_DENIED 说明进程已不存在
+                _drop_file(str(pid))
+            return False
         try:
             buf = ctypes.create_unicode_buffer(1024)
             size = wintypes.DWORD(len(buf))
             if not kernel32.QueryFullProcessImageNameW(handle, 0, buf,
                                                        ctypes.byref(size)):
-                return
+                _drop_file(str(pid))
+                return False
             image = buf.value
             age = _process_age_seconds(kernel32, handle)
+            if age is not None and pid_mtime is not None:
+                created = time.time() - age
+                if created > pid_mtime + 10.0:
+                    print(f"[Achievement] PID 文件记录的 {pid} 已被其他进程复用，丢弃旧文件")
+                    _drop_file(str(pid))
+                    return False
+            if not _is_own_interpreter_image(image):
+                print(f"[Achievement] 丢弃失效 PID 文件：PID {pid} 不是本启动器的 Python 进程")
+                _drop_file(str(pid))
+                return False
+            if wait_seconds > 0:
+                rc = kernel32.WaitForSingleObject(
+                    handle, max(1, int(float(wait_seconds) * 1000)))
+                if rc == 0:
+                    _drop_file(str(pid))
+                    return False
+            elif age is not None and age < STALE_HOOK_MIN_AGE:
+                print(f"[Achievement] 残留成就监测子进程（PID {pid}）运行了 {age:.0f}s。")
+                return False
+            ok = bool(kernel32.TerminateProcess(handle, 1))
+            kernel32.WaitForSingleObject(handle, 2000)
         finally:
             kernel32.CloseHandle(handle)
-        if not _is_own_interpreter_image(image):
-            return
-        if age is not None and age < STALE_HOOK_MIN_AGE:
-            print(f"[Achievement] 残留成就监测子进程（PID {pid}）运行了 {age:.0f}s。")
-            return
+        _drop_file(str(pid))
+        if ok:
+            print(f"[Achievement] 已结束残留成就监测子进程（PID {pid}）")
+        return ok
+
+    @staticmethod
+    def cleanup_stale_hook_child(wait_seconds: float = 0.0) -> bool:
+        """按启动器根目录定位 pid 文件并清理残留子进程（启动前/游戏退出兜底）。
+
+        Args:
+            wait_seconds: 大于 0 时先等子进程自行退出这么多秒，再强制结束。
+
+        Returns:
+            bool: 是否强制结束了一个仍在运行的残留子进程。
+        """
         try:
-            os.kill(pid, 9)
-            time.sleep(0.4)
-        except OSError:
-            pass
-        GameLauncher._forget_pid_file(pid_file)
+            from functions.base.common.path_utils import get_app_root
+            root = get_app_root()
+        except Exception:  # noqa: BLE001
+            root = os.path.dirname(os.path.dirname(os.path.dirname(
+                os.path.dirname(os.path.abspath(__file__)))))
+        pid_file = os.path.join(root, "cache", "achievement", "hook.pid")
+        return GameLauncher._kill_stale_hook_child(pid_file,
+                                                   wait_seconds=wait_seconds)
 
     @staticmethod
     def _forget_pid_file(pid_file: str) -> None:
