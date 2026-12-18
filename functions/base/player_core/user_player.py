@@ -71,7 +71,7 @@ class PlayerSnapshot:
 
     def summary(self):
         """返回用于日志输出的脱敏摘要（只含数量与关键数值）。"""
-        resources = dict(self.resources) if self.resources is not None else {}
+        # resources = dict(self.resources) if self.resources is not None else {}
         return {
             # "level": self.profile.level,
             # "exp": self.profile.exp,
