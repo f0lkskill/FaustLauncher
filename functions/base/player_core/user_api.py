@@ -525,7 +525,7 @@ def check_avatar_update(url: str):
 
 def register(uid: str, user_name: str | None = None, skins=None,
              steam_id: str | None = None) -> dict:
-    """注册相关操作；带上脱敏 Steam 身份供服务器建立绑定。"""
+    """注册相关操作；带上 Steam 身份供服务器建立绑定。"""
     payload: dict = {"id": str(uid or "").strip()}
     if user_name:
         payload["user_name"] = str(user_name).strip()
@@ -540,12 +540,12 @@ def login(uid: str) -> dict:
     return _request("POST", api_path("login"), {"id": str(uid or "").strip()}, keep_cookies=True)
 
 def login_steam(steam_id: str) -> dict:
-    """用脱敏 Steam 身份找回账号；服务器找不到时返回 ``found=False``。"""
+    """用 Steam 身份找回账号；服务器找不到时返回 ``found=False``。"""
     return _request("POST", api_path("login_steam"),
                     {"steam_id": str(steam_id or "").strip()}, keep_cookies=True)
 
 def push_steam_id(steam_id: str) -> dict:
-    """上报脱敏 Steam 身份（服务器只在账号尚未绑定时写入）。"""
+    """上报 Steam 身份（服务器只在账号尚未绑定时写入）。"""
     return _request("POST", api_path("me_steam"),
                     {"steam_id": str(steam_id or "").strip()})
 

@@ -1,4 +1,4 @@
-"""Steam 脱敏身份与账号找回链路的离线回归：不联网、不读真实账号。"""
+"""Steam 身份与账号找回链路的离线回归：不联网、不读真实账号。"""
 import json
 import os
 import sys
@@ -8,29 +8,28 @@ from pathlib import Path
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 from functions.base.player_core import steam_profile, user_api, user_system
 
-MASKED = "st1-" + "ab" * 16
+STEAM_ID = "76561198000000123"
 RECOVERED = "FL-TEST0000000000AA"
 
 
 def main():
-    # 脱敏标识：不可逆摘要，稳定、格式固定、不同 SteamID 不同。
-    one = 76561197960265728 + 123456
-    assert steam_profile.mask_steam_id(one) == steam_profile.mask_steam_id(one)
-    assert steam_profile.mask_steam_id(one) != steam_profile.mask_steam_id(one + 1)
-    masked = steam_profile.mask_steam_id(one)
-    assert masked.startswith("st1-") and len(masked) == 36
-    assert str(one) not in masked
-    assert steam_profile.mask_steam_id(None) == ""
+    # SteamID64 文本读取：没有 Steam 账号时返回空串而不是 "None"。
+    old_local = steam_profile.local_steam_id
+    steam_profile.local_steam_id = lambda: None
+    assert steam_profile.local_steam_id_text() == ""
+    steam_profile.local_steam_id = lambda: int(STEAM_ID)
+    assert steam_profile.local_steam_id_text() == STEAM_ID
+    steam_profile.local_steam_id = old_local
 
     old_file = user_system.user_file
-    old_mask = user_system._masked_steam_id
+    old_steam = user_system._local_steam_id
     old_login = user_api.login_steam
     old_me = user_api.me
     old_register = user_api.register
     with tempfile.TemporaryDirectory() as tmp:
         path = os.path.join(tmp, "settings.json")
         user_system.user_file = lambda: path
-        user_system._masked_steam_id = lambda: MASKED
+        user_system._local_steam_id = lambda: STEAM_ID
         try:
             # 找不到绑定账号：什么都不写，后续走原注册流程。
             user_api.login_steam = lambda sid: {"ok": True, "data": {"found": False}}
@@ -38,11 +37,16 @@ def main():
             assert not os.path.exists(path)
 
             # 查到旧账号：写回本地登录态与皮肤。
-            user_api.login_steam = lambda sid: {
-                "ok": True,
-                "data": {"found": True, "id": RECOVERED, "skins": ["faust"]},
-            }
+            seen_ids = []
+
+            def fake_login(sid):
+                seen_ids.append(sid)
+                return {"ok": True,
+                        "data": {"found": True, "id": RECOVERED, "skins": ["faust"]}}
+
+            user_api.login_steam = fake_login
             assert user_system.ensure_local_identity() == RECOVERED
+            assert seen_ids == [STEAM_ID]
             saved = json.loads(Path(path).read_text(encoding="utf-8"))
             assert saved["user_id"] == RECOVERED
             assert "faust" in saved["unlocked_skins"]
@@ -53,7 +57,7 @@ def main():
             assert user_system.ensure_local_identity() == ""
             assert calls == []
 
-            # 注册时自动带上脱敏 Steam 身份。
+            # 注册时自动带上 Steam 身份。
             seen = {}
 
             def fake_register(uid, **kwargs):
@@ -64,10 +68,10 @@ def main():
             user_api.register = fake_register
             data, err = user_system._server_identity("FL-TEST0000000000BB")
             assert err is None and data["id"] == "FL-TEST0000000000BB"
-            assert seen.get("steam_id") == MASKED, seen
+            assert seen.get("steam_id") == STEAM_ID, seen
         finally:
             user_system.user_file = old_file
-            user_system._masked_steam_id = old_mask
+            user_system._local_steam_id = old_steam
             user_api.login_steam = old_login
             user_api.me = old_me
             user_api.register = old_register

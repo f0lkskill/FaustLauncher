@@ -1,6 +1,5 @@
 """单次验证 Steam 社区公开资料：python -m functions.base.player_core.steam_profile"""
 
-import hashlib
 from dataclasses import dataclass
 from math import isfinite
 from urllib.parse import urlsplit
@@ -9,9 +8,6 @@ from xml.etree import ElementTree
 
 #: SteamID64 = 76561197960265728 + 32 位账号 ID
 STEAM_ID64_BASE = 76561197960265728
-#: 脱敏标识的版本前缀与固定盐；服务器只保存不可逆的摘要，不保存原始 SteamID。
-STEAM_MASK_PREFIX = "st1-"
-STEAM_MASK_SALT = "FaustLauncher.steam.v1"
 
 
 @dataclass(frozen=True)
@@ -66,24 +62,10 @@ def local_steam_id():
     return STEAM_ID64_BASE + account
 
 
-def mask_steam_id(steam_id) -> str:
-    """把 SteamID64 转成不可逆的稳定脱敏标识。
-
-    服务器只用这个摘要做「同一 Steam 身份」匹配，拿不到也无法还原原始
-    SteamID；同一账号在任何机器上算出的值都相同，才能用于找回旧账号。
-    """
-    try:
-        raw = str(int(steam_id))
-    except (TypeError, ValueError):
-        return ""
-    digest = hashlib.sha256(
-        (STEAM_MASK_SALT + ":" + raw).encode("utf-8")).hexdigest()
-    return STEAM_MASK_PREFIX + digest[:32]
-
-
-def masked_local_steam_id() -> str:
-    """本机当前 Steam 账号的脱敏标识；没有登录 Steam 时返回空串。"""
-    return mask_steam_id(local_steam_id())
+def local_steam_id_text() -> str:
+    """本机当前 Steam 账号的 SteamID64 文本；没有登录 Steam 时返回空串。"""
+    steam_id = local_steam_id()
+    return str(steam_id) if steam_id is not None else ""
 
 
 def fetch_once():

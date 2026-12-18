@@ -279,22 +279,22 @@ def save_user(data: dict) -> bool:
         return False
 
 
-def _masked_steam_id() -> str:
-    """本机 Steam 账号的脱敏身份；Steam 未登录或读取失败时返回空串。"""
+def _local_steam_id() -> str:
+    """本机 Steam 账号的 SteamID64 文本；Steam 未登录或读取失败时返回空串。"""
     try:
-        from functions.base.player_core.steam_profile import masked_local_steam_id
-        return masked_local_steam_id()
+        from functions.base.player_core.steam_profile import local_steam_id_text
+        return local_steam_id_text()
     except Exception:
         return ""
 
 
 def ensure_local_identity() -> str:
-    """本地没有登录态文件时，先用 Steam 脱敏身份找回旧账号。
+    """本地没有登录态文件时，先用 Steam 身份找回旧账号。
 
     只在 ``user/settings.json`` 不存在时静默执行：向服务器查询该 Steam
-    身份是否已经绑定过账号，查到就把账号写回本地登录态，避免把启动器
-    复制到别的机器后反复注册新空号；查不到（或没登录 Steam）时什么都不
-    做，后续仍走原来的注册流程。
+    账号是否已经绑定过启动器账号，查到就把账号写回本地登录态，避免把
+    启动器复制到别的机器后反复注册新空号；查不到（或没登录 Steam）时
+    什么都不做，后续仍走原来的注册流程。
 
     Returns:
         str: 找回的用户 ID；没有找回时返回空串。
@@ -304,11 +304,11 @@ def ensure_local_identity() -> str:
             return ""
     except Exception:
         return ""
-    masked = _masked_steam_id()
-    if not masked:
+    steam_id = _local_steam_id()
+    if not steam_id:
         return ""
     try:
-        result = user_api.login_steam(masked)
+        result = user_api.login_steam(steam_id)
     except Exception as exc:  # noqa: BLE001 - 找回失败不影响正常启动
         print(f"[User] Steam 身份查询失败，按新账号处理: {exc}")
         return ""
@@ -378,9 +378,9 @@ def _server_identity(uid: str, defaults: dict | None = None):
             return result["data"], None
 
     payload = dict(defaults or {})
-    steam_id = _masked_steam_id()
+    steam_id = _local_steam_id()
     if steam_id:
-        # 注册时把脱敏 Steam 身份一起登记，服务器据此建立「Steam → 账号」绑定。
+        # 注册时把 Steam 身份一起登记，服务器据此建立「Steam → 账号」绑定。
         payload.setdefault("steam_id", steam_id)
     reg = user_api.register(uid, **payload)
     if reg.get("ok"):
@@ -647,9 +647,9 @@ def sync_user(settings_manager=None) -> dict:
         merged = _merge_skins(local_skins, remote_skins)
         _remember_server_profile(uid, data)
 
-        # 2.5 上报脱敏 Steam 身份：服务器只在尚未绑定时写入，不覆盖已有绑定。
+        # 2.5 上报 Steam 身份：服务器只在尚未绑定时写入，不覆盖已有绑定。
         try:
-            steam_id = _masked_steam_id()
+            steam_id = _local_steam_id()
             if steam_id:
                 user_api.push_steam_id(steam_id)
         except Exception as exc:  # noqa: BLE001 - 失败不影响后续同步

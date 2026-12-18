@@ -314,7 +314,7 @@ def launch_app():
         except OSError:
             pass
 
-    # 本地没有登录态文件时，先用 Steam 脱敏身份找回旧账号，避免复制启动器
+    # 本地没有登录态文件时，先用 Steam 身份找回旧账号，避免复制启动器
     # 到别的机器后直接注册一个新空号。
     try:
         from functions.base.player_core.user_system import ensure_local_identity
