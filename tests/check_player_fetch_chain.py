@@ -454,12 +454,12 @@ def main():
                     manager._pool.shutdown(wait=True)
                 before = len(calls)
 
-                # 游戏运行中启动器初始化只读缓存并保持待刷新；退出时仍获取。
+                # 游戏运行中启动器初始化同样允许获取官方数据（不再拦截取票）。
                 m7.trigger("game_start").result(timeout=5)
                 locked = new_manager(game_running=lambda: True)
-                cached_running = locked.trigger("startup").result(timeout=5)
-                assert len(calls) == before
-                assert cached_running.profile.level == 9
+                running_data = locked.trigger("startup").result(timeout=5)
+                assert calls[-1] == "startup" and len(calls) == before + 1
+                assert running_data.profile.level == 9
                 locked.trigger("game_exit").result(timeout=5)
                 assert calls[-1] == "game_exit"
 

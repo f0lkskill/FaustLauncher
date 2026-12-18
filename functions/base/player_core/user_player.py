@@ -5,7 +5,7 @@
 - 游戏启动：只标记 ``dirty``，不立即取票；
 - 游戏退出：必定刷新一次，同时结算游戏日志新增的启动次数；
 - 启动器初始化：根据 ``dirty`` / 旧快照缺好友码 / 超过一天未同步决定
-  是否补取；游戏运行中不触发取票，留待退出后处理；
+  是否补取；游戏运行中同样可以取数；
 - 手动强制刷新：供用户页「同步云端」前先刷新本地官方数据。
 
 模块本身不直接访问网络：官方取数由注入的 ``fetch_official`` 提供器完成，
@@ -453,7 +453,6 @@ class PlayerManager:
         # 提供器只返回官方全量响应；账号绑定在落库前统一校验。
         self._fetch_official = fetch_official
         self._game_running = game_running
-        self._playing = False
         self._started = False
         self._cycle = 0
         self._pool = ThreadPoolExecutor(max_workers=1,
@@ -492,17 +491,12 @@ class PlayerManager:
                 print("[Player] 启动器初始化：检查玩家数据刷新标签")
 
             if event == "game_start":
-                self._playing = True
                 self._cycle += 1
                 enabled = _enabled()
                 task = None
                 if enabled:
                     task = self._pool.submit(self._mark_dirty)
                 return task
-
-            if event == "game_exit":
-                # 游戏退出必定刷新一次，即使启动器没有观察到启动事件。
-                self._playing = False
 
             cycle = self._cycle
             if event == "account":
@@ -532,14 +526,11 @@ class PlayerManager:
         return self.startup_launch_changed
 
     def force_refresh(self):
-        """手动强制刷新一次；忽略刷新标签与初始化开关，游戏运行中不取票。"""
+        """手动强制刷新一次；忽略刷新标签与初始化开关。"""
         if not _enabled():
             print("[Player] 本地玩家数据已关闭")
             return None
         with self._lock:
-            if self._playing:
-                print("[Player] 游戏运行中，跳过强制刷新")
-                return None
             generation = self._generation
             cycle = self._cycle
         return self._pool.submit(self._refresh, "manual",
@@ -693,23 +684,12 @@ class PlayerManager:
                 else:  # account
                     want_fetch = dirty
 
-                # 3. 再次检查代际与游戏运行状态：非退出事件在游戏运行中不取票。
-                running = self._game_running()
+                # 3. 再次检查代际与轮次：游戏运行中同样允许取数，不再拦截。
                 with self._lock:
                     if generation != self._generation:
                         return None
                     if event != "startup" and cycle != self._cycle:
                         return None
-                    if event == "startup" and running:
-                        self._playing = True
-                    if (event != "game_exit" and want_fetch
-                            and (running or self._playing)):
-                        want_fetch = False
-
-                if event == "startup" and running:
-                    # 启动器打开时游戏正在运行：标记待刷新，等游戏退出后获取。
-                    _set_dirty(db, key, True)
-                    dirty = True
 
                 # 4. 通过提供器获取官方全量响应；失败时继续使用旧数据。
                 response = None
