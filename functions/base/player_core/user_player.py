@@ -73,19 +73,19 @@ class PlayerSnapshot:
         """返回用于日志输出的脱敏摘要（只含数量与关键数值）。"""
         resources = dict(self.resources) if self.resources is not None else {}
         return {
-            "level": self.profile.level,
-            "exp": self.profile.exp,
+            # "level": self.profile.level,
+            # "exp": self.profile.exp,
             "game_updated_at": self.game_updated_at,
-            "achievements": len(self.profile.achievements),
-            "game_launches": self.profile.game_launches,
-            "steam_seconds": self.profile.steam_seconds,
+            # "achievements": len(self.profile.achievements),
+            # "game_launches": self.profile.game_launches,
+            # "steam_seconds": self.profile.steam_seconds,
             "steam_accounts": self.profile.steam_accounts,
-            "identities": (None if self.identities is None
-                           else len(self.identities)),
-            "egos": None if self.egos is None else len(self.egos),
-            "stamina": resources.get("stamina"),
-            "lunacy": resources.get("lunacy"),
-            "modules": resources.get("modules"),
+            # "identities": (None if self.identities is None
+                        #    else len(self.identities)),
+            # "egos": None if self.egos is None else len(self.egos),
+            # "stamina": resources.get("stamina"),
+            # "lunacy": resources.get("lunacy"),
+            # "modules": resources.get("modules"),
         }
 
 
