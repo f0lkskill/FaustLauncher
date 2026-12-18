@@ -507,6 +507,11 @@ class PlayerManager:
                         print("[Player] 全量资料无效，保留上次游戏数据")
                     else:
                         if _check_binding(db, key, candidate.profile.game_uid):
+                            if (candidate.modules_crafted_at
+                                    and candidate.modules_crafted_at
+                                    != data.modules_crafted_at):
+                                print("[Player] 检测到脑啡肽模块数量增加，"
+                                      "记录本次同步时间为上次合成时间")
                             data = candidate
                             accepted = True
                         else:
