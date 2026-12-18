@@ -331,7 +331,8 @@ async function syncUserFromPage() {
     // 所以别再手动拼一遍，直接复用 loadUserPage（顺带拿到刚上报后的游玩时长与冷却状态）。
     await loadUserPage();
     if (typeof loadSkins === 'function') await loadSkins();
-    if (typeof enterPlayerPanel === 'function') enterPlayerPanel();
+    // 同步完成后强制重新拉取玩家快照并重播玩家面板 / 数据更新动画。
+    if (typeof enterPlayerPanel === 'function') enterPlayerPanel(true);
     else if (typeof enterAchievementPage === 'function') enterAchievementPage();
     toast('用户信息已同步', 'success');
     // 本地已并集成功、但写回服务端失败: 皮肤会一直留在本地, 下次同步再补传

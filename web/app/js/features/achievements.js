@@ -93,8 +93,12 @@ function achNeedsFetch() {
 function renderAchAll() {
   renderAchSummary();
   renderAchList();
-  // 总览里的成就总数依赖这份清单, 数据变化后同步刷新一次
-  if (typeof renderPlayerOverview === 'function') renderPlayerOverview();
+  // 总览里的成就总数依赖这份清单：只做局部文案更新，保留总览正在播放的过渡动画。
+  if (typeof updatePlayerOverviewAchievementTotal === 'function') {
+    updatePlayerOverviewAchievementTotal();
+  } else if (typeof renderPlayerOverview === 'function') {
+    renderPlayerOverview();
+  }
 }
 
 // 搜索 → 按稀有度排列

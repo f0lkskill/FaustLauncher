@@ -217,10 +217,27 @@ function ovApplyResourceAnimations(root) {
   });
 }
 
+function ovAchTotal() {
+  return (typeof achLoaded !== 'undefined' && achLoaded &&
+    typeof achItems !== 'undefined' && Array.isArray(achItems)) ? achItems.length : null;
+}
+
+// 成就清单刷新后只更新总览统计卡里的总数文案，不整块重绘总览，
+// 避免打断正在播放的数字 / 资源过渡动画。
+function updatePlayerOverviewAchievementTotal() {
+  const root = $('#player-overview');
+  if (!root) return;
+  const data = playerOverviewData;
+  if (!data || data.ok === false || !data.available) return;
+  const sub = root.querySelector('.ov-tone-achievement .ov-stat-sub');
+  if (!sub) return;
+  const achTotal = ovAchTotal();
+  sub.textContent = achTotal ? ('共 ' + ovFormatNumber(achTotal) + ' 项') : '已完成';
+}
+
 function ovStatsHtml(data) {
   const p = data.profile || {};
-  const achTotal = (typeof achLoaded !== 'undefined' && achLoaded &&
-    typeof achItems !== 'undefined' && Array.isArray(achItems)) ? achItems.length : null;
+  const achTotal = ovAchTotal();
   const achSub = achTotal ? ('共 ' + ovFormatNumber(achTotal) + ' 项') : '已完成';
   const levelValue = ovCountableHtml('strong', 'ov-stat-value', 'level',
     p.level, { prefix: 'Lv.', unknown: '未知' });
@@ -855,8 +872,12 @@ function schedulePlayerOverviewRetry() {
   }, PLAYER_OVERVIEW_RETRY_MS);
 }
 
-async function loadPlayerOverview() {
-  if (playerOverviewLoading) return playerOverviewLoading;
+async function loadPlayerOverview(force) {
+  if (playerOverviewLoading) {
+    if (!force) return playerOverviewLoading;
+    // 同步完成后的强制重载不能被之前仍在途的旧请求合并掉。
+    try { await playerOverviewLoading; } catch (_) { /* 忽略旧请求错误 */ }
+  }
   if (typeof api === 'undefined' || !api ||
       typeof api.get_player_overview !== 'function') {
     playerOverviewData = { ok: true, available: false, enabled: true };
@@ -864,7 +885,7 @@ async function loadPlayerOverview() {
     renderPlayerWarehouse();
     return playerOverviewData;
   }
-  playerOverviewLoading = (async () => {
+  const task = (async () => {
     try {
       const r = await api.get_player_overview();
       if (r && typeof r === 'object') playerOverviewData = r;
@@ -885,7 +906,17 @@ async function loadPlayerOverview() {
     }
     return playerOverviewData;
   })();
-  return playerOverviewLoading;
+  playerOverviewLoading = task;
+  return task;
+}
+
+function replayActivePlayerPaneIn() {
+  if (ovPrefersReducedMotion()) return;
+  const pane = document.querySelector('.player-pane.active');
+  if (!pane) return;
+  pane.style.animation = 'none';
+  void pane.offsetWidth;
+  pane.style.animation = '';
 }
 
 function syncPlayerOverviewOnFocus() {
@@ -896,7 +927,7 @@ function syncPlayerOverviewOnFocus() {
   loadPlayerOverview();
 }
 
-function enterPlayerPanel() {
+function enterPlayerPanel(forceReload) {
   playerOverviewRetryCount = 0;
   if (playerOverviewRetryTimer) {
     clearTimeout(playerOverviewRetryTimer);
@@ -904,7 +935,10 @@ function enterPlayerPanel() {
   }
   if (playerTab === 'warehouse') ovRevealPending.warehouse = true;
   syncPlayerTabs();
-  loadPlayerOverview();
+  const task = loadPlayerOverview(!!forceReload);
+  if (forceReload && task && typeof task.finally === 'function') {
+    task.finally(() => replayActivePlayerPaneIn()).catch(() => {});
+  }
   if (typeof enterAchievementPage === 'function') enterAchievementPage();
 }
 
