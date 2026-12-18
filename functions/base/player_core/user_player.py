@@ -72,22 +72,21 @@ class PlayerSnapshot:
     def summary(self):
         """返回用于日志输出的脱敏摘要（只含数量与关键数值）。"""
         resources = dict(self.resources) if self.resources is not None else {}
-        return (resources != None)
-        # return {
-        #     "level": self.profile.level,
-        #     "exp": self.profile.exp,
-        #     "game_updated_at": self.game_updated_at,
-        #     "achievements": len(self.profile.achievements),
-        #     "game_launches": self.profile.game_launches,
-        #     "steam_seconds": self.profile.steam_seconds,
-        #     "steam_accounts": self.profile.steam_accounts,
-        #     "identities": (None if self.identities is None
-        #                    else len(self.identities)),
-        #     "egos": None if self.egos is None else len(self.egos),
-        #     "stamina": resources.get("stamina"),
-        #     "lunacy": resources.get("lunacy"),
-        #     "modules": resources.get("modules"),
-        # }
+        return {
+            "level": self.profile.level,
+            "exp": self.profile.exp,
+            "game_updated_at": self.game_updated_at,
+            "achievements": len(self.profile.achievements),
+            "game_launches": self.profile.game_launches,
+            "steam_seconds": self.profile.steam_seconds,
+            "steam_accounts": self.profile.steam_accounts,
+            "identities": (None if self.identities is None
+                           else len(self.identities)),
+            "egos": None if self.egos is None else len(self.egos),
+            "stamina": resources.get("stamina"),
+            "lunacy": resources.get("lunacy"),
+            "modules": resources.get("modules"),
+        }
 
 
 # ============================================================================
@@ -447,6 +446,34 @@ def _stale_sync_due(data, now=None):
 # 五、PlayerManager：事件驱动刷新
 # ============================================================================
 
+def _snapshot_signature(snapshot):
+    """服务器公开展示数据的签名（用于判断官方刷新后是否真的有变化）。
+
+    只比较服务器真正接受并展示的字段：等级、经验、好友码、人格 / EGO 数量、
+    资源与物品数量、主线进度、邮件数。成就、Steam 时长和启动次数各有一条
+    独立上传链路，不参与这里的变化判断；时间戳每次取数都会变，也不参与。
+    """
+    if snapshot is None:
+        return None
+    resources = (None if snapshot.resources is None
+                 else tuple(sorted(dict(snapshot.resources).items())))
+    return (
+        snapshot.profile.level,
+        snapshot.profile.exp,
+        snapshot.profile.game_uid,
+        snapshot.profile.friend_code,
+        None if snapshot.identities is None else len(snapshot.identities),
+        None if snapshot.egos is None else len(snapshot.egos),
+        resources,
+        snapshot.current_story_node,
+        snapshot.stamina_recover_at,
+        snapshot.story_subchapter_id,
+        snapshot.story_cleared_nodes,
+        snapshot.story_total_nodes,
+        snapshot.mail_count,
+    )
+
+
 class PlayerManager:
     """管理启动器账号对应的玩家快照与单线程刷新队列。"""
 
@@ -644,6 +671,7 @@ class PlayerManager:
 
                 dirty = _dirty(db, key)
                 data = _cache(db, key)
+                previous_signature = _snapshot_signature(data)
 
                 # 游戏退出时无论标签如何都强制刷新一次。
                 if event == "game_exit" and not dirty:
@@ -727,6 +755,16 @@ class PlayerManager:
                     "INSERT OR REPLACE INTO profiles VALUES (?, ?)",
                     (key, json.dumps(asdict(data))),
                 )
+
+            # 官方刷新后服务器展示的数据完全没变化、也没有新增/待上传的启动次数：
+            # 本次启动不再触发统一上传（cloud_sync 缺失时仍由调用方强制补一次）。
+            if (event == "startup" and self._startup_launch_changed
+                    and not launch_added
+                    and not user_system.launches_upload_pending()
+                    and previous_signature is not None
+                    and previous_signature == _snapshot_signature(data)):
+                self._startup_launch_changed = False
+                print("[Player] 官方资料无变化，跳过本次统一上传")
 
             # 6. 写库完成后原子替换内存快照，供只读视图读取。
             with self._lock:
