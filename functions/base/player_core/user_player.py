@@ -726,8 +726,9 @@ class PlayerManager:
                     try:
                         response = self._fetch_official(key, event)
                     except Exception as exc:
+                        # 异常消息只含稳定原因码，不含凭据与响应体，直接打出来便于定位。
                         print(f"[Player] 官方资料获取失败: "
-                              f"{type(exc).__name__}")
+                              f"{type(exc).__name__}: {exc}")
 
                 data = _collect(user, data)
                 accepted = False
