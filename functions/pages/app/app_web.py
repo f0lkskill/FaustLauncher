@@ -511,7 +511,7 @@ def _active_skin_id():
         assert unlock is not None
         if str(unlock.get("type") or "free").lower() == "free":
             return sid
-        if sid in set(_user_value(load_user(), "unlocked_skins", [])):
+        if sid in set(_user_value(load_user(), "unlocked_skins", [])): # type: ignore
             return sid
         print(f"[Skin] {sid} 尚未解锁, 本次回退默认皮肤")
         return ""
@@ -1012,7 +1012,7 @@ _HEADLESS_POLL = 2.0
 def _remember_ui_thread(*_unused, **_kwargs):
     """记录 pywebview 的 UI 线程（由 ``before_show`` 在窗口创建时回调）。"""
 
-    _UI_THREAD["ident"] = threading.get_ident()
+    _UI_THREAD["ident"] = threading.get_ident() # type: ignore
 
 
 def _is_ui_thread() -> bool:
@@ -1141,7 +1141,7 @@ def _js_queue():
         if queue_obj is None:
             import queue as _queue
             queue_obj = _queue.Queue(maxsize=_JS_QUEUE_MAX)
-            _JS_QUEUE["queue"] = queue_obj
+            _JS_QUEUE["queue"] = queue_obj # type: ignore
             threading.Thread(target=_js_pump, args=(queue_obj,),
                              name="faust-js-push", daemon=True).start()
         return queue_obj
@@ -1711,7 +1711,7 @@ class AppApi:
                     print(f"[User] 启动刷新云端资料失败: {type(exc).__name__}")
                 manager = get_player_manager()
                 if not manager.wait_startup():
-                    print("[User] 启动器初始化未发现启动变化，跳过启动上传")
+                    print("[User] 初始化未发现本地数据变化，不进行上传")
                     return
                 print("[User] 启动器初始化检测到启动变化，开始统一上传")
                 result = sync_user(self.core.settings_manager)
@@ -1889,6 +1889,7 @@ class AppApi:
         try:
             from functions.base.player_core.player_view import (
                 attach_item_icons, get_player_overview as read_player_overview)
+            
             data = read_player_overview()
             # 物品图片随资源包放在项目根 assets/images/items，不入代码仓库。
             candidates = (
@@ -1897,9 +1898,11 @@ class AppApi:
             )
             art_dir = next((p for p in candidates if os.path.isdir(p)),
                            candidates[0])
+            
             # 打包后 index.html 在 _internal/web/app，而资源在 exe 同级的
             # assets/；按页面到资源目录的真实相对路径生成 URL，开发/打包通用。
             prefix = "../../assets/images/items/"
+
             try:
                 html_dir = os.path.dirname(_resolve_html_path())
                 rel = os.path.relpath(art_dir, html_dir).replace("\\", "/")
@@ -1907,10 +1910,11 @@ class AppApi:
             except Exception:  # noqa: BLE001
                 pass
             result = attach_item_icons(data, art_dir, prefix)
+
             if isinstance(result, dict):
                 result = dict(result)
                 items = []
-                for item in result.get("items") or []:
+                for item in result.get("items") or []: # type: ignore
                     if not isinstance(item, dict):
                         continue
                     row = dict(item)
@@ -1918,16 +1922,20 @@ class AppApi:
                     name = os.path.basename(rel)
                     uri = (_item_icon_data_uri(os.path.join(art_dir, name))
                            if name else "")
+                    
                     if not uri:
                         continue
+                    
                     row["icon"] = uri
                     items.append(row)
-                result["items"] = items
-                result["resource_icons"] = {
+                    
+                result["items"] = items # type: ignore
+                result["resource_icons"] = { # type: ignore
                     "lunacy": _item_icon_data_uri(os.path.join(art_dir, "3.png")),
                     "modules": _item_icon_data_uri(os.path.join(art_dir, "11.png")),
                 }
             return result
+        
         except Exception as exc:  # noqa: BLE001
             return {"ok": False, "available": False, "enabled": True,
                     "error": f"{type(exc).__name__}: {exc}"}
@@ -2097,7 +2105,7 @@ class AppApi:
         from functions.base.player_core.user_system import load_user, _value as _user_value
 
         user_data = load_user()
-        unlocked = set(_user_value(user_data, "unlocked_skins", []))
+        unlocked = set(_user_value(user_data, "unlocked_skins", [])) # type: ignore
         entries = skin_store.entry_list()
         bg_files = _skin_background_dirs(entries)
         icons = _skin_local_profile_uris(entries)
@@ -2285,7 +2293,7 @@ class AppApi:
             from functions.base.player_core.user_system import load_user, _value as _user_value
             meta = _skin_meta(sid)
             unlock = meta.get("unlock") if isinstance(meta.get("unlock"), dict) else {"type": "free"}
-            unlocked = sid in set(_user_value(load_user(), "unlocked_skins", []))
+            unlocked = sid in set(_user_value(load_user(), "unlocked_skins", [])) # type: ignore
             assert unlock is not None
             if str(unlock.get("type") or "free").lower() != "free" and not unlocked:
                 return {"error": "该皮肤尚未解锁", "locked": True, "skin_id": sid}
@@ -5736,6 +5744,7 @@ def run_web_ui(debug: bool = False):
     try:
         # before_show 是同步事件，回调必定跑在 pywebview 的 UI 线程上，
         # 正好用来记住那个线程的 ident。
+        assert window is not None
         window.events.before_show += _remember_ui_thread
     except Exception:
         pass

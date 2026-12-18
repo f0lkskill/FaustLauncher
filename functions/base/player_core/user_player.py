@@ -72,21 +72,22 @@ class PlayerSnapshot:
     def summary(self):
         """返回用于日志输出的脱敏摘要（只含数量与关键数值）。"""
         resources = dict(self.resources) if self.resources is not None else {}
-        return {
-            "level": self.profile.level,
-            "exp": self.profile.exp,
-            "game_updated_at": self.game_updated_at,
-            "achievements": len(self.profile.achievements),
-            "game_launches": self.profile.game_launches,
-            "steam_seconds": self.profile.steam_seconds,
-            "steam_accounts": self.profile.steam_accounts,
-            "identities": (None if self.identities is None
-                           else len(self.identities)),
-            "egos": None if self.egos is None else len(self.egos),
-            "stamina": resources.get("stamina"),
-            "lunacy": resources.get("lunacy"),
-            "modules": resources.get("modules"),
-        }
+        return (resources != None)
+        # return {
+        #     "level": self.profile.level,
+        #     "exp": self.profile.exp,
+        #     "game_updated_at": self.game_updated_at,
+        #     "achievements": len(self.profile.achievements),
+        #     "game_launches": self.profile.game_launches,
+        #     "steam_seconds": self.profile.steam_seconds,
+        #     "steam_accounts": self.profile.steam_accounts,
+        #     "identities": (None if self.identities is None
+        #                    else len(self.identities)),
+        #     "egos": None if self.egos is None else len(self.egos),
+        #     "stamina": resources.get("stamina"),
+        #     "lunacy": resources.get("lunacy"),
+        #     "modules": resources.get("modules"),
+        # }
 
 
 # ============================================================================
@@ -166,7 +167,7 @@ def _collect(user, previous):
     done = user_system._value(user, "completed_achievements", [])
     try:
         launches = max(
-            0, int(user_system._value(user, "game_launches", 0) or 0))
+            0, int(user_system._value(user, "game_launches", 0) or 0)) # type: ignore
     except (TypeError, ValueError):
         launches = 0
 
@@ -611,7 +612,7 @@ class PlayerManager:
                       "标记待刷新并触发统一上传")
             _set_dirty(db, key, True)
         elif data is not None:
-            print("[Player] 启动器初始化：未发现启动器关闭期间的游戏启动记录")
+            print("[Player] 未发现隐式的游戏启动记录")
 
         try:
             pending = user_system.launches_upload_pending()
@@ -735,7 +736,7 @@ class PlayerManager:
 
             mode = ("official" if accepted
                     else ("local" if not want_fetch else "cache"))
-            print(f"[Player] {event} {mode}: "
+            print(f"[debug] {event} {mode}: "
                   f"{data.summary() if data else 'empty'}")
             return data
         except Exception as exc:
