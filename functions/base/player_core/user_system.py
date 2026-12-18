@@ -1,10 +1,11 @@
 """用户系统：本地用户记录、云端身份同步与登录态维护。
 
-本地用户文件 ``<user>/settings.json`` 只保存需要跨次启动保留的原始值，
-结构保持扁平，不再为每个字段附加 name / type / default / description
-这类说明性包装。服务端返回的资料仅缓存在进程内存中，不写入本地文件。
+本地状态统一保存在 ``<user>/user_status.json``（见 :mod:`user_status`）：
+``user`` 分区是扁平的用户记录，只保存需要跨次启动保留的原始值；服务端
+返回的资料仅缓存在进程内存中，不写入本地文件。
 
-旧版本文件会在首次加载时自动迁移到扁平结构，并清理已废弃的限制记录文件。
+旧版本分散在 settings.json / session.json / device_token.json /
+cloud_sync.marker 里的内容一律不再识别（视为全部丢失），首次加载时自动删除。
 """
 
 from __future__ import annotations
@@ -20,11 +21,10 @@ import time
 from ctypes import wintypes
 
 from functions.base.common.json_io import read_json, write_json
-from functions.base.player_core import user_api
+from functions.base.player_core import user_api, user_status
 from functions.base.player_core.user_api import user_data_dir
 
 _USER_LOCK = threading.RLock()
-_USER_FILE_NAME = "settings.json"
 _LEGACY_RESTRICTIONS_FILE = "restrictions.json"
 _legacy_cache_checked = False
 _legacy_restrictions_checked = False
@@ -39,8 +39,8 @@ def user_dir() -> str:
 
 
 def user_file() -> str:
-    """返回本地用户记录文件路径。"""
-    return os.path.join(user_dir(), _USER_FILE_NAME)
+    """返回本地用户状态文件路径（统一为 user_status.json）。"""
+    return user_status.status_file()
 
 
 def _project_root() -> str:
@@ -72,6 +72,10 @@ def _cleanup_legacy_user_files() -> None:
             os.remove(os.path.join(user_dir(), _LEGACY_RESTRICTIONS_FILE))
         except OSError:
             pass
+        # 旧版本把状态拆在多个文件里：格式一律不承认，内容视为全部丢失。
+        removed = user_status.cleanup_legacy()
+        if removed:
+            print("[User] 已删除旧版本残留状态文件: " + ", ".join(removed))
 
 
 def drop_legacy_user_cache() -> None:
@@ -158,10 +162,10 @@ def _free_skin_ids() -> list[str]:
 
 
 def _normalize(data: dict) -> dict:
-    """把任意版本的本地记录规范化为扁平结构，并丢弃废弃字段。
+    """把本地用户记录规范化为扁平结构，并丢弃废弃字段。
 
     兼容旧版把每个字段包成 ``{name, type, default, value, description}``
-    的 ``settings.json``。旧的 ``server_profile`` 不再写入本地文件。
+    的写法。旧的 ``server_profile`` 不再写入本地文件。
     """
     if not isinstance(data, dict):
         data = {}
@@ -251,32 +255,25 @@ def _refresh_profile_from(payload: dict) -> None:
 
 
 def load_user() -> dict:
-    """加载本地用户记录；旧格式文件会被迁移并以扁平结构写回。"""
+    """加载本地用户记录（统一状态文件的 ``user`` 分区）。"""
     _cleanup_legacy_user_files()
     with _USER_LOCK:
-        path = user_file()
-        existed = os.path.isfile(path)
-        try:
-            data = read_json(path)
-        except Exception:
+        data = user_status.get_section("user")
+        if not isinstance(data, dict):
             data = _new_user()
         normalized = _normalize(data)
-        if not existed or data != normalized:
+        if data != normalized:
             save_user(normalized)
         return normalized
 
 
 def save_user(data: dict) -> bool:
-    """以扁平结构保存本地用户记录（不包含 server_profile）。"""
+    """保存本地用户记录到统一状态文件的 ``user`` 分区。"""
     normalized = _normalize(data)
-    path = user_file()
-    try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        write_json(path, normalized, indent=4, fsync=True)
+    if user_status.set_section("user", normalized):
         return True
-    except Exception as exc:
-        print(f"[User] 保存本地用户信息失败: {exc}")
-        return False
+    print("[User] 保存本地用户信息失败")
+    return False
 
 
 def _local_steam_id() -> str:
@@ -1082,14 +1079,6 @@ def mark_launches_uploaded(uploaded_count: int | None = None) -> None:
             save_user(data)
 
 
-_CLOUD_SYNC_MARKER = "cloud_sync.marker"
-
-
-def cloud_sync_marker_file() -> str:
-    """记录「已成功完整上传过」的通用标记文件。"""
-    return os.path.join(user_dir(), _CLOUD_SYNC_MARKER)
-
-
 def _has_player_data() -> bool:
     """本地是否已经有官方玩家快照数据。"""
     try:
@@ -1106,19 +1095,18 @@ def cloud_sync_pending() -> bool:
     - 通用上传标记不存在（旧版本升级 / 新机器）：需要；
     - 本地还没有玩家数据：也需要，确保这次能把数据建立起来。
     """
-    if not os.path.isfile(cloud_sync_marker_file()):
+    if user_status.get_section("cloud_sync") is None:
         return True
     return not _has_player_data()
 
 
 def mark_cloud_synced(version: str = "1") -> None:
-    """完整上传成功后写入通用标记（不区分账号）。"""
-    try:
-        os.makedirs(user_dir(), exist_ok=True)
-        with open(cloud_sync_marker_file(), "w", encoding="utf-8") as fh:
-            fh.write(str(version))
-    except OSError:
-        pass
+    """完整上传成功后写入标记。
+
+    这是 ``cloud_sync`` 在全项目里的唯一含义（统一状态文件的一个分区），
+    不要再在别处定义同功能的标记。
+    """
+    user_status.set_section("cloud_sync", str(version))
 
 
 def report_game_launch() -> dict:

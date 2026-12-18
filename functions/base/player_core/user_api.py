@@ -10,10 +10,9 @@ import time
 from urllib.parse import quote, urlsplit
 
 from functions.base.common import get_launcher_user_dir
-from functions.base.common.json_io import read_json, try_read_json, write_json
+from functions.base.common.json_io import try_read_json, write_json
+from functions.base.player_core import user_status
 
-_SESSION_FILE = "session.json"
-_DEVICE_TOKEN_FILE = "device_token.json"
 _LOGIN_COOKIES = ("login_user", "login_sig")
 _AVATAR_CACHE_DIR_NAME = "avatar_cache"
 _AVATAR_MANIFEST_NAME = "manifest.json"
@@ -77,24 +76,9 @@ def _avatar_max_bytes() -> int:
     except (TypeError, ValueError):
         return 0
 
-def session_file() -> str:
-    """session文件相关处理。"""
-    return os.path.join(user_data_dir(), _SESSION_FILE)
-
-def device_token_file() -> str:
-    """设备令牌文件：每个安装一份，绝不随账号/头像一起同步。"""
-    return os.path.join(user_data_dir(), _DEVICE_TOKEN_FILE)
-
-
 def _load_device_token() -> str:
     """读取（或首次生成）本机设备令牌；发帖/工坊/成就等写入都必须带它。"""
-    token = ""
-    try:
-        data = read_json(device_token_file())
-        if isinstance(data, dict):
-            token = str(data.get("token") or "").strip()
-    except Exception:
-        pass
+    token = str(user_status.get_section("device_token", "") or "").strip()
     if len(token) < 16:
         token = os.urandom(32).hex()
         _save_device_token(token)
@@ -102,11 +86,7 @@ def _load_device_token() -> str:
 
 
 def _save_device_token(token: str) -> None:
-    try:
-        os.makedirs(user_data_dir(), exist_ok=True)
-        write_json(device_token_file(), {"token": str(token or "")})
-    except Exception:
-        pass
+    user_status.set_section("device_token", str(token or ""))
 
 
 def api_base() -> str:
@@ -167,12 +147,11 @@ def _safe_path(path: str) -> str:
     return "[Hidden]"
 
 def _restore_cookies(session, base: str) -> None:
-    """内部restorecookies相关处理。"""
-    try:
-        data = read_json(session_file())
-    except Exception:
+    """从统一状态文件的 session 分区恢复登录 Cookie。"""
+    data = user_status.get_section("session")
+    if not isinstance(data, dict):
         return
-    cookies = (data or {}).get("cookies")
+    cookies = data.get("cookies")
     if not isinstance(cookies, dict):
         return
     host = urlsplit(base).hostname or ""
@@ -186,7 +165,7 @@ def _restore_cookies(session, base: str) -> None:
             except Exception:
                 pass
 def _save_cookies(session) -> None:
-    """内部保存cookies。"""
+    """把登录 Cookie 写进统一状态文件的 session 分区。"""
     cookies = {}
     try:
         for c in session.cookies:
@@ -196,10 +175,8 @@ def _save_cookies(session) -> None:
         return
     if len(cookies) < len(_LOGIN_COOKIES):
         return
-    path = session_file()
     try:
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        write_json(path, {"cookies": cookies, "saved_at": time.time()}, indent=4, fsync=True)
+        user_status.set_section("session", {"cookies": cookies, "saved_at": time.time()})
     except Exception as exc:
         print(f"[UserAPI] 保存登录态失败: {exc}")
 
@@ -207,19 +184,20 @@ def clear_session() -> None:
     """清空session。"""
     global _session, _session_base
     with _lock:
-        removed = False
         try:
-            if os.path.isfile(session_file()):
-                os.remove(session_file())
-                removed = True
+            user_status.set_section("session", None)
         except Exception as exc:
             print(f"[UserAPI] 清除登录态失败: {exc}")
         _session = None
         _session_base = ""
 
 def has_session() -> bool:
-    """hassession相关处理。"""
-    return os.path.isfile(session_file())
+    """本地是否保存了完整登录态。"""
+    data = user_status.get_section("session")
+    cookies = data.get("cookies") if isinstance(data, dict) else None
+    return isinstance(cookies, dict) and all(
+        isinstance(cookies.get(name), str) and cookies.get(name)
+        for name in _LOGIN_COOKIES)
 
 def _get_session():
     """内部获取session。"""
