@@ -234,12 +234,12 @@ function ovWavePathAt(seed, intensity, time, ampFactor) {
 function ovWaveSvg(seed, intensity, layer, ampFactor) {
   const gradId = layer === 'back' ? 'ovLiqBack' : 'ovLiqFront';
   const grad = layer === 'back'
-    ? '<stop offset="0" stop-color="#3ed08c"/>' +
-      '<stop offset=".45" stop-color="#1ea56b"/>' +
-      '<stop offset="1" stop-color="#0b6e4b"/>'
-    : '<stop offset="0" stop-color="#6bf0ac"/>' +
-      '<stop offset=".45" stop-color="#32c983"/>' +
-      '<stop offset="1" stop-color="#0e8a5b"/>';
+    ? '<stop offset="0" stop-color="#2fba7c"/>' +
+      '<stop offset=".45" stop-color="#168a5c"/>' +
+      '<stop offset="1" stop-color="#07543a"/>'
+    : '<stop offset="0" stop-color="#4fdd97"/>' +
+      '<stop offset=".45" stop-color="#26b579"/>' +
+      '<stop offset="1" stop-color="#0b6e4b"/>';
   return '<svg class="ov-liquid-wave ov-wave-' + layer + '"' +
     ' viewBox="0 0 260 120" preserveAspectRatio="none" aria-hidden="true"' +
     ' data-seed="' + seed + '" data-amp="' + ampFactor + '">' +
@@ -319,12 +319,16 @@ function ovStartLiquidAnim() {
 function ovLiquidHtml(percent) {
   const fill = Math.max(0, Math.min(100, percent));
   const intensity = fill / 100;
+  // 液面最高停在卡片顶部下方，满液时仍能看到波浪而不会被卡片裁成一片浅色。
+  const visualFill = Math.min(fill, 92);
+  // 液体越满波动越柔和，避免满液时波峰越过顶部。
+  const calm = fill > 82 ? 1 - (fill - 82) / 18 * 0.45 : 1;
   const rise = Math.max(18, Math.round(108 * fill / 100) + 10);
   return '<div class="ov-liquid" data-intensity="' + intensity.toFixed(3) +
-    '" style="--fill:' + fill.toFixed(1) + '%;--intensity:' + intensity.toFixed(2) +
+    '" style="--fill:' + visualFill.toFixed(1) + '%;--intensity:' + intensity.toFixed(2) +
     ';--rise:' + rise + 'px" aria-hidden="true">' +
-    ovWaveSvg(2, intensity, 'back', 1.08) +
-    ovWaveSvg(1, intensity, 'front', 0.92) +
+    ovWaveSvg(2, intensity, 'back', 1.08 * calm) +
+    ovWaveSvg(1, intensity, 'front', 0.92 * calm) +
     '<div class="ov-liquid-bubbles">' + ovBubblesHtml(intensity) + '</div>' +
     '</div>';
 }

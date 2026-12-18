@@ -11,8 +11,10 @@ import hashlib
 import http.client
 import json
 import ssl
+import threading
 import time
 import uuid
+from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
 from urllib.request import Request, urlopen
 
@@ -111,7 +113,8 @@ def _fetch_json(url):
     raw = None
     for attempt in range(3):
         try:
-            with urlopen(request, timeout=10) as response:
+            # 材料主机的 TLS 握手偶发很慢；单次超时收紧，失败时由调用方决定是否沿用旧材料。
+            with urlopen(request, timeout=6) as response:
                 if response.geturl() != url:
                     raise OfficialProtocolError("materials_redirected")
                 if response.headers.get_content_type() == "text/html":
@@ -130,23 +133,65 @@ def _fetch_json(url):
         raise OfficialProtocolError("materials_invalid_json") from exc
 
 
-def fetch_materials():
-    profile_envelope = _fetch_json(
-        f"{MATERIALS_ORIGIN}/api/v1/protocol/profile")
-    literals_envelope = _fetch_json(
-        f"{MATERIALS_ORIGIN}/api/v1/protocol/codec-literals")
-    for kind, envelope in (("profile", profile_envelope),
-                           ("codec-literals", literals_envelope)):
+_MATERIALS_TTL_SECONDS = 1800.0
+_materials_lock = threading.Lock()
+_materials_cache = {"at": 0.0, "materials": None}
+
+
+def _fetch_materials_remote():
+    """并发拉取两份公开材料并校验完整性；材料不稳定，单次刷新内只取一次。"""
+    urls = {
+        "profile": f"{MATERIALS_ORIGIN}/api/v1/protocol/profile",
+        "codec-literals": f"{MATERIALS_ORIGIN}/api/v1/protocol/codec-literals",
+    }
+    with ThreadPoolExecutor(max_workers=2, thread_name_prefix="materials") as pool:
+        futures = {kind: pool.submit(_fetch_json, url)
+                   for kind, url in urls.items()}
+        envelopes = {kind: future.result() for kind, future in futures.items()}
+    for kind, envelope in envelopes.items():
         check = protocol_probe.inspect_material(kind, envelope)
         if check["status"] != "shape_valid" or not check["integrity_verified"]:
             raise OfficialProtocolError(f"{kind}_integrity_failed")
-    profile = profile_envelope.get("profile", profile_envelope)
-    literals = literals_envelope.get("literals", literals_envelope)
+    profile = envelopes["profile"].get("profile", envelopes["profile"])
+    literals = envelopes["codec-literals"].get("literals", envelopes["codec-literals"])
     packet_ids = profile.get("packet_ids", {})
     if SIGN_IN_OP not in packet_ids:
         raise OfficialProtocolError("sign_in_operation_missing")
     codec = SimpleCryptoCodec(literals["xor_source"], literals["base64_source"])
     return ProtocolMaterials(profile=profile, literals=literals, codec=codec)
+
+
+def reset_materials_cache():
+    """测试或版本变化时清空进程内材料缓存。"""
+    with _materials_lock:
+        _materials_cache["materials"] = None
+        _materials_cache["at"] = 0.0
+
+
+def fetch_materials(force=False):
+    """取得协议材料；半小时内复用同一次结果，避免每次刷新重复拉取。"""
+    if not force:
+        with _materials_lock:
+            cached = _materials_cache["materials"]
+            fresh = (cached is not None and
+                     time.monotonic() - _materials_cache["at"] < _MATERIALS_TTL_SECONDS)
+        if fresh:
+            return cached
+    try:
+        materials = _fetch_materials_remote()
+    except OfficialProtocolError:
+        # 材料主机抖动时沿用上次材料；若版本已变化，登录会失败并保留旧快照，
+        # 下次刷新会重新拉取材料。
+        with _materials_lock:
+            stale = _materials_cache["materials"]
+        if stale is not None:
+            print("[Player] 协议材料获取失败，沿用上次材料")
+            return stale
+        raise
+    with _materials_lock:
+        _materials_cache["materials"] = materials
+        _materials_cache["at"] = time.monotonic()
+    return materials
 
 
 def _post_encrypted(path, body, unix_ms, packet_id):
@@ -383,6 +428,9 @@ def fetch_profile_response():
     materials = fetch_materials()
     summary, session = _sign_in(materials)
     if session is None:
+        if summary.get("error") in ("state_rejected", "packet_id_mismatch"):
+            # 材料可能已随游戏更新过期；清缓存，下次刷新重新拉取。
+            reset_materials_cache()
         raise OfficialProtocolError(summary.get("error") or "sign_in_failed")
     decoded, status, error, response_id = _load_user_data(session)
     if error is not None:

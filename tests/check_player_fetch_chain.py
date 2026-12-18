@@ -344,6 +344,35 @@ def main():
         finally:
             (up.get_settings_manager, up.steam_playtime.read_playtime,
              up.user_system.load_user, up.user_system.user_dir) = saved
+
+    # 协议材料在进程内复用，避免每次刷新重复拉取；拉取失败时沿用上次材料。
+    from functions.base.player_core import official_login
+    calls = []
+    remote = official_login._fetch_materials_remote
+    try:
+        official_login.reset_materials_cache()
+        official_login._fetch_materials_remote = lambda: (calls.append(1), materials)[1]
+        first = official_login.fetch_materials()
+        second = official_login.fetch_materials()
+        assert first is second and len(calls) == 1
+
+        def broken():
+            raise OfficialProtocolError("materials_unavailable")
+
+        official_login._fetch_materials_remote = broken
+        # 缓存过期后拉取失败时沿用上次材料。
+        official_login._materials_cache["at"] = 0.0
+        assert official_login.fetch_materials() is first
+        official_login.reset_materials_cache()
+        try:
+            official_login.fetch_materials()
+        except OfficialProtocolError:
+            pass
+        else:
+            raise AssertionError("missing stale materials fallback")
+    finally:
+        official_login._fetch_materials_remote = remote
+        official_login.reset_materials_cache()
     print("Passed player fetch chain checks")
 
 

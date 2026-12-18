@@ -7,6 +7,7 @@ from __future__ import annotations
 
 import re
 import struct
+import threading
 from pathlib import Path
 
 from capstone import CS_ARCH_X86, CS_MODE_64, Cs
@@ -259,12 +260,36 @@ def find_game_assembly():
     return path if path.is_file() else None
 
 
+_resolve_lock = threading.Lock()
+_resolve_cache: dict = {}
+
+
+def _file_key(path):
+    """用路径、修改时间与大小描述文件版本；文件变化时缓存自动失效。"""
+    try:
+        stat = path.stat()
+    except OSError:
+        return None
+    return (str(path), stat.st_mtime_ns, stat.st_size)
+
+
 def resolve_current_packet_ids(names):
     dump_path = find_dump_cs()
     assembly = find_game_assembly()
     if dump_path is None or assembly is None:
         raise PacketIdError("dump_or_game_assembly_missing")
-    return resolve_packet_ids(dump_path, assembly, names)
+    # dump.cs 与 GameAssembly.dll 很大，同一版本内复用解析结果。
+    key = (_file_key(dump_path), _file_key(assembly), tuple(sorted(names)))
+    with _resolve_lock:
+        cached = _resolve_cache.get(key)
+    if cached is not None:
+        return {name: dict(entry) for name, entry in cached.items()}
+    values = resolve_packet_ids(dump_path, assembly, names)
+    with _resolve_lock:
+        if len(_resolve_cache) >= 8:
+            _resolve_cache.clear()
+        _resolve_cache[key] = {name: dict(entry) for name, entry in values.items()}
+    return values
 
 
 if __name__ == "__main__":
