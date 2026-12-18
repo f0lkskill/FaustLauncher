@@ -10,31 +10,27 @@ from functions.base.player_core import user_system
 
 def main():
     old_dir = user_system.user_dir
-    old_load = user_system.load_user
+    old_player = user_system._has_player_data
     with tempfile.TemporaryDirectory() as tmp:
         user_system.user_dir = lambda: tmp
-        state = {"user": {"user_id": "FL-TEST0000000000AA",
-                          "completed_achievements": []}}
-        user_system.load_user = lambda: dict(state["user"])
+        state = {"has_player": False}
+        user_system._has_player_data = lambda: state["has_player"]
         try:
-            # 空账号：不触发，避免凭空注册空号。
-            assert user_system.cloud_sync_pending() is False
-
-            # 有本地成就但没有任何「已上传」标记：触发一次完整上传。
-            state["user"]["completed_achievements"] = ["ach_steam"]
+            # 通用上传标记不存在：即使还没有玩家数据也要补一次。
             assert user_system.cloud_sync_pending() is True
 
-            # 上传成功后写入标记，不再重复触发。
+            # 已有标记且有玩家数据：不再重复上传。
             user_system.mark_cloud_synced()
             assert os.path.isfile(user_system.cloud_sync_marker_file())
+            state["has_player"] = True
             assert user_system.cloud_sync_pending() is False
 
-            # 切换到另一个账号：标记不属于它，需要重新上传。
-            state["user"]["user_id"] = "FL-TEST0000000000BB"
+            # 有标记但当前没有玩家数据：再走一遍完整上传通路。
+            state["has_player"] = False
             assert user_system.cloud_sync_pending() is True
         finally:
             user_system.user_dir = old_dir
-            user_system.load_user = old_load
+            user_system._has_player_data = old_player
     print("Passed cloud sync marker checks")
 
 

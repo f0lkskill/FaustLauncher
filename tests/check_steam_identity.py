@@ -105,8 +105,26 @@ def main():
             merged = json.loads(Path(path).read_text(encoding="utf-8"))
             assert merged["completed_achievements"] == ["ach_battle_01"]
             assert merged["game_launches"] == 5
+            # 登录已有账号：云端成就 / 启动次数 / 皮肤一并恢复。
+            old_login_fn = user_api.login
+            old_get_manager = user_system.get_player_manager
+            user_api.login = lambda target: {"ok": True, "data": {
+                "id": target, "skins": ["faust"],
+                "achievements": ["ach_steam"], "game_launches": 7,
+                "user_name": "tester"}}
+            user_system.get_player_manager = lambda: type(
+                "ManagerStub", (), {"trigger": lambda self, event: None})()
+            try:
+                result = user_system.login_user("FL-TEST0000000000CC", None)
+                assert result["ok"], result
+                logged = json.loads(Path(path).read_text(encoding="utf-8"))
+                assert logged["user_id"] == "FL-TEST0000000000CC"
+                assert "ach_steam" in logged["completed_achievements"]
+                assert logged["game_launches"] == 7
+            finally:
+                user_api.login = old_login_fn
+                user_system.get_player_manager = old_get_manager
 
-            # 注册时自动带上 Steam 身份。
             seen = {}
 
             def fake_register(uid, **kwargs):

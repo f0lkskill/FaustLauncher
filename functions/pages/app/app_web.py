@@ -1718,7 +1718,7 @@ class AppApi:
                     print("[User] 初始化未发现本地数据变化，不进行上传")
                     return
                 if pending_upload:
-                    print("[User] 首次升级：本地已有数据但尚未上传，开始统一上传")
+                    print("[User] 尚未完整上传过（或缺少玩家数据），补一次统一上传")
                 else:
                     print("[User] 启动器初始化检测到启动变化，开始统一上传")
                 result = sync_user(self.core.settings_manager)
@@ -5424,6 +5424,15 @@ def _monitor_game_process(window_ref):
 
     threading.Thread(target=_run, daemon=True).start()
 
+def _report_game_launch():
+    """游戏启动时向服务器 +1 启动次数（后台线程，失败不影响游戏）。"""
+    try:
+        from functions.base.player_core.user_system import report_game_launch
+        report_game_launch()
+    except Exception as exc:  # noqa: BLE001
+        print(f"[User] 启动次数上报失败: {type(exc).__name__}: {exc}")
+
+
 def _start_game_state_watcher(window_ref):
     """内部启动游戏状态watcher。"""
     def _push(win):
@@ -5460,6 +5469,12 @@ def _start_game_state_watcher(window_ref):
                     if alive != previous_alive:
                         from functions.base.player_core.user_system import get_player_manager
                         get_player_manager().trigger("game_start" if alive else "game_exit")
+                        if alive:
+                            # 启动游戏时立即给服务器启动次数 +1（独立路由，
+                            # 带登录会话与设备令牌；失败只打印，不影响游戏）。
+                            threading.Thread(
+                                target=_report_game_launch,
+                                name="faust-launch-report", daemon=True).start()
                         if previous_alive and not alive:
                             try:
                                 from functions.base.game.game_launcher import GameLauncher

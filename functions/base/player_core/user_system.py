@@ -354,43 +354,18 @@ def ensure_local_identity() -> str:
         local = load_user()
         current = str(_value(local, "user_id", "") or "").strip()
         if current != uid:
-            # 用云端账号覆盖这份空身份：成就、启动次数、皮肤一起恢复，
-            # 否则找回来的账号会在本地显示成 0 成就。
-            local = _new_user(uid)
-            local["unlocked_skins"] = [
-                str(s) for s in (data.get("skins") or []) if str(s).strip()]
-            local["completed_achievements"] = [
-                str(a) for a in (data.get("achievements") or [])
-                if str(a).strip()]
-            try:
-                local["game_launches"] = max(0, int(data.get("game_launches") or 0))
-            except (TypeError, ValueError):
-                pass
+            # 用云端账号覆盖这份空身份：成就、启动次数、皮肤一起恢复。
+            local = _merge_identity_payload(_new_user(uid), data)
             if not save_user(local):
                 return ""
             _remember_server_profile(uid, data)
             print("[User] 已通过 Steam 身份找回账号。")
             return uid
 
-        # 已经是这个账号（本地仍是空身份）：把云端成就 / 启动次数并回本地。
-        merged = [
-            str(a) for a in (_value(local, "completed_achievements", []) or [])
-            if str(a).strip()]
-        changed = False
-        for item in (data.get("achievements") or []):
-            text = str(item).strip()
-            if text and text not in merged:
-                merged.append(text)
-                changed = True
-        local["completed_achievements"] = merged
-        try:
-            launches = max(0, int(data.get("game_launches") or 0))
-        except (TypeError, ValueError):
-            launches = 0
-        if launches > int(_value(local, "game_launches", 0) or 0):
-            local["game_launches"] = launches
-            changed = True
-        if changed:
+        # 已经是这个账号（本地仍是空身份）：把云端字段并回本地。
+        before = dict(local)
+        local = _merge_identity_payload(local, data)
+        if local != before:
             save_user(local)
         _remember_server_profile(uid, data)
         return ""
@@ -455,6 +430,33 @@ def _merge_skins(*lists) -> list[str]:
             if sid and sid not in out:
                 out.append(sid)
     return out
+
+
+def _merge_identity_payload(local: dict, data: dict) -> dict:
+    """把服务器返回的身份资料（皮肤 / 成就 / 启动次数）并入本地记录。
+
+    登录与 Steam 找回共用：云端已有的字段不能因为本地换了账号而丢失。
+    """
+    local["unlocked_skins"] = _merge_skins(
+        list(_value(local, "unlocked_skins", [])),
+        [str(s) for s in (data.get("skins") or []) if str(s).strip()])
+
+    achievements = [
+        str(a) for a in (_value(local, "completed_achievements", []) or [])
+        if str(a).strip()]
+    for item in (data.get("achievements") or []):
+        text = str(item).strip()
+        if text and text not in achievements:
+            achievements.append(text)
+    local["completed_achievements"] = achievements
+
+    try:
+        launches = max(int(_value(local, "game_launches", 0) or 0),
+                       int(data.get("game_launches") or 0))
+    except (TypeError, ValueError):
+        launches = int(_value(local, "game_launches", 0) or 0)
+    local["game_launches"] = max(0, launches)
+    return local
 
 
 def _server_identity(uid: str, defaults: dict | None = None):
@@ -913,11 +915,9 @@ def login_user(user_id: str, settings_manager=None) -> dict:
             }
 
         data = result.get("data") or {}
-        local = _new_user(uid)
         _remember_server_profile(uid, data)
-        local["unlocked_skins"] = [
-            str(s) for s in (data.get("skins") or []) if str(s).strip()
-        ]
+        # 登录同样要恢复云端已有的成就 / 启动次数 / 皮肤，不能只拿皮肤。
+        local = _merge_identity_payload(_new_user(uid), data)
         local = _normalize(local)
         if not save_user(local):
             return {"ok": False, "error": "本地用户信息保存失败"}
@@ -1086,58 +1086,56 @@ _CLOUD_SYNC_MARKER = "cloud_sync.marker"
 
 
 def cloud_sync_marker_file() -> str:
-    """记录「当前账号已成功完整上传过」的标记文件。"""
+    """记录「已成功完整上传过」的通用标记文件。"""
     return os.path.join(user_dir(), _CLOUD_SYNC_MARKER)
 
 
-def _local_has_upload_data() -> bool:
-    """本地是否有值得上传的数据（成就 / 启动次数 / 官方玩家快照）。"""
-    local = load_user()
-    if _value(local, "completed_achievements", []):
-        return True
-    try:
-        if int(_value(local, "game_launches", 0) or 0) > 0:
-            return True
-    except (TypeError, ValueError):
-        pass
+def _has_player_data() -> bool:
+    """本地是否已经有官方玩家快照数据。"""
     try:
         from functions.base.player_core.user_player import read_cached_snapshot
         snapshot = read_cached_snapshot()
     except Exception:
-        snapshot = None
+        return False
     return snapshot is not None and snapshot.profile.level is not None
 
 
 def cloud_sync_pending() -> bool:
-    """当前账号是否还没有成功完整上传过。
+    """是否需要补走一遍完整上传通路。
 
-    旧版本升级上来时本地已有成就 / 时长 / 玩家快照，却没有任何「已上传」
-    记录；返回 True 让启动流程补一次完整同步。只有本地确实有数据才触发，
-    避免新装用户凭空注册空账号。
+    - 通用上传标记不存在（旧版本升级 / 新机器）：需要；
+    - 本地还没有玩家数据：也需要，确保这次能把数据建立起来。
     """
-    uid = str(_value(load_user(), "user_id", "") or "").strip()
-    if not uid:
-        return False
-    try:
-        with open(cloud_sync_marker_file(), encoding="utf-8") as fh:
-            if fh.read().strip() == uid:
-                return False
-    except OSError:
-        pass
-    return _local_has_upload_data()
+    if not os.path.isfile(cloud_sync_marker_file()):
+        return True
+    return not _has_player_data()
 
 
-def mark_cloud_synced() -> None:
-    """完整上传成功后写入标记（按账号 ID 区分，切换账号会重新触发）。"""
-    uid = str(_value(load_user(), "user_id", "") or "").strip()
-    if not uid:
-        return
+def mark_cloud_synced(version: str = "1") -> None:
+    """完整上传成功后写入通用标记（不区分账号）。"""
     try:
         os.makedirs(user_dir(), exist_ok=True)
         with open(cloud_sync_marker_file(), "w", encoding="utf-8") as fh:
-            fh.write(uid)
+            fh.write(str(version))
     except OSError:
         pass
+
+
+def report_game_launch() -> dict:
+    """游戏启动时立即向服务器 +1 启动次数。
+
+    独立路由 ``/api/me/launch``，走通用鉴权（登录会话 + 设备令牌）；
+    失败只打印日志，不影响游戏启动。
+    """
+    uid = str(_value(load_user(), "user_id", "") or "").strip()
+    if not uid:
+        return {"ok": False, "error": "未登录"}
+    result = user_api.report_launch()
+    if result.get("ok"):
+        print("[User] 启动次数已上报")
+    else:
+        print(f"[User] 启动次数上报失败: {result.get('error') or '云端无响应'}")
+    return result
 
 
 def get_player_manager():
