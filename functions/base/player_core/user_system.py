@@ -1082,6 +1082,64 @@ def mark_launches_uploaded(uploaded_count: int | None = None) -> None:
             save_user(data)
 
 
+_CLOUD_SYNC_MARKER = "cloud_sync.marker"
+
+
+def cloud_sync_marker_file() -> str:
+    """记录「当前账号已成功完整上传过」的标记文件。"""
+    return os.path.join(user_dir(), _CLOUD_SYNC_MARKER)
+
+
+def _local_has_upload_data() -> bool:
+    """本地是否有值得上传的数据（成就 / 启动次数 / 官方玩家快照）。"""
+    local = load_user()
+    if _value(local, "completed_achievements", []):
+        return True
+    try:
+        if int(_value(local, "game_launches", 0) or 0) > 0:
+            return True
+    except (TypeError, ValueError):
+        pass
+    try:
+        from functions.base.player_core.user_player import read_cached_snapshot
+        snapshot = read_cached_snapshot()
+    except Exception:
+        snapshot = None
+    return snapshot is not None and snapshot.profile.level is not None
+
+
+def cloud_sync_pending() -> bool:
+    """当前账号是否还没有成功完整上传过。
+
+    旧版本升级上来时本地已有成就 / 时长 / 玩家快照，却没有任何「已上传」
+    记录；返回 True 让启动流程补一次完整同步。只有本地确实有数据才触发，
+    避免新装用户凭空注册空账号。
+    """
+    uid = str(_value(load_user(), "user_id", "") or "").strip()
+    if not uid:
+        return False
+    try:
+        with open(cloud_sync_marker_file(), encoding="utf-8") as fh:
+            if fh.read().strip() == uid:
+                return False
+    except OSError:
+        pass
+    return _local_has_upload_data()
+
+
+def mark_cloud_synced() -> None:
+    """完整上传成功后写入标记（按账号 ID 区分，切换账号会重新触发）。"""
+    uid = str(_value(load_user(), "user_id", "") or "").strip()
+    if not uid:
+        return
+    try:
+        os.makedirs(user_dir(), exist_ok=True)
+        with open(cloud_sync_marker_file(), "w", encoding="utf-8") as fh:
+            fh.write(uid)
+    except OSError:
+        pass
+
+
 def get_player_manager():
     """返回本地玩家快照管理器（延迟导入避免循环依赖）。"""
     from functions.base.player_core.user_player import manager

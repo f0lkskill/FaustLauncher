@@ -1702,7 +1702,8 @@ class AppApi:
             """工作线程相关处理。"""
             try:
                 from functions.base.player_core.user_system import (
-                    get_player_manager, refresh_server_profile, sync_user)
+                    cloud_sync_pending, get_player_manager, mark_cloud_synced,
+                    refresh_server_profile, sync_user)
                 # 先补拉云端资料（头像/昵称/角色）：server_profile 只在内存里，
                 # 重启后为空，不先刷新用户页就只能显示首字母占位头像。
                 try:
@@ -1710,12 +1711,20 @@ class AppApi:
                 except Exception as exc:  # noqa: BLE001 - 资料刷新失败不影响同步
                     print(f"[User] 启动刷新云端资料失败: {type(exc).__name__}")
                 manager = get_player_manager()
-                if not manager.wait_startup():
+                # 旧版本升级上来时没有「已上传」标记：本地已有成就/时长/快照
+                # 就补一次完整同步，否则这些字段永远留在本地。
+                pending_upload = cloud_sync_pending()
+                if not manager.wait_startup() and not pending_upload:
                     print("[User] 初始化未发现本地数据变化，不进行上传")
                     return
-                print("[User] 启动器初始化检测到启动变化，开始统一上传")
+                if pending_upload:
+                    print("[User] 首次升级：本地已有数据但尚未上传，开始统一上传")
+                else:
+                    print("[User] 启动器初始化检测到启动变化，开始统一上传")
                 result = sync_user(self.core.settings_manager)
-                if not result.get("ok"):
+                if result.get("ok"):
+                    mark_cloud_synced()
+                else:
                     print(f"[User] 启动同步未完成: {result.get('error', '云端不可用')}")
             except Exception as exc:
                 print(f"[User] 启动同步失败: {type(exc).__name__}: {exc}")
