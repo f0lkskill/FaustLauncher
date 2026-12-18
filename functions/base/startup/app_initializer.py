@@ -314,6 +314,14 @@ def launch_app():
         except OSError:
             pass
 
+    # 本地没有登录态文件时，先用 Steam 脱敏身份找回旧账号，避免复制启动器
+    # 到别的机器后直接注册一个新空号。
+    try:
+        from functions.base.player_core.user_system import ensure_local_identity
+        ensure_local_identity()
+    except Exception as exc:  # noqa: BLE001 - 找回失败不影响正常启动
+        print(f"[User] Steam 身份找回失败(忽略): {type(exc).__name__}: {exc}")
+
     # Steam 启动项核对放在这里：update 窗口 / mod loader 进度窗口 / --launcher-mode
     # 都已经 return 了，剩下的是「用户真的打开了启动器」这条路径。
     _start_steam_binding_reconcile()

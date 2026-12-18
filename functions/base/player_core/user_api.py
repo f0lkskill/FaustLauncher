@@ -133,6 +133,8 @@ def mask_uid(uid) -> str:
 _PATH_LABELS = {
     "register": "注册",
     "login": "登录",
+    "login_steam": "Steam 身份找回账号",
+    "me_steam": "绑定 Steam 身份",
     "logout": "退出",
     "me": "读取用户信息",
     "me_skins": "上报皮肤信息",
@@ -521,18 +523,31 @@ def check_avatar_update(url: str):
             return got["data"], got["mime"]
     return load_avatar_local(target)
 
-def register(uid: str, user_name: str | None = None, skins=None) -> dict:
-    """注册相关操作。"""
+def register(uid: str, user_name: str | None = None, skins=None,
+             steam_id: str | None = None) -> dict:
+    """注册相关操作；带上脱敏 Steam 身份供服务器建立绑定。"""
     payload: dict = {"id": str(uid or "").strip()}
     if user_name:
         payload["user_name"] = str(user_name).strip()
     if skins is not None:
         payload["skins"] = [str(s) for s in (skins or [])]
+    if steam_id:
+        payload["steam_id"] = str(steam_id).strip()
     return _request("POST", api_path("register"), payload, keep_cookies=True)
 
 def login(uid: str) -> dict:
     """login相关处理。"""
     return _request("POST", api_path("login"), {"id": str(uid or "").strip()}, keep_cookies=True)
+
+def login_steam(steam_id: str) -> dict:
+    """用脱敏 Steam 身份找回账号；服务器找不到时返回 ``found=False``。"""
+    return _request("POST", api_path("login_steam"),
+                    {"steam_id": str(steam_id or "").strip()}, keep_cookies=True)
+
+def push_steam_id(steam_id: str) -> dict:
+    """上报脱敏 Steam 身份（服务器只在账号尚未绑定时写入）。"""
+    return _request("POST", api_path("me_steam"),
+                    {"steam_id": str(steam_id or "").strip()})
 
 def logout() -> dict:
     """logout相关处理。"""

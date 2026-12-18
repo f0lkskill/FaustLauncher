@@ -279,6 +279,59 @@ def save_user(data: dict) -> bool:
         return False
 
 
+def _masked_steam_id() -> str:
+    """本机 Steam 账号的脱敏身份；Steam 未登录或读取失败时返回空串。"""
+    try:
+        from functions.base.player_core.steam_profile import masked_local_steam_id
+        return masked_local_steam_id()
+    except Exception:
+        return ""
+
+
+def ensure_local_identity() -> str:
+    """本地没有登录态文件时，先用 Steam 脱敏身份找回旧账号。
+
+    只在 ``user/settings.json`` 不存在时静默执行：向服务器查询该 Steam
+    身份是否已经绑定过账号，查到就把账号写回本地登录态，避免把启动器
+    复制到别的机器后反复注册新空号；查不到（或没登录 Steam）时什么都不
+    做，后续仍走原来的注册流程。
+
+    Returns:
+        str: 找回的用户 ID；没有找回时返回空串。
+    """
+    try:
+        if os.path.isfile(user_file()):
+            return ""
+    except Exception:
+        return ""
+    masked = _masked_steam_id()
+    if not masked:
+        return ""
+    try:
+        result = user_api.login_steam(masked)
+    except Exception as exc:  # noqa: BLE001 - 找回失败不影响正常启动
+        print(f"[User] Steam 身份查询失败，按新账号处理: {exc}")
+        return ""
+    data = result.get("data") if result.get("ok") else None
+    if not isinstance(data, dict) or not data.get("found"):
+        print("[User] 未找到该 Steam 身份绑定的旧账号，准备注册新账号")
+        return ""
+    uid = str(data.get("id") or "").strip()
+    if not uid:
+        return ""
+    with _USER_LOCK:
+        if os.path.isfile(user_file()):
+            return ""      # 并发下别处已有登录态，绝不覆盖
+        local = _new_user(uid)
+        local["unlocked_skins"] = [
+            str(s) for s in (data.get("skins") or []) if str(s).strip()]
+        if not save_user(local):
+            return ""
+        _remember_server_profile(uid, data)
+    print(f"[User] 已通过 Steam 身份找回旧账号: {uid}")
+    return uid
+
+
 def _apply_user_name(settings_manager, name: str) -> str:
     """把云端昵称写回设置项，供主页问候语和设置页共用。"""
     name = str(name or "").strip()
@@ -324,7 +377,12 @@ def _server_identity(uid: str, defaults: dict | None = None):
         if remote_id == uid:
             return result["data"], None
 
-    reg = user_api.register(uid, **dict(defaults or {}))
+    payload = dict(defaults or {})
+    steam_id = _masked_steam_id()
+    if steam_id:
+        # 注册时把脱敏 Steam 身份一起登记，服务器据此建立「Steam → 账号」绑定。
+        payload.setdefault("steam_id", steam_id)
+    reg = user_api.register(uid, **payload)
     if reg.get("ok"):
         return reg["data"], None
     if reg.get("offline"):
@@ -576,12 +634,26 @@ def sync_user(settings_manager=None) -> dict:
                 "user": local,
                 "error": message,
             }
+        # 服务器可能按 Steam 身份找回了旧账号：本地身份跟随切换。
+        remote_id = str(data.get("id") or "").strip()
+        if remote_id and remote_id != uid:
+            print(f"[User] 云端身份与本地不同，切换到: {remote_id}")
+            uid = remote_id
+            local["user_id"] = uid
 
         # 2. 合并皮肤；仅当合并结果与云端不同时写回。
         remote_skins = [str(s).strip() for s in (data.get("skins") or [])
                         if str(s).strip()]
         merged = _merge_skins(local_skins, remote_skins)
         _remember_server_profile(uid, data)
+
+        # 2.5 上报脱敏 Steam 身份：服务器只在尚未绑定时写入，不覆盖已有绑定。
+        try:
+            steam_id = _masked_steam_id()
+            if steam_id:
+                user_api.push_steam_id(steam_id)
+        except Exception as exc:  # noqa: BLE001 - 失败不影响后续同步
+            print(f"[User] Steam 身份上报失败，已跳过: {exc}")
 
         pushed, push_error = True, ""
         if sorted(merged) != sorted(remote_skins):
@@ -655,6 +727,12 @@ def push_skins(settings_manager=None) -> dict:
                 "user": local,
                 "error": message,
             }
+
+        remote_id = str(data.get("id") or "").strip()
+        if remote_id and remote_id != uid:
+            # 服务器按 Steam 身份找回了旧账号：本地身份跟随切换。
+            uid = remote_id
+            local["user_id"] = uid
 
         remote = [str(s).strip() for s in (data.get("skins") or [])
                   if str(s).strip()]
