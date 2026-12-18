@@ -480,8 +480,10 @@ function renderPlayerOverview() {
     ['主线进度', storyText, false],
     ['游戏时长', ovFormatDuration(p.steam_seconds), false],
     ['数据更新', ovFormatDateTime(data.game_updated_at || data.captured_at), false],
+    ['上次合成模块', data.modules_crafted_at
+      ? ovFormatDateTime(data.modules_crafted_at) : '未知', false],
   ];
-  html += '<section class="ov-section">' +
+  html += '<section class="ov-section ov-info-section">' +
     '<div class="ov-info-grid">';
   infoRows.forEach(row => {
     const value = row[2]
@@ -538,7 +540,7 @@ function renderPlayerWarehouse() {
   items.forEach(item => {
     const label = esc(item.name) + '，持有 ' + esc(ovFormatNumber(item.count));
     html += '<button class="ov-item" type="button" data-item-id="' + esc(item.id) +
-      '" title="' + esc(item.name) + '" aria-label="' + label + '">' +
+      '" aria-label="' + label + '">' +
       ovItemHexSvg() +
       '<span class="ov-item-icon-wrap"><img class="ov-item-icon" src="' +
         esc(item.icon) + '" alt=""></span>' +

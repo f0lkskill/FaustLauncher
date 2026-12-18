@@ -2947,8 +2947,10 @@ body.user-page-active.animating .res-card {
 /* ---------- 总览: 统计卡 / 资源 / 道具 / 进度 ---------- */
 .player-overview {
   display: flex; flex-direction: column; gap: 16px;
+  min-height: 100%; box-sizing: border-box;
   padding: 14px 10px 10px;
 }
+.ov-info-section { margin-top: auto; }
 .ov-stats { display: grid; grid-template-columns: repeat(4, minmax(0, 1fr)); gap: 10px; }
 .ov-stat {
   position: relative; overflow: hidden; min-width: 0; min-height: 112px;
@@ -3147,7 +3149,7 @@ body.user-page-active.animating .res-card {
   transition: stroke .18s ease;
 }
 .ov-item-icon-wrap {
-  position: relative; z-index: 1; width: 52%; height: 50%;
+  position: relative; z-index: 1; width: 68%; height: 64%;
   display: flex; align-items: center; justify-content: center;
   pointer-events: none;
 }
@@ -3189,7 +3191,7 @@ body.user-page-active.animating .res-card {
 }
 .ov-item-modal-shape { position: absolute; inset: 0; width: 100%; height: 100%; }
 .ov-item-modal-badge img {
-  position: relative; z-index: 1; max-width: 58%; max-height: 56%;
+  position: relative; z-index: 1; max-width: 64%; max-height: 60%;
   object-fit: contain;
   filter: drop-shadow(0 3px 4px rgba(0, 0, 0, .45));
 }
