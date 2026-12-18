@@ -104,14 +104,15 @@ def main():
     assert parsed.story_cleared_nodes == 1 and parsed.story_total_nodes == 2
     assert parsed.stamina_recover_at == "2026-12-17T00:00:00Z"
     assert parsed.mail_count == 2
-    assert parsed.modules_crafted_at is None
-    # 模块数量增加时记录本次同步时间；数量不变或减少不会覆盖该记录。
+    assert parsed.profile.game_launches == 0
+    # 模块数量变化不再生成旧合成时间字段，启动次数由启动器本地字段统一维护。
     crafted = parse_full_response(
         parsed, {"updated": dict(payload, itemList=[
             {"item_id": 2, "num": 3}, {"item_id": 11, "num": 9}])})
-    assert crafted.modules_crafted_at == crafted.game_updated_at
+    assert not hasattr(crafted, "modules_crafted_at")
+    assert crafted.profile.game_launches == 0
     unchanged = parse_full_response(crafted, {"updated": payload})
-    assert unchanged.modules_crafted_at == crafted.modules_crafted_at
+    assert unchanged.profile.game_launches == 0
     # 邮件字段缺失时保留上次数量；空列表表示已确认没有未领取邮件。
     kept_mail = parse_full_response(
         parsed, {"updated": {k: v for k, v in payload.items() if k != "mailList"}})
@@ -122,7 +123,8 @@ def main():
     assert resources["lunacy"] == 3 and resources["modules"] == 4
     assert parsed.summary() == {
         "level": 5, "exp": 1234, "game_updated_at": parsed.game_updated_at,
-        "achievements": 1, "steam_seconds": 60, "steam_accounts": 1,
+        "achievements": 1, "game_launches": 0,
+        "steam_seconds": 60, "steam_accounts": 1,
         "identities": 2, "egos": 2, "stamina": 12, "lunacy": 3, "modules": 4}
 
     # 空持有列表是已确认的空，不等于未知。
@@ -156,9 +158,10 @@ def main():
     legacy["profile"].pop("game_uid")
     legacy["profile"].pop("exp")
     legacy["profile"].pop("friend_code")
+    legacy["profile"].pop("game_launches")
     legacy.pop("current_story_node")
     legacy.pop("stamina_recover_at")
-    legacy.pop("modules_crafted_at")
+    legacy.pop("modules_crafted_at", None)
     db = sqlite3.connect(":memory:")
     db.execute("CREATE TABLE profiles (account TEXT PRIMARY KEY, payload TEXT NOT NULL)")
     db.execute("INSERT INTO profiles VALUES (?, ?)",
@@ -166,8 +169,8 @@ def main():
     loaded = _cache(db, "k")
     assert loaded.profile.level is None and loaded.profile.game_uid is None
     assert loaded.profile.friend_code is None
+    assert loaded.profile.game_launches == 0
     assert loaded.identities is None and loaded.current_story_node is None
-    assert loaded.modules_crafted_at is None
 
     # 启动器账号与游戏 UID 一对一绑定校验。
     from functions.base.player_core.user_player import (
@@ -195,10 +198,15 @@ def main():
         addon_host.game_running = saved_running
 
     # PlayerManager 接入模拟提供器：首次绑定、冲突保留旧快照、失败保留旧值。
+    import copy
+    import os
     import tempfile
+    import time
+    from functions.base.player_core import user_api
     from functions.base.player_core import user_player as up
     saved = (up.get_settings_manager, up.steam_playtime.read_playtime,
-             up.user_system.load_user, up.user_system.user_dir)
+             up.user_system.load_user, up.user_system.save_user,
+             up.user_system.user_dir)
 
     class _Settings:
         def get_setting(self, key):
@@ -219,11 +227,24 @@ def main():
                 ]}
 
     with tempfile.TemporaryDirectory() as tmp:
+        log_dir = os.path.join(tmp, "logs")
+        os.makedirs(log_dir, exist_ok=True)
+        old_log_env = os.environ.get("LIMBUS_LOG_DIR")
+        os.environ["LIMBUS_LOG_DIR"] = log_dir
+        state = {"user": up.user_system._new_user("FL-TEST")}
+        state["user"]["completed_achievements"]["value"] = ["ach"]
+
+        def _load_user():
+            return copy.deepcopy(state["user"])
+
+        def _save_user(data):
+            state["user"] = copy.deepcopy(data)
+            return True
+
         up.get_settings_manager = lambda: _Settings()
         up.steam_playtime.read_playtime = lambda: {"ok": False, "error": "offline"}
-        up.user_system.load_user = lambda: {
-            "user_id": {"value": "FL-TEST"},
-            "completed_achievements": {"value": ["ach"]}}
+        up.user_system.load_user = _load_user
+        up.user_system.save_user = _save_user
         up.user_system.user_dir = lambda: tmp
         try:
             calls = []
@@ -367,12 +388,141 @@ def main():
                 assert cached_running.profile.level == 9
                 locked.trigger("game_exit").result(timeout=5)
                 assert calls[-1] == "game_exit"
+
+                # 初始化检查本地日志：空日志只建立基准，不触发启动变化。
+                before = len(calls)
+                m11 = new_manager()
+                baseline = m11.trigger("startup").result(timeout=5)
+                assert len(calls) == before and baseline.profile.level == 9
+                assert m11.wait_startup() is False
+                assert up.user_system.game_launches() == 0
+
+                # 模拟启动器关闭期间游戏自行启动两次：日志活动时间晚于标记。
+                old_mark = time.time() - 100
+                state["user"]["launch_log_mark"]["value"] = old_mark
+                for idx, name in enumerate(("Player-prev.log", "Player.log")):
+                    log_path = os.path.join(log_dir, name)
+                    with open(log_path, "w", encoding="utf-8") as fh:
+                        fh.write("session\n")
+                    stamp = time.time() - 50 + idx * 5
+                    os.utime(log_path, (stamp, stamp))
+                current.update(uid=77, level=10)
+                before = len(calls)
+                m12 = new_manager()
+                offline = m12.trigger("startup").result(timeout=5)
+                assert len(calls) == before + 1 and calls[-1] == "startup"
+                assert offline.profile.level == 10
+                assert offline.profile.game_launches == 2
+                assert m12.wait_startup() is True
+                assert up.user_system.game_launches() == 2
+                assert up.user_system.launches_upload_pending() is True
+
+                # 无新增启动但仍有待上传记录：初始化只触发上传标记，不重取资料。
+                before = len(calls)
+                m13 = new_manager()
+                m13.trigger("startup").result(timeout=5)
+                assert len(calls) == before
+                assert m13.wait_startup() is True
+                up.user_system.mark_launches_uploaded(2)
+                assert up.user_system.launches_upload_pending() is False
+                before = len(calls)
+                m14 = new_manager()
+                m14.trigger("startup").result(timeout=5)
+                assert len(calls) == before
+                assert m14.wait_startup() is False
+
+                # 启动器运行期间游戏启动再退出：退出时记录一次并刷新资料。
+                log_path = os.path.join(log_dir, "Player.log")
+                with open(log_path, "a", encoding="utf-8") as fh:
+                    fh.write("another session\n")
+                # Windows 上创建时间也会计入活动时间，用晚于标记的修改时间模拟新会话。
+                stamp = time.time() + 2
+                os.utime(log_path, (stamp, stamp))
+                current.update(uid=77, level=11)
+                m14.trigger("game_start").result(timeout=5)
+                exited = m14.trigger("game_exit").result(timeout=5)
+                assert calls[-1] == "game_exit"
+                assert exited.profile.level == 11
+                assert exited.profile.game_launches == 3
+                assert up.user_system.launches_upload_pending() is True
+                # 旧计数上传不能清掉更新后的 pending。
+                up.user_system.mark_launches_uploaded(2)
+                assert up.user_system.launches_upload_pending() is True
+                up.user_system.mark_launches_uploaded(3)
+                assert up.user_system.launches_upload_pending() is False
+
+                # 游玩时长上报携带启动次数，失败不清 pending。
+                captured = {}
+                old_request = user_api._request
+                try:
+                    def fake_request(method, path, payload=None, **kwargs):
+                        captured["method"] = method
+                        captured["path"] = path
+                        captured["payload"] = payload
+                        return {"ok": True, "data": {}}
+                    user_api._request = fake_request
+                    res = user_api.report_playtime(3600, overwrite=True,
+                                                   game_launches=3)
+                    assert res.get("ok") and captured["payload"] == {
+                        "playtime": 3600, "game_launches": 3}
+                    user_api.report_playtime(60, overwrite=False,
+                                             game_launches=3)
+                    assert captured["payload"] == {"add": 60, "game_launches": 3}
+                finally:
+                    user_api._request = old_request
+
+                # 成功上报启动次数后清除待上传标记；失败时保留以便下次重试。
+                state["user"]["launch_upload_pending"]["value"] = True
+                old_report = user_api.report_playtime
+                old_playtime = up.steam_playtime.read_playtime
+                reported = []
+                try:
+                    up.steam_playtime.read_playtime = lambda: {
+                        "ok": True, "seconds": 120, "hours": 0, "minutes": 2}
+                    user_api.report_playtime = lambda seconds, overwrite=True, game_launches=None: (
+                        reported.append((seconds, overwrite, game_launches)) or
+                        {"ok": True, "data": {}})
+                    synced = up.user_system.sync_playtime(overwrite=True)
+                    assert synced.get("ok") is True
+                    assert reported == [(120, True, 3)]
+                    assert up.user_system.launches_upload_pending() is False
+                    state["user"]["launch_upload_pending"]["value"] = True
+                    user_api.report_playtime = lambda *args, **kwargs: {
+                        "ok": False, "error": "offline"}
+                    failed = up.user_system.sync_playtime(overwrite=True)
+                    assert failed.get("ok") is False
+                    assert up.user_system.launches_upload_pending() is True
+                finally:
+                    user_api.report_playtime = old_report
+                    up.steam_playtime.read_playtime = old_playtime
             finally:
                 for manager in managers:
                     manager._pool.shutdown(wait=True)
         finally:
             (up.get_settings_manager, up.steam_playtime.read_playtime,
-             up.user_system.load_user, up.user_system.user_dir) = saved
+             up.user_system.load_user, up.user_system.save_user,
+             up.user_system.user_dir) = saved
+            if old_log_env is None:
+                os.environ.pop("LIMBUS_LOG_DIR", None)
+            else:
+                os.environ["LIMBUS_LOG_DIR"] = old_log_env
+
+    # 日志启动统计：无标记只建立基准，之后按晚于标记的活动时间计数。
+    from functions.base.game import game_log
+    with tempfile.TemporaryDirectory() as log_tmp:
+        assert game_log.launches_since_mark(0, log_tmp) == (0, None)
+        base = time.time() + 1000
+        player_log = Path(log_tmp) / "Player.log"
+        player_log.write_text("x", encoding="utf-8")
+        os.utime(player_log, (base, base))
+        assert game_log.launches_since_mark(0, log_tmp) == (0, base)
+        assert game_log.launches_since_mark(base, log_tmp) == (0, base)
+        prev_log = Path(log_tmp) / "Player-prev.log"
+        prev_log.write_text("y", encoding="utf-8")
+        os.utime(prev_log, (base + 10, base + 10))
+        assert game_log.launches_since_mark(base - 5, log_tmp) == (2, base + 10)
+        assert game_log.launches_since_mark(base + 5, log_tmp) == (1, base + 10)
+        assert len(game_log.log_sessions(log_tmp)) == 2
 
     # 协议材料在进程内复用，避免每次刷新重复拉取；拉取失败时沿用上次材料。
     from functions.base.player_core import official_login

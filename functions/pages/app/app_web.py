@@ -1688,15 +1688,21 @@ class AppApi:
         threading.Thread(target=_sync_active, name="faust-skin-sync", daemon=True).start()
 
     def _start_user_sync(self):
-        """内部启动用户（同步）。"""
+        """后台等待初始化日志检查完成；仅在检测到启动变化时统一上传。"""
         if self._user_sync_started:
             return
         self._user_sync_started = True
-        print("[User] 启动后台同步")
+
         def worker():
             """工作线程相关处理。"""
             try:
-                from functions.base.player_core.user_system import sync_user
+                from functions.base.player_core.user_system import (
+                    get_player_manager, sync_user)
+                manager = get_player_manager()
+                if not manager.wait_startup():
+                    print("[User] 启动器初始化未发现启动变化，跳过启动上传")
+                    return
+                print("[User] 启动器初始化检测到启动变化，开始统一上传")
                 result = sync_user(self.core.settings_manager)
                 if not result.get("ok"):
                     print(f"[User] 启动同步未完成: {result.get('error', '云端不可用')}")

@@ -127,6 +127,37 @@ def game_launched_since(stamp, game_dir: str | None = None) -> bool:
     return activity["activity_at"] > reference
 
 
+def log_sessions(game_dir: str | None = None) -> list[dict]:
+    """列出当前留存的日志文件（Player.log / Player-prev.log）活动记录。"""
+    root = game_dir or game_user_dir()
+    sessions = []
+    for name in LOG_NAMES:
+        info = log_file_info(os.path.join(root, name))
+        if info is not None and info.get("activity_at") is not None:
+            info = dict(info)
+            info["name"] = name
+            sessions.append(info)
+    return sessions
+
+
+def launches_since_mark(mark, game_dir: str | None = None):
+    """按日志文件活动时间估算晚于标记的游戏启动次数。
+
+    Unity 每次启动会覆盖 Player.log，上一次运行留在 Player-prev.log，
+    因此每个日志文件至多代表一次会话。返回 ``(新增次数, 最新活动时间)``；
+    没有标记时只返回最新活动时间用于建立基准，不把历史日志算作新启动。
+    """
+    sessions = log_sessions(game_dir)
+    if not sessions:
+        return 0, None
+    latest = max(float(item["activity_at"]) for item in sessions)
+    reference = parse_timestamp(mark)
+    if reference is None or reference <= 0:
+        return 0, latest
+    added = sum(1 for item in sessions if float(item["activity_at"]) > reference)
+    return added, max(latest, reference)
+
+
 class LogReader:
     """带重试的日志尾部读取器：只返回完整行，并保留未换行的尾部。"""
 

@@ -160,6 +160,12 @@ def _new_user(user_id: str | None = None) -> dict:
         "unlocked_skins": _setting("已解锁皮肤", "list", [], [], "已解锁的皮肤 ID 列表。"),
         "completed_achievements": _setting("已完成成就", "list", [], [],
                                            "已完成的成就 ID 列表 (成就页据此判定完成)。"),
+        "game_launches": _setting("游戏启动次数", "int", 0, 0,
+                                  "启动器记录的游戏启动次数。"),
+        "launch_log_mark": _setting("游戏日志启动标记", "float", 0.0, 0.0,
+                                    "上次分析游戏日志时记录的最新活动时间。"),
+        "launch_upload_pending": _setting("启动次数待上传", "bool", False, False,
+                                          "新的启动记录尚未上传到云端。"),
         "server_profile": _setting("服务端资料", "dict", {}, {},
                                    "服务端返回的完整用户资料快照 (原样镜像, 不挑选字段)。"),
     }
@@ -254,9 +260,21 @@ def _normalize(data: dict) -> dict:
     profile = _value(data, "server_profile", {})
     if not isinstance(profile, dict):
         profile = {}
+    try:
+        launches = max(0, int(_value(data, "game_launches", 0) or 0))
+    except (TypeError, ValueError):
+        launches = 0
+    try:
+        mark = max(0.0, float(_value(data, "launch_log_mark", 0.0) or 0.0))
+    except (TypeError, ValueError):
+        mark = 0.0
+    pending = bool(_value(data, "launch_upload_pending", False))
     normalized = _new_user(uid)
     normalized["unlocked_skins"]["value"] = skins
     normalized["completed_achievements"]["value"] = done
+    normalized["game_launches"]["value"] = launches
+    normalized["launch_log_mark"]["value"] = mark
+    normalized["launch_upload_pending"]["value"] = pending
     normalized["server_profile"]["value"] = profile
     return normalized
 
@@ -436,12 +454,17 @@ def sync_playtime(overwrite: bool = True) -> dict:
     if not info.get("ok"):
         print(f"[User] 游玩时长未上报: {info.get('error') or '读取失败'}")
         return {"ok": False, "skipped": True, "error": str(info.get("error") or "")}
-    result = user_api.report_playtime(int(info["seconds"]), overwrite=overwrite)
+    launches = game_launches()
+    result = user_api.report_playtime(int(info["seconds"]), overwrite=overwrite,
+                                      game_launches=launches)
     ok = bool(result.get("ok"))
+    if ok:
+        mark_launches_uploaded(launches)
     print("[User] 游玩时长已同步" if ok else
           f"[User] 游玩时长同步失败: {result.get('error') or '云端无响应'}")
     return {"ok": ok, "seconds": int(info["seconds"]), "hours": info["hours"],
-            "minutes": int(info["minutes"]), "error": str(result.get("error") or "")}
+            "minutes": int(info["minutes"]), "game_launches": launches,
+            "error": str(result.get("error") or "")}
 
 def sync_user(settings_manager=None) -> dict:
     """同步用户。"""
@@ -669,6 +692,81 @@ def completed_achievements() -> list[str]:
     """completedachievements相关处理。"""
     done = _value(load_user(), "completed_achievements", [])
     return [str(x) for x in done] if isinstance(done, list) else []
+
+
+def _game_launches_in(data: dict) -> int:
+    """从用户数据字典安全读取累计启动次数。"""
+    try:
+        return max(0, int(_value(data, "game_launches", 0) or 0))
+    except (AttributeError, TypeError, ValueError):
+        return 0
+
+
+def game_launches() -> int:
+    """读取启动器记录的累计游戏启动次数。"""
+    return _game_launches_in(load_user())
+
+
+def launches_upload_pending() -> bool:
+    """是否存在尚未上传到云端的启动记录。"""
+    data = load_user()
+    return bool(_value(data, "launch_upload_pending", False)) if isinstance(data, dict) else False
+
+
+def _ensure_launch_fields(data: dict) -> dict:
+    """确保用户数据字典带有启动次数相关字段（兼容旧数据/精简测试桩）。"""
+    if not isinstance(data, dict):
+        data = {}
+    if not isinstance(data.get("game_launches"), dict):
+        data["game_launches"] = _setting("游戏启动次数", "int", 0, 0,
+                                         "启动器记录的游戏启动次数。")
+    if not isinstance(data.get("launch_log_mark"), dict):
+        data["launch_log_mark"] = _setting("游戏日志启动标记", "float", 0.0, 0.0,
+                                           "上次分析游戏日志时记录的最新活动时间。")
+    if not isinstance(data.get("launch_upload_pending"), dict):
+        data["launch_upload_pending"] = _setting("启动次数待上传", "bool", False, False,
+                                                 "新的启动记录尚未上传到云端。")
+    return data
+
+
+def record_game_launches_from_logs(game_dir: str | None = None) -> dict:
+    """从本地游戏日志分析新增启动次数并写入统一玩家数据。
+
+    首次没有任何日志标记时只建立基准，不把历史日志算作新启动；之后
+    Player.log / Player-prev.log 中活动时间晚于基准的会话都会计数。
+    """
+    from functions.base.game.game_log import launches_since_mark
+    with _USER_LOCK:
+        data = _ensure_launch_fields(load_user())
+        mark = _value(data, "launch_log_mark", 0.0)
+        added, latest = launches_since_mark(mark, game_dir)
+        count = _game_launches_in(data)
+        # 没有日志时也写入当前时间作为后续启动的基准。
+        target_mark = latest if latest is not None else max(time.time(), float(mark or 0))
+        changed = False
+        if added > 0:
+            count += int(added)
+            data["game_launches"]["value"] = count
+            data["launch_upload_pending"]["value"] = True
+            changed = True
+        if target_mark != mark:
+            data["launch_log_mark"]["value"] = target_mark
+            changed = True
+        if changed:
+            save_user(data)
+        return {"added": int(added), "count": count, "mark": target_mark}
+
+
+def mark_launches_uploaded(uploaded_count: int | None = None) -> None:
+    """云端成功接收启动次数后清除待上传标记。"""
+    with _USER_LOCK:
+        data = _ensure_launch_fields(load_user())
+        current = _game_launches_in(data)
+        if uploaded_count is not None and int(uploaded_count) < current:
+            return
+        if _value(data, "launch_upload_pending", False):
+            data["launch_upload_pending"]["value"] = False
+            save_user(data)
 
 
 def get_player_manager():

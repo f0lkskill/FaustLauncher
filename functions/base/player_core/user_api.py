@@ -555,13 +555,18 @@ def report_download(name: str, kind: str) -> dict:
                     {"name": str(name or "").strip(), "type": str(kind or "").strip()},
                     note="资源下载")
 
-def report_playtime(seconds: int, overwrite: bool = True) -> dict:
-    """上报playtime。"""
+def report_playtime(seconds: int, overwrite: bool = True, game_launches=None) -> dict:
+    """上报playtime，并附带启动器记录的启动次数供服务端分析。"""
     try:
         value = max(0, int(seconds))
     except (TypeError, ValueError):
         value = 0
     payload = {"playtime": value} if overwrite else {"add": value}
+    if game_launches is not None:
+        try:
+            payload["game_launches"] = max(0, int(game_launches))
+        except (TypeError, ValueError):
+            pass
     return _request("POST", api_path("me_playtime"), payload,
                     note=f"{'覆盖' if overwrite else '累加'} {value} 秒")
 

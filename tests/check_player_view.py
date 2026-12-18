@@ -23,7 +23,8 @@ def main():
 
     snapshot = PlayerSnapshot(
         PlayerProfile("tester", ("a", "b"), 7200, 1,
-                      level=12, game_uid=99, exp=345, friend_code="FRIEND01"),
+                      level=12, game_uid=99, exp=345, friend_code="FRIEND01",
+                      game_launches=42),
         "2026-12-17T00:00:00+00:00",
         identities=(1, 2, 3),
         egos=(4, 5),
@@ -58,6 +59,7 @@ def main():
     assert data["profile"]["game_uid"] == 99
     assert data["profile"]["friend_code"] == "FRIEND01"
     assert data["profile"]["achievements"] == 2
+    assert data["profile"]["game_launches"] == 42
     assert data["identities"] == 3 and data["egos"] == 2
     # 云端恢复时间 02:00，基准 11，到 02:25 恢复 5 点，上限按 Lv.12 插值为 88。
     assert data["core_resources"] == [
@@ -75,7 +77,7 @@ def main():
     assert items[201] == {"id": 201, "name": "纺锤", "count": 9,
                           "desc": "可兑换物品", "flavor": "背景故事"}
     assert items[999]["name"] == "物品 #999"
-    assert data["modules_crafted_at"] is None
+    # 旧字段已移除，启动次数统一由 profile.game_launches 提供。
     # 已达上限时不继续增加；基准 02:05 对齐最近一次恢复点。
     at_ticks = format_player_overview(
         snapshot, enabled=True, now=datetime(2026, 12, 17, 2, 12,
@@ -100,12 +102,12 @@ def main():
     old = format_player_overview(legacy, enabled=True)
     assert old["available"] and not old["has_game_data"]
     assert old["profile"]["friend_code"] is None
+    assert old["profile"]["game_launches"] == 0
     assert old["mail_count"] is None
     assert old["core_resources"] == [] and old["items"] == []
     assert old["identities"] is None and old["egos"] is None
     assert old["story_progress"] is None
     assert old["stamina_as_of"] is None and old["stamina_max"] is None
-    assert old["modules_crafted_at"] is None
 
     # 已确认的空集合应保留为 0，不能退化成未知。
     zero = PlayerSnapshot(PlayerProfile("new", (), None, 0), "t0",

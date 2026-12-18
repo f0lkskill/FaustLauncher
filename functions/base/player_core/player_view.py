@@ -293,7 +293,7 @@ def find_item_icon(art_dir, item_id, url_prefix=_ITEM_ICON_URL_PREFIX):
 
 
 def attach_item_icons(data, art_dir, url_prefix=_ITEM_ICON_URL_PREFIX):
-    """为仓库物品附加图片路径，并隐藏没有对应图片的物品。"""
+    """为背包物品附加图片路径，并隐藏没有对应图片的物品。"""
     if not isinstance(data, dict) or not isinstance(data.get("items"), list):
         return data
     items = []
@@ -395,6 +395,7 @@ def format_player_overview(snapshot, *, enabled=True, item_names=None,
             "friend_code": getattr(profile, "friend_code", None),
             "steam_seconds": profile.steam_seconds,
             "achievements": len(profile.achievements),
+            "game_launches": profile.game_launches,
         },
         "identities": None if snapshot.identities is None else len(snapshot.identities),
         "egos": None if snapshot.egos is None else len(snapshot.egos),
@@ -409,7 +410,6 @@ def format_player_overview(snapshot, *, enabled=True, item_names=None,
         "stamina_as_of": stamina_as_of,
         "stamina_max": stamina_max,
         "mail_count": snapshot.mail_count,
-        "modules_crafted_at": snapshot.modules_crafted_at,
         "captured_at": snapshot.captured_at,
         "game_updated_at": snapshot.game_updated_at,
     }

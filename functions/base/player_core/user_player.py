@@ -27,6 +27,8 @@ class PlayerProfile:
     game_uid: int | None = None
     exp: int | None = None
     friend_code: str | None = None
+    # 启动器按游戏日志累计的启动次数，与成就一样保存在本地玩家资料中。
+    game_launches: int = 0
 
 
 @dataclass(frozen=True)
@@ -46,8 +48,6 @@ class PlayerSnapshot:
     story_total_nodes: int | None = None
     # 邮箱中尚未领取的邮件数量；None 表示未知。
     mail_count: int | None = None
-    # 最近一次观察到脑啡肽模块数量增加的同步时间（官方接口不含合成时间）。
-    modules_crafted_at: str | None = None
 
     def summary(self):
         resources = dict(self.resources) if self.resources is not None else {}
@@ -56,6 +56,7 @@ class PlayerSnapshot:
             "exp": self.profile.exp,
             "game_updated_at": self.game_updated_at,
             "achievements": len(self.profile.achievements),
+            "game_launches": self.profile.game_launches,
             "steam_seconds": self.profile.steam_seconds,
             "steam_accounts": self.profile.steam_accounts,
             "identities": None if self.identities is None else len(self.identities),
@@ -83,8 +84,11 @@ def _cache(db, key):
         return None
     try:
         data = json.loads(row[0])
-        profile = data["profile"]
-        profile["achievements"] = tuple(profile["achievements"])
+        data = {k: v for k, v in data.items()
+                if k in PlayerSnapshot.__dataclass_fields__}
+        profile = {k: v for k, v in data["profile"].items()
+                   if k in PlayerProfile.__dataclass_fields__}
+        profile["achievements"] = tuple(profile.get("achievements") or ())
         data["profile"] = PlayerProfile(**profile)
         for field in ("identities", "egos"):
             if data.get(field) is not None:
@@ -103,12 +107,17 @@ def _collect(user, previous):
     if seconds is None and previous:
         seconds = previous.profile.steam_seconds
     done = user_system._value(user, "completed_achievements", [])
+    try:
+        launches = max(0, int(user_system._value(user, "game_launches", 0) or 0))
+    except (TypeError, ValueError):
+        launches = 0
     base = previous.profile if previous else PlayerProfile(
         "", (), None, 0)
     profile = replace(
         base,
         name=str(get_settings_manager().get_setting("user_name") or ""),
         achievements=tuple(map(str, done)) if isinstance(done, list) else (),
+        game_launches=launches,
         steam_seconds=seconds,
         steam_accounts=steam.get("accounts", 0),
     )
@@ -226,16 +235,6 @@ def parse_full_response(snapshot, response):
     mail_count = (len(mail_rows) if isinstance(mail_rows, list)
                   else snapshot.mail_count)
     now_iso = datetime.now(timezone.utc).isoformat()
-    modules = items.get(11, 0)
-    previous_modules = None
-    if snapshot.resources is not None:
-        try:
-            previous_modules = dict(snapshot.resources).get("modules")
-        except (TypeError, ValueError):
-            previous_modules = None
-    modules_crafted_at = snapshot.modules_crafted_at
-    if previous_modules is not None and modules > previous_modules:
-        modules_crafted_at = now_iso
     return replace(
         snapshot,
         profile=profile,
@@ -249,7 +248,6 @@ def parse_full_response(snapshot, response):
         story_cleared_nodes=story_cleared,
         story_total_nodes=story_total,
         mail_count=mail_count,
-        modules_crafted_at=modules_crafted_at,
     )
 
 
@@ -353,6 +351,8 @@ class PlayerManager:
         self._lock = threading.Lock()
         self._generation = 0
         self._snapshot = None
+        self._startup_task = None
+        self._startup_launch_changed = False
         self.reader = PlayerReader(self)
 
     def snapshot(self):
@@ -389,7 +389,22 @@ class PlayerManager:
         if not _enabled():
             print("[Player] 本地玩家数据已关闭")
             return None
-        return self._pool.submit(self._refresh, event, generation, cycle)
+        task = self._pool.submit(self._refresh, event, generation, cycle)
+        if event == "startup":
+            with self._lock:
+                self._startup_task = task
+        return task
+
+    def wait_startup(self, timeout=120):
+        """等待启动器初始化检查完成，返回是否检测到启动变化。"""
+        with self._lock:
+            task = self._startup_task
+        if task is not None:
+            try:
+                task.result(timeout=timeout)
+            except Exception as exc:  # noqa: BLE001
+                print(f"[Player] 等待初始化检查失败: {type(exc).__name__}")
+        return self.startup_launch_changed
 
     def force_refresh(self):
         """手动强制刷新一次；忽略待刷新标签与初始化开关，游戏运行中不取票。"""
@@ -430,11 +445,30 @@ class PlayerManager:
             print(f"[Player] 写入刷新标签失败: {type(exc).__name__}")
         return None
 
+    @property
+    def startup_launch_changed(self):
+        """启动器初始化时是否检测到新的启动变化（用于按需触发统一上传）。"""
+        return bool(self._startup_launch_changed)
+
+    def _record_launches(self, event):
+        try:
+            recorded = user_system.record_game_launches_from_logs()
+        except Exception as exc:  # noqa: BLE001
+            print(f"[Player] 记录游戏启动次数失败: {type(exc).__name__}")
+            return 0
+        added = int(recorded.get("added") or 0)
+        if added > 0:
+            print(f"[Player] {event}：记录游戏启动 +{added} 次"
+                  f"（累计 {recorded.get('count')} 次）")
+        return added
+
     def _refresh(self, event, generation, cycle):
         try:
             with self._lock:
                 if generation != self._generation or not _enabled():
                     return None
+            if event == "startup":
+                self._startup_launch_changed = False
             user = user_system.load_user()
             key = _account(user)
             path = Path(user_system.user_dir()) / "player.db"
@@ -448,22 +482,44 @@ class PlayerManager:
                 if event == "game_exit" and not dirty:
                     _set_dirty(db, key, True)
                     dirty = True
-                if event == "startup" and data is not None:
-                    # 启动器未运行时玩家自己开过游戏：日志时间晚于上次官方同步，
-                    # 说明快照可能已过期，按 dirty 处理并补取一次官方资料。
-                    stamp = data.game_updated_at or data.captured_at
-                    try:
-                        launched_offline = game_launched_since(stamp)
-                    except Exception:  # noqa: BLE001
-                        launched_offline = False
-                    if launched_offline:
+                running = self._game_running()
+                launch_added = 0
+                launched_offline = False
+                if event == "game_exit":
+                    # 游戏已退出，日志已写完：顺带把这次启动记入玩家字段。
+                    launch_added = self._record_launches("游戏退出")
+                if event == "startup":
+                    if data is not None:
+                        # 启动器未运行时玩家自己开过游戏：日志时间晚于上次官方同步，
+                        # 说明快照可能已过期，按 dirty 处理并补取一次官方资料。
+                        stamp = data.game_updated_at or data.captured_at
+                        try:
+                            launched_offline = game_launched_since(stamp)
+                        except Exception:  # noqa: BLE001
+                            launched_offline = False
+                    if not running:
+                        # 运行中的日志仍在写入，等退出时再统计，避免同一会话重复计数。
+                        launch_added = self._record_launches("启动器初始化")
+                    if launched_offline or launch_added > 0:
                         activity = latest_log_activity()
-                        print("[Player] 启动器初始化：检测到游戏日志晚于上次刷新"
-                              f"（{activity.get('path') or 'Player.log'}），标记待刷新")
+                        if data is not None:
+                            print("[Player] 启动器初始化：检测到新的游戏启动记录"
+                                  f"（{activity.get('path') or 'Player.log'}），"
+                                  "标记待刷新并触发统一上传")
                         _set_dirty(db, key, True)
                         dirty = True
-                    else:
+                    elif data is not None:
                         print("[Player] 启动器初始化：未发现启动器关闭期间的游戏启动记录")
+                    try:
+                        pending = user_system.launches_upload_pending()
+                    except Exception:  # noqa: BLE001
+                        pending = False
+                    self._startup_launch_changed = bool(launched_offline
+                                                        or launch_added > 0
+                                                        or pending)
+                if launch_added > 0:
+                    # 启动次数已落盘：重新读取用户数据，确保快照写入最新计数。
+                    user = user_system.load_user()
                 refresh_start = get_settings_manager().get_setting(
                     "refresh_player_on_start") is not False
                 if event in ("game_exit", "manual"):
@@ -507,11 +563,6 @@ class PlayerManager:
                         print("[Player] 全量资料无效，保留上次游戏数据")
                     else:
                         if _check_binding(db, key, candidate.profile.game_uid):
-                            if (candidate.modules_crafted_at
-                                    and candidate.modules_crafted_at
-                                    != data.modules_crafted_at):
-                                print("[Player] 检测到脑啡肽模块数量增加，"
-                                      "记录本次同步时间为上次合成时间")
                             data = candidate
                             accepted = True
                         else:
