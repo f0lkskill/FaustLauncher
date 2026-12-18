@@ -1718,7 +1718,7 @@ class AppApi:
                     print("[User] 初始化未发现本地数据变化，不进行上传")
                     return
                 if pending_upload:
-                    print("[User] 尚未完整上传过（或缺少玩家数据），补一次统一上传")
+                    print("[User] 尚未完整上传过，需要上传用户数据")
                 else:
                     print("[User] 启动器初始化检测到启动变化，开始统一上传")
                 result = sync_user(self.core.settings_manager)

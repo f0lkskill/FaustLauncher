@@ -1316,7 +1316,7 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
                     shutil.copytree('lang/Font', 'assets/Font', dirs_exist_ok=True)
                     shutil.rmtree('lang/Font', ignore_errors=True)
                 else:
-                    print("未找到字体资源 (lang/Font 或 assets/Font), 跳过字体更新")
+                    print("未找到字体资源 (lang/Font 或 assets/Font), 跳过字体文件更新策略。")
 
             if os.path.exists(os.path.join(download_path, 'LimbusCompany_Data')):
                 print("正在清理下载缓存...")
