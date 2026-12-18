@@ -1044,6 +1044,60 @@ def scan_load_files(name) -> list:
     return sorted(result)
 
 
+def _refresh_launcher_manifest(pkg: Path, files: list) -> None:
+    """把打包后的可载入文件表写回包内的 ``launcher_manifest.json``。
+
+    ``launcher_manifest.json`` 由 mod_loader 维护，``__loader__.files`` 记录
+    上次应用的文件表。打包把 ``.zip`` 压成 ``.carra2``、``.bank`` 转成
+    ``.rebank`` 后文件表已经变了，不更新的话下次启动会误判“清单变化”并重复
+    恢复资源。
+
+    Args:
+        pkg: 包目录。
+        files: 打包后包根的可载入文件名列表。
+    """
+    path = pkg / MANIFEST_NAME
+    if not path.is_file():
+        return
+    data = _read_json(path)
+    if not isinstance(data, dict):
+        return
+    loader = data.get("__loader__")
+    recorded = loader.get("files") if isinstance(loader, dict) else None
+    if isinstance(recorded, list) and set(recorded) == set(files):
+        return
+    data["__loader__"] = {"files": list(files), "applied_at": _now_iso()}
+    data.setdefault("__meta__", {"version": 2})
+    _write_json(path, data)
+
+
+def refresh_mod_manifest(name) -> list:
+    """把包内实际可载入文件同步进 ``mod_info.json`` 的单文件清单。
+
+    打包会把 ``.zip`` 压成 ``.carra2``、把 ``.bank`` 转成 ``.rebank``（并删除
+    源文件），而 ``file_names`` 只在保存“信息”时扫描过一次。不同步的话，
+    发布出去的清单仍是打包前的旧文件表，启动器安装后找不到要投放的文件。
+
+    Args:
+        name: 包名。
+
+    Returns:
+        list: 同步后的可载入文件名；插件包或清单不可写时为空列表。
+    """
+    if package_kind(name) != "mod":
+        return []
+    pkg = package_dir(name)
+    info_path = pkg / INFO_MOD_NAME
+    info = _read_json(info_path)
+    files = scan_load_files(name)
+    if info.get("file_names") != files or info.get("single_file") is not True:
+        info["file_names"] = files
+        info["single_file"] = True
+        _write_json(info_path, info)
+    _refresh_launcher_manifest(pkg, files)
+    return files
+
+
 def last_published_version(name) -> str:
     return str(_read_json(package_dir(name) / PUBLISH_STATE_NAME).get("last_version") or "")
 

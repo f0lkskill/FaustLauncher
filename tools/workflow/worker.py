@@ -277,6 +277,11 @@ def _monitor_process(name: str, proc) -> None:
     raw = _read_progress(core.package_dir(name))
     kind, _stage_no, stage_text = _parse_progress(raw)
     if code == 0:
+        # 打包成功后包根已经从 .zip/.bank 变成 .carra2/.rebank，必须把新的
+        # 单文件清单写回 mod_info.json，否则发布出去的还是打包前的文件表。
+        files = core.refresh_mod_manifest(name)
+        core.append_worker_log(name, "已同步单文件清单: %s"
+                               % (", ".join(files) if files else "（无可载入文件）"))
         core.write_job(name, status="done", finished_at=core._now_iso(), message="")
     else:
         detail = stage_text if kind == "error" else "mod_loader 退出码 %d" % code

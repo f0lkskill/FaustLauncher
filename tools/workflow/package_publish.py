@@ -286,6 +286,11 @@ def publish(name, log=None, progress=None) -> dict:
     if not pkg.is_dir():
         return {"ok": False, "msg": "包不存在"}
 
+    # 兜底：打包后的 .carra2/.rebank 与 mod_info 里的单文件清单对齐，
+    # 防止 worker 未跑到同步（被中断、手工放文件）时发布旧文件表。
+    if core.read_job(name)["status"] != "running":
+        core.refresh_mod_manifest(name)
+
     missing = core.publish_missing(name)
     if missing:
         return {"ok": False, "msg": "请先补全：" + "、".join(missing), "missing": missing}
