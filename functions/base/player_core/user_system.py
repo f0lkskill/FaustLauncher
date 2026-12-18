@@ -1100,13 +1100,13 @@ def cloud_sync_pending() -> bool:
     return not _has_player_data()
 
 
-def mark_cloud_synced(version: str = "1") -> None:
+def mark_cloud_synced() -> None:
     """完整上传成功后写入标记。
 
     这是 ``cloud_sync`` 在全项目里的唯一含义（统一状态文件的一个分区），
-    不要再在别处定义同功能的标记。
+    不要再在别处定义同功能的标记。值只表示「已完成」，用布尔值。
     """
-    user_status.set_section("cloud_sync", str(version))
+    user_status.set_section("cloud_sync", True)
 
 
 def report_game_launch() -> dict:
