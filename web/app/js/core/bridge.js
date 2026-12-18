@@ -56,7 +56,6 @@ window.__onResError = function (msg) { toast(msg, 'error', 6000, 'caution'); };
 
 window.__onEvent = function (event, data) {
   if (data && data.download_kind) {
-    if (event === 'status' || event === 'failed') addLog('⟳ ' + String(data.text || ''));
     if (data.download_id) handleDownloadEvent(event, data);
     return;
   }
@@ -75,14 +74,10 @@ window.__onEvent = function (event, data) {
     // 汉化包/资源/气泡等主流程下载: 仅更新右侧详情进度条
     if (pipeline.running) updatePipeDownloadProgress(data);
   } else if (event === 'failed') {
-    // 自动更新失败记录在日志中。
-    if (data && data.task) {
-      addLog('⟳ ' + String(data.text || ''));
-    }
+    // 自动更新失败由下载抽屉 / 流水线详情展示，不再写入前端日志。
     return;
   } else if (event === 'status') {
     if (data && typeof data === 'object' && data.task) {
-      addLog('⟳ ' + String(data.text || ''));
       // 流水线运行中: 带 task 的状态逐项更新详情 (图标按任务名匹配云端图标)
       if (pipeline.running && data.text) {
         const txtEl = $('#pipe-detail-text');
@@ -94,7 +89,6 @@ window.__onEvent = function (event, data) {
     // 对象形式 {text, icon}: 启动子步骤进度 → 更新流水线详情 (图标+文本)
     let text = data, icon = null;
     if (data && typeof data === 'object') { text = data.text || ''; icon = data.icon || null; }
-    if (text) addLog('⟳ ' + String(text));
     if (pipeline.running && text) {
       const txtEl = $('#pipe-detail-text');
       if (txtEl) txtEl.textContent = String(text);
