@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>FaustLauncher 浮士德启动器</title>
-<link rel="stylesheet" href="css/style.css?v=269">
+<link rel="stylesheet" href="css/style.css?v=270">
 </head>
 <body>
 <div id="titlebar">
@@ -233,18 +233,13 @@
               </div>
             </div>
 
-            <!-- 用户 ID / 游玩时长与头像同行, 整体靠右 -->
+            <!-- 用户 ID（游玩时长在下方玩家数据面板已有展示） -->
             <div class="user-meta-row">
               <div class="user-meta-item user-meta-id">
                 <span class="user-label">用户 ID</span>
                 <code id="user-page-id" class="user-id-masked">读取中...</code>
                 <button class="btn btn-ghost btn-icon user-id-toggle" id="user-id-toggle" data-icon-state="eye.svg"><svg class="ico" data-icon="eye.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg></button>
                 <button class="btn btn-ghost btn-icon" id="user-copy-id"><svg class="ico" data-icon="save-one.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg></button>
-              </div>
-              <span class="user-meta-sep" aria-hidden="true"></span>
-              <div class="user-meta-item user-meta-playtime">
-                <span class="user-label">游玩时长</span>
-                <code id="user-playtime" class="user-playtime">读取中...</code>
               </div>
             </div>
           </div>
@@ -377,7 +372,7 @@
 <script src="js/features/skins.js?v=180"></script>
 <script src="js/features/user.js?v=176"></script>
 <!-- 玩家数据总览 (官方快照只读展示) -->
-<script src="js/features/player_overview.js?v=39"></script>
+<script src="js/features/player_overview.js?v=40"></script>
 <!-- 成就页 (本地完成记录, 云端后续接入) -->
 <script src="js/features/achievements.js?v=181"></script>
 <!-- 入口: 启动流程 + 对外插件 API (必须最后) -->

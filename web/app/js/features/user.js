@@ -216,22 +216,6 @@ function renderUserId() {
   }
 }
 
-// ---------------- 游玩时长 ----------------
-// 当前游玩时长: 后端读的是本机 Steam 的 localconfig.vdf —— 也就是上报给排行榜的那个值。
-// 读不到就照实说（未安装/未登录 Steam），不编数字。
-function renderPlaytime() {
-  const el = $('#user-playtime');
-  if (!el) return;
-  const p = (userPageData && userPageData.playtime) || null;
-  if (p && p.ok && p.seconds > 0) {
-    el.textContent = p.text || (Math.round((p.hours || 0) * 10) / 10 + ' 小时');
-    el.classList.remove('is-empty');
-  } else {
-    el.textContent = '读不到';
-    el.classList.add('is-empty');
-  }
-}
-
 // 打开官网页面: 主页必须用服务端给的 profile_token 拼（拿用户 ID 拼会 404）。
 // 拿不到链接时只提示，不打开坏链接。
 function openSitePage(field, label) {
@@ -250,7 +234,6 @@ function renderUserPage() {
   const name = $('#user-page-name');
   if (name) name.textContent = values.name;
   renderUserId();
-  renderPlaytime();
   renderUserAvatar(values.avatar);
 }
 
