@@ -2915,10 +2915,11 @@ body.user-page-active.animating .res-card {
   color: var(--text); font-weight: 600;
   background: rgba(var(--accent-rgb), .10);
 }
-/* 三个分区共用固定高度：不随内容自适应，内容超出时分区内部滚动。 */
+/* 三个分区统一以成就页原始总高度为基准：每页 5 张卡 + 分页 = 467px，
+   不随内容自适应，内容超出时分区内部滚动。 */
 .player-pane {
   position: relative; display: none;
-  height: 440px; overflow-y: auto; overflow-x: hidden;
+  height: 467px; overflow-y: auto; overflow-x: hidden;
   scrollbar-gutter: stable;
 }
 .player-pane.active { display: block; animation: pageIn .22s ease; }
