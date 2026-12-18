@@ -13,6 +13,22 @@ RECOVERED = "FL-TEST0000000000AA"
 
 
 def main():
+    # 注册表取不到账号时回退 userdata 目录（Steam 客户端未运行）。
+    old_reg = steam_profile._account_from_registry
+    old_ud = steam_profile._account_from_userdata
+    try:
+        steam_profile._account_from_registry = lambda: None
+        steam_profile._account_from_userdata = lambda: 123
+        assert steam_profile.local_steam_id() == steam_profile.STEAM_ID64_BASE + 123
+        steam_profile._account_from_registry = lambda: 456
+        assert steam_profile.local_steam_id() == steam_profile.STEAM_ID64_BASE + 456
+        steam_profile._account_from_registry = lambda: None
+        steam_profile._account_from_userdata = lambda: None
+        assert steam_profile.local_steam_id() is None
+    finally:
+        steam_profile._account_from_registry = old_reg
+        steam_profile._account_from_userdata = old_ud
+
     # SteamID64 文本读取：没有 Steam 账号时返回空串而不是 "None"。
     old_local = steam_profile.local_steam_id
     steam_profile.local_steam_id = lambda: None

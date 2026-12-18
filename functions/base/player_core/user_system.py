@@ -306,6 +306,7 @@ def ensure_local_identity() -> str:
         return ""
     steam_id = _local_steam_id()
     if not steam_id:
+        print("[User] 未检测到本机 Steam 账号，跳过 Steam 身份找回")
         return ""
     try:
         result = user_api.login_steam(steam_id)

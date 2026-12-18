@@ -1,5 +1,6 @@
 """单次验证 Steam 社区公开资料：python -m functions.base.player_core.steam_profile"""
 
+import os
 from dataclasses import dataclass
 from math import isfinite
 from urllib.parse import urlsplit
@@ -43,12 +44,8 @@ def parse_profile(raw, steam_id):
                         total, recent)
 
 
-def local_steam_id():
-    """读取本机当前登录的 Steam 账号 SteamID64（只读注册表，不联网）。
-
-    Returns:
-        int | None: Steam 已登录时返回 SteamID64，否则返回 None。
-    """
+def _account_from_registry():
+    """Steam 客户端运行时，从注册表读取当前登录账号的 32 位 ID。"""
     import winreg
 
     try:
@@ -58,6 +55,45 @@ def local_steam_id():
     except OSError:
         return None
     if not isinstance(account, int) or not 0 < account <= 0xffffffff:
+        return None
+    return account
+
+
+def _account_from_userdata():
+    """Steam 客户端未运行时，回退到 userdata/<账号ID>/config/localconfig.vdf。
+
+    一台机器可能登录过多个 Steam 账号，取最近修改的那份配置对应的账号，
+    通常就是当前正在使用的账号。
+    """
+    from functions.base.player_core.steam_playtime import localconfig_files
+
+    best = None
+    for path in localconfig_files():
+        try:
+            account = int(os.path.basename(
+                os.path.dirname(os.path.dirname(path))))
+            mtime = os.path.getmtime(path)
+        except (TypeError, ValueError, OSError):
+            continue
+        if not 0 < account <= 0xffffffff:
+            continue
+        if best is None or mtime > best[0]:
+            best = (mtime, account)
+    return best[1] if best else None
+
+
+def local_steam_id():
+    """读取本机 Steam 账号 SteamID64（不联网，不依赖游戏运行）。
+
+    优先读注册表的当前登录账号；Steam 客户端没开时用 userdata 目录回退。
+
+    Returns:
+        int | None: 能确定 Steam 账号时返回 SteamID64，否则返回 None。
+    """
+    account = _account_from_registry()
+    if account is None:
+        account = _account_from_userdata()
+    if account is None:
         return None
     return STEAM_ID64_BASE + account
 
