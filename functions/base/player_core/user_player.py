@@ -46,6 +46,8 @@ class PlayerSnapshot:
     story_total_nodes: int | None = None
     # 邮箱中尚未领取的邮件数量；None 表示未知。
     mail_count: int | None = None
+    # 最近一次观察到脑啡肽模块数量增加的同步时间（官方接口不含合成时间）。
+    modules_crafted_at: str | None = None
 
     def summary(self):
         resources = dict(self.resources) if self.resources is not None else {}
@@ -223,6 +225,17 @@ def parse_full_response(snapshot, response):
     # 字段缺失时保留上次有效数量，不把旧值清零。
     mail_count = (len(mail_rows) if isinstance(mail_rows, list)
                   else snapshot.mail_count)
+    now_iso = datetime.now(timezone.utc).isoformat()
+    modules = items.get(11, 0)
+    previous_modules = None
+    if snapshot.resources is not None:
+        try:
+            previous_modules = dict(snapshot.resources).get("modules")
+        except (TypeError, ValueError):
+            previous_modules = None
+    modules_crafted_at = snapshot.modules_crafted_at
+    if previous_modules is not None and modules > previous_modules:
+        modules_crafted_at = now_iso
     return replace(
         snapshot,
         profile=profile,
@@ -231,11 +244,12 @@ def parse_full_response(snapshot, response):
         resources=tuple(sorted(resources.items())),
         current_story_node=optional_int(info.get("current_storybattle_nodeid")),
         stamina_recover_at=optional_str(info.get("last_stamina_recover")),
-        game_updated_at=datetime.now(timezone.utc).isoformat(),
+        game_updated_at=now_iso,
         story_subchapter_id=story_sub,
         story_cleared_nodes=story_cleared,
         story_total_nodes=story_total,
         mail_count=mail_count,
+        modules_crafted_at=modules_crafted_at,
     )
 
 

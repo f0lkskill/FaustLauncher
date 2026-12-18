@@ -104,6 +104,14 @@ def main():
     assert parsed.story_cleared_nodes == 1 and parsed.story_total_nodes == 2
     assert parsed.stamina_recover_at == "2026-12-17T00:00:00Z"
     assert parsed.mail_count == 2
+    assert parsed.modules_crafted_at is None
+    # 模块数量增加时记录本次同步时间；数量不变或减少不会覆盖该记录。
+    crafted = parse_full_response(
+        parsed, {"updated": dict(payload, itemList=[
+            {"item_id": 2, "num": 3}, {"item_id": 11, "num": 9}])})
+    assert crafted.modules_crafted_at == crafted.game_updated_at
+    unchanged = parse_full_response(crafted, {"updated": payload})
+    assert unchanged.modules_crafted_at == crafted.modules_crafted_at
     # 邮件字段缺失时保留上次数量；空列表表示已确认没有未领取邮件。
     kept_mail = parse_full_response(
         parsed, {"updated": {k: v for k, v in payload.items() if k != "mailList"}})
@@ -150,6 +158,7 @@ def main():
     legacy["profile"].pop("friend_code")
     legacy.pop("current_story_node")
     legacy.pop("stamina_recover_at")
+    legacy.pop("modules_crafted_at")
     db = sqlite3.connect(":memory:")
     db.execute("CREATE TABLE profiles (account TEXT PRIMARY KEY, payload TEXT NOT NULL)")
     db.execute("INSERT INTO profiles VALUES (?, ?)",
@@ -158,6 +167,7 @@ def main():
     assert loaded.profile.level is None and loaded.profile.game_uid is None
     assert loaded.profile.friend_code is None
     assert loaded.identities is None and loaded.current_story_node is None
+    assert loaded.modules_crafted_at is None
 
     # 启动器账号与游戏 UID 一对一绑定校验。
     from functions.base.player_core.user_player import (

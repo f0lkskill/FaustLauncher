@@ -314,13 +314,9 @@ def attach_item_icons(data, art_dir, url_prefix=_ITEM_ICON_URL_PREFIX):
 def _other_items(resources, item_names, item_details=None):
     items = []
     detail_map = item_details or {}
-    for key, count in resources.items():
-        if not key.startswith("item:"):
-            continue
-        try:
-            item_id = int(key.split(":", 1)[1])
-        except (TypeError, ValueError):
-            continue
+    seen = set()
+
+    def append_item(item_id, count):
         detail = detail_map.get(item_id) or {}
         items.append({
             "id": item_id,
@@ -330,6 +326,25 @@ def _other_items(resources, item_names, item_details=None):
             "desc": detail.get("desc") or "",
             "flavor": detail.get("flavor") or "",
         })
+        seen.add(item_id)
+
+    for key, count in resources.items():
+        if not key.startswith("item:"):
+            continue
+        try:
+            item_id = int(key.split(":", 1)[1])
+        except (TypeError, ValueError):
+            continue
+        # 付费/免费狂气走汇总后的「狂气」(id 3)，使用 3.png 图标。
+        if item_id in (1, 2) or item_id in seen:
+            continue
+        append_item(item_id, count)
+    lunacy = resources.get("lunacy")
+    if 3 not in seen and type(lunacy) is int and lunacy > 0:
+        append_item(3, lunacy)
+    modules = resources.get("modules")
+    if 11 not in seen and type(modules) is int and modules > 0:
+        append_item(11, modules)
     items.sort(key=lambda row: row["id"])
     return items
 
@@ -394,6 +409,7 @@ def format_player_overview(snapshot, *, enabled=True, item_names=None,
         "stamina_as_of": stamina_as_of,
         "stamina_max": stamina_max,
         "mail_count": snapshot.mail_count,
+        "modules_crafted_at": snapshot.modules_crafted_at,
         "captured_at": snapshot.captured_at,
         "game_updated_at": snapshot.game_updated_at,
     }

@@ -47,7 +47,8 @@ def main():
     )
     data = format_player_overview(
         snapshot, enabled=True,
-        item_names={1: "付费狂气", 2: "免费狂气", 11: "脑啡肽模块", 201: "纺锤"},
+        item_names={1: "付费狂气", 2: "免费狂气", 3: "狂气",
+                    11: "脑啡肽模块", 201: "纺锤"},
         item_details={201: {"name": "纺锤", "desc": "可兑换物品",
                             "flavor": "背景故事"}},
         chapter_names={110: {"chapter": "章节X", "title": "凝视之下"}},
@@ -67,12 +68,14 @@ def main():
     assert data["stamina_as_of"] == "2026-12-17T02:25:00+00:00"
     assert data["stamina_max"] == 88 and data["stamina_recover_at"] == "2026-12-17T02:00:00Z"
     items = {row["id"]: row for row in data["items"]}
-    assert sorted(items) == [1, 2, 11, 201, 999]
-    assert items[2]["name"] == "免费狂气" and items[2]["desc"] == ""
+    # 付费/免费狂气合并为带 3.png 的「狂气」；脑啡肽模块保留 item:11。
+    assert sorted(items) == [3, 11, 201, 999]
+    assert items[3]["name"] == "狂气" and items[3]["count"] == 30
     assert items[11]["name"] == "脑啡肽模块"
     assert items[201] == {"id": 201, "name": "纺锤", "count": 9,
                           "desc": "可兑换物品", "flavor": "背景故事"}
     assert items[999]["name"] == "物品 #999"
+    assert data["modules_crafted_at"] is None
     # 已达上限时不继续增加；基准 02:05 对齐最近一次恢复点。
     at_ticks = format_player_overview(
         snapshot, enabled=True, now=datetime(2026, 12, 17, 2, 12,
@@ -102,6 +105,7 @@ def main():
     assert old["identities"] is None and old["egos"] is None
     assert old["story_progress"] is None
     assert old["stamina_as_of"] is None and old["stamina_max"] is None
+    assert old["modules_crafted_at"] is None
 
     # 已确认的空集合应保留为 0，不能退化成未知。
     zero = PlayerSnapshot(PlayerProfile("new", (), None, 0), "t0",
