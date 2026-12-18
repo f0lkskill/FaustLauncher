@@ -10,15 +10,41 @@ from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import Request, urlopen
 
-MAX_BYTES = 512 * 1024
-DEFAULT_BASE_URL = "https://mirror.lcta.top"
-# som.lcta.top 是网页前端，任意未知路径都会回退为 HTML，不是 API 主机。
-USER_AGENT = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 Chrome/131.0 Safari/537.36"
 MATERIALS = {
     "profile": ("profile", ("profile_id", "game_version",
                            "synchronous_data_version", "content_hash", "packet_ids")),
     "codec-literals": ("literals", ("content_hash", "xor_source", "base64_source")),
 }
+
+
+def _official_config() -> dict:
+    """读取 web_config.json 的 official_api 段。"""
+    try:
+        from functions.base.config.web_config import get_official_api_config
+        data = get_official_api_config()
+    except Exception:
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+
+def _config_text(key: str) -> str:
+    return str(_official_config().get(key) or "").strip()
+
+
+def _config_positive_number(key: str):
+    raw = _official_config().get(key)
+    if isinstance(raw, bool):
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value > 0 else None
+
+
+def _config_max_bytes() -> int:
+    value = _config_positive_number("max_material_bytes")
+    return int(value) if value is not None else 0
 
 
 def _sha256_canonical(value):
@@ -97,18 +123,28 @@ def inspect_material(kind, envelope, local_game_version=None):
             "version_matched": version_matched}
 
 
-def fetch_material(kind, base_url=DEFAULT_BASE_URL, local_game_version=None):
-    # 只查询用户指定部署的公开材料接口；不使用浏览器登录态或认证头。
-    url = base_url.rstrip("/") + "/api/v1/protocol/" + kind
-    request = Request(url, headers={"Accept": "application/json", "User-Agent": USER_AGENT})
+def fetch_material(kind, base_url=None, local_game_version=None):
+    # 只查询 web_config.json 配置的公开材料接口；不使用浏览器登录态或认证头。
+    origin = str(base_url or _config_text("materials_origin")).strip()
+    path_template = _config_text("materials_path")
+    user_agent = _config_text("materials_user_agent")
+    timeout = _config_positive_number("protocol_probe_timeout")
+    max_bytes = _config_max_bytes()
+    if not origin or not path_template or not user_agent or timeout is None or max_bytes <= 0:
+        return {"status": "not_configured"}
+    url = origin.rstrip("/") + path_template.format(kind=kind)
+    request = Request(url, headers={
+        "Accept": "application/json",
+        "User-Agent": user_agent,
+    })
     try:
-        with urlopen(request, timeout=10) as response:
+        with urlopen(request, timeout=timeout) as response:
             if response.geturl() != url:
                 return {"status": "redirected"}
             if response.headers.get_content_type() == "text/html":
                 return {"status": "frontend_html"}
-            raw = response.read(MAX_BYTES + 1)
-        if len(raw) > MAX_BYTES:
+            raw = response.read(max_bytes + 1)
+        if len(raw) > max_bytes:
             return {"status": "too_large"}
         return inspect_material(kind, json.loads(raw), local_game_version)
     except HTTPError as exc:
@@ -117,17 +153,19 @@ def fetch_material(kind, base_url=DEFAULT_BASE_URL, local_game_version=None):
         return {"status": "unavailable"}
 
 
-def diagnose(directory=None, remote=False, base_url=DEFAULT_BASE_URL, local_game_version=None):
+def diagnose(directory=None, remote=False, base_url=None, local_game_version=None):
+    resolved_base = str(base_url or _config_text("materials_origin")).strip()
+    max_bytes = _config_max_bytes()
     results = {}
     for kind in MATERIALS:
         if remote:
-            results[kind] = fetch_material(kind, base_url, local_game_version)
+            results[kind] = fetch_material(kind, resolved_base, local_game_version)
         elif directory is None:
             results[kind] = {"status": "not_supplied"}
         else:
             path = Path(directory) / (kind + ".json")
             try:
-                if path.stat().st_size > MAX_BYTES:
+                if max_bytes <= 0 or path.stat().st_size > max_bytes:
                     raise ValueError("too large")
                 results[kind] = inspect_material(
                     kind, json.loads(path.read_text("utf-8-sig")), local_game_version)
@@ -139,7 +177,7 @@ def diagnose(directory=None, remote=False, base_url=DEFAULT_BASE_URL, local_game
         for item in results.values())
     version_matched = profile.get("version_matched", False)
     return {
-        "base_url": base_url,
+        "base_url": resolved_base,
         "materials": results,
         "materials_ready": materials_ready,
         "game_version_matched": version_matched,
@@ -162,8 +200,8 @@ def main():
     parser.add_argument("--materials-dir")
     parser.add_argument("--remote", action="store_true",
                         help="单次查询部署的公开材料接口，不登录")
-    parser.add_argument("--base-url", default=DEFAULT_BASE_URL,
-                        help="API 主机，默认 %(default)s（网页前端不是 API 主机）")
+    parser.add_argument("--base-url", default=None,
+                        help="API 主机，默认读取 web_config.json 的 official_api.materials_origin")
     parser.add_argument("--game-version", help="用于比较的本机游戏版本，例如 1.121.1")
     args = parser.parse_args()
     print(json.dumps(diagnose(args.materials_dir, args.remote, args.base_url,

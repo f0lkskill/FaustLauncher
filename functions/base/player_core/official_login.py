@@ -18,6 +18,7 @@ import time
 import uuid
 from concurrent.futures import ThreadPoolExecutor
 from dataclasses import dataclass, field
+from urllib.parse import urlsplit
 from urllib.request import Request, urlopen
 
 from functions.base.player_core import protocol_probe
@@ -26,19 +27,52 @@ from functions.base.player_core.steam_ticket import (
     SteamTicketSession,
 )
 
-# ---- 官方接口与协议常量 ----------------------------------------------------
-
-SERVER_ORIGIN = "https://www.limbuscompanyapi.com"
-MATERIALS_ORIGIN = protocol_probe.DEFAULT_BASE_URL
-USER_AGENT = "UnityPlayer/6000.3.12f1 (UnityWebRequest/1.0, libcurl/7.86.0-DEV)"
-SIGN_IN_PATH = "/login/SignInAsSteam"
-SIGN_IN_OP = "auth.sign_in_steam"
-LOAD_USER_DATA_PATH = "/api/LoadUserDataAll"
-MAX_RESPONSE_BYTES = 4 * 1024 * 1024
-
 
 class OfficialProtocolError(RuntimeError):
     """协议或传输失败；消息只含稳定原因码，不含凭据与响应体。"""
+
+
+def _official_config() -> dict:
+    """读取 web_config.json 的 official_api 配置段。"""
+    try:
+        from functions.base.config.web_config import get_official_api_config
+        data = get_official_api_config()
+    except Exception:
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+
+def _required_text(cfg: dict, key: str) -> str:
+    value = str(cfg.get(key) or "").strip()
+    if not value:
+        raise OfficialProtocolError(f"official_api_config_missing:{key}")
+    return value
+
+
+def _required_number(cfg: dict, key: str, *, integer: bool = False,
+                     allow_zero: bool = False):
+    raw = cfg.get(key)
+    if isinstance(raw, bool):
+        raw = None
+    try:
+        value = int(raw) if integer else float(raw)
+    except (TypeError, ValueError):
+        value = None
+    if value is None or (value < 0 if allow_zero else value <= 0):
+        raise OfficialProtocolError(f"official_api_config_missing:{key}")
+    return value
+
+
+def _materials_ttl_seconds():
+    """材料缓存时长；配置缺失时返回 None（缓存按可用处理）。"""
+    raw = _official_config().get("materials_ttl_seconds")
+    if isinstance(raw, bool):
+        return None
+    try:
+        value = float(raw)
+    except (TypeError, ValueError):
+        return None
+    return value if value >= 0 else None
 
 
 class SimpleCryptoCodec:
@@ -120,30 +154,36 @@ class OfficialSession:
 
 def _fetch_json(url):
     """GET 公开材料；只对连接阶段做有限重试，不重试游戏业务请求。"""
+    cfg = _official_config()
+    user_agent = _required_text(cfg, "materials_user_agent")
+    timeout = _required_number(cfg, "materials_timeout")
+    max_bytes = int(_required_number(cfg, "max_material_bytes", integer=True))
+    retries = int(_required_number(cfg, "materials_retry_count", integer=True))
+    delay = _required_number(cfg, "materials_retry_delay", allow_zero=True)
     request = Request(url, headers={
         "Accept": "application/json",
-        "User-Agent": protocol_probe.USER_AGENT,
+        "User-Agent": user_agent,
     })
     raw = None
-    for attempt in range(3):
+    for attempt in range(retries):
         try:
             # 材料主机的 TLS 握手偶发很慢；单次超时收紧，失败时由调用方
             # 决定是否沿用旧材料。
-            with urlopen(request, timeout=6) as response:
+            with urlopen(request, timeout=timeout) as response:
                 if response.geturl() != url:
                     raise OfficialProtocolError("materials_redirected")
                 if response.headers.get_content_type() == "text/html":
                     raise OfficialProtocolError("materials_frontend_html")
-                raw = response.read(protocol_probe.MAX_BYTES + 1)
+                raw = response.read(max_bytes + 1)
             break
         except OSError as exc:
-            if attempt == 2:
+            if attempt == retries - 1:
                 raise OfficialProtocolError("materials_unavailable") from exc
-            time.sleep(0.4)
+            time.sleep(delay)
 
     if raw is None:
         raise OfficialProtocolError("materials_unavailable")
-    if len(raw) > protocol_probe.MAX_BYTES:
+    if len(raw) > max_bytes:
         raise OfficialProtocolError("materials_too_large")
     try:
         return json.loads(raw)
@@ -151,17 +191,19 @@ def _fetch_json(url):
         raise OfficialProtocolError("materials_invalid_json") from exc
 
 
-_MATERIALS_TTL_SECONDS = 1800.0
 _materials_lock = threading.Lock()
 _materials_cache = {"at": 0.0, "materials": None}
 
 
 def _fetch_materials_remote():
     """并发拉取两份公开材料并校验完整性；材料不稳定，单次刷新内只取一次。"""
+    cfg = _official_config()
+    origin = _required_text(cfg, "materials_origin").rstrip("/")
+    path_template = _required_text(cfg, "materials_path")
+    sign_in_op = _required_text(cfg, "sign_in_operation")
     urls = {
-        "profile": f"{MATERIALS_ORIGIN}/api/v1/protocol/profile",
-        "codec-literals": (
-            f"{MATERIALS_ORIGIN}/api/v1/protocol/codec-literals"),
+        kind: origin + path_template.format(kind=kind)
+        for kind in ("profile", "codec-literals")
     }
     with ThreadPoolExecutor(max_workers=2,
                             thread_name_prefix="materials") as pool:
@@ -183,7 +225,7 @@ def _fetch_materials_remote():
     literals = envelopes["codec-literals"].get(
         "literals", envelopes["codec-literals"])
     packet_ids = profile.get("packet_ids", {})
-    if SIGN_IN_OP not in packet_ids:
+    if sign_in_op not in packet_ids:
         raise OfficialProtocolError("sign_in_operation_missing")
     codec = SimpleCryptoCodec(
         literals["xor_source"], literals["base64_source"])
@@ -198,17 +240,17 @@ def reset_materials_cache():
 
 
 def fetch_materials(force=False):
-    """取得协议材料；半小时内复用同一次结果，避免每次刷新重复拉取。"""
+    """取得协议材料；在配置的 TTL 内复用同一次结果，避免每次刷新重复拉取。"""
     if not force:
         with _materials_lock:
             cached = _materials_cache["materials"]
-            fresh = (
-                cached is not None
-                and time.monotonic() - _materials_cache["at"]
-                < _MATERIALS_TTL_SECONDS
-            )
-        if fresh:
-            return cached
+            cached_at = _materials_cache["at"]
+        if cached is not None:
+            ttl = _materials_ttl_seconds()
+            fresh = (ttl is None
+                     or time.monotonic() - cached_at < ttl)
+            if fresh:
+                return cached
 
     try:
         materials = _fetch_materials_remote()
@@ -230,10 +272,20 @@ def fetch_materials(force=False):
 
 def _post_encrypted(path, body, unix_ms, packet_id):
     """向官方接口发送加密请求体并读取原始响应。"""
+    cfg = _official_config()
+    origin = _required_text(cfg, "server_origin")
+    user_agent = _required_text(cfg, "user_agent")
+    timeout = _required_number(cfg, "request_timeout")
+    max_bytes = int(_required_number(cfg, "max_response_bytes", integer=True))
+    parts = urlsplit(origin)
+    if parts.scheme != "https" or not parts.hostname:
+        raise OfficialProtocolError("official_api_config_invalid:server_origin")
+    prefix = parts.path.rstrip("/")
+    target_path = (prefix + "/" + path.lstrip("/")) if prefix else path
     connection = http.client.HTTPSConnection(
-        "www.limbuscompanyapi.com",
-        443,
-        timeout=15,
+        parts.hostname,
+        parts.port or 443,
+        timeout=timeout,
         context=ssl.create_default_context(),
     )
     headers = {
@@ -241,11 +293,11 @@ def _post_encrypted(path, body, unix_ms, packet_id):
         "Content-Encrypted": str(unix_ms),
         "request-id": str(packet_id),
         "request-uuid": str(uuid.uuid4()),
-        "User-Agent": USER_AGENT,
+        "User-Agent": user_agent,
         "Content-Length": str(len(body)),
     }
     try:
-        connection.putrequest("POST", path, skip_accept_encoding=True)
+        connection.putrequest("POST", target_path, skip_accept_encoding=True)
         for name, value in headers.items():
             connection.putheader(name, value)
         connection.endheaders()
@@ -256,13 +308,13 @@ def _post_encrypted(path, body, unix_ms, packet_id):
             name.lower(): value
             for name, value in response.getheaders()
         }
-        raw = response.read(MAX_RESPONSE_BYTES + 1)
+        raw = response.read(max_bytes + 1)
     except (OSError, http.client.HTTPException) as exc:
         raise OfficialProtocolError("transport_failed") from exc
     finally:
         connection.close()
 
-    if len(raw) > MAX_RESPONSE_BYTES:
+    if len(raw) > max_bytes:
         raise OfficialProtocolError("response_too_large")
     return status, raw, response_headers
 
@@ -318,7 +370,10 @@ def _checked_state(decoded, response_id):
 
 def _sign_in(materials):
     """取 Steam 票据并单次请求官方登录，返回 ``(脱敏摘要, 会话)``。"""
-    request_id, response_id = _packet_pair(materials, SIGN_IN_OP)
+    cfg = _official_config()
+    request_id, response_id = _packet_pair(
+        materials, _required_text(cfg, "sign_in_operation"))
+    sign_in_path = _required_text(cfg, "sign_in_path")
     game_version = materials.profile["game_version"]
     synchronous_version = materials.profile["synchronous_data_version"]
 
@@ -350,7 +405,7 @@ def _sign_in(materials):
                 ticket[index] = 0
             del ticket
         status, raw, headers = _post_encrypted(
-            SIGN_IN_PATH, body, unix_ms, request_id)
+            sign_in_path, body, unix_ms, request_id)
         del body
 
     summary = {
@@ -437,16 +492,17 @@ def _authenticated_request(session, path, parameters,
 
 
 def _load_user_data_packet_ids():
-    """从本机当前构建静态解析 LoadUserDataAll 的请求/响应 packetId。"""
+    """从本机当前构建静态解析全量资料接口的请求/响应 packetId。"""
     from functions.base.player_core import dump_packet_ids
 
+    operation = _required_text(
+        _official_config(), "load_user_data_operation")
     try:
-        values = dump_packet_ids.resolve_current_packet_ids(
-            {"LoadUserDataAll"})
+        values = dump_packet_ids.resolve_current_packet_ids({operation})
     except dump_packet_ids.PacketIdError as exc:
         raise OfficialProtocolError(
             f"packet_id_resolve_failed:{exc}") from None
-    entry = values.get("LoadUserDataAll") or {}
+    entry = values.get(operation) or {}
     if type(entry.get("req")) is not int or type(entry.get("res")) is not int:
         raise OfficialProtocolError("load_user_data_packet_ids_missing")
     return entry["req"], entry["res"]
@@ -475,9 +531,10 @@ def _summarize_updated(updated):
 def _load_user_data(session):
     """在已登录会话上单次读取全量玩家资料，并立即清除会话凭据。"""
     request_id, response_id = _load_user_data_packet_ids()
+    load_path = _required_text(_official_config(), "load_user_data_path")
     try:
         decoded, status, error = _authenticated_request(
-            session, LOAD_USER_DATA_PATH, {}, request_id, response_id)
+            session, load_path, {}, request_id, response_id)
     finally:
         session.auth_code = ""
         session.uid = 0

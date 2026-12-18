@@ -12,16 +12,11 @@ from urllib.parse import quote, urlsplit
 from functions.base.common import get_launcher_user_dir
 from functions.base.common.json_io import read_json, try_read_json, write_json
 
-DEFAULT_API_BASE = "https://folkskill.pythonanywhere.com"
-
-CONNECT_TIMEOUT = 10
-READ_TIMEOUT = 20
 _SESSION_FILE = "session.json"
 _DEVICE_TOKEN_FILE = "device_token.json"
 _LOGIN_COOKIES = ("login_user", "login_sig")
 _AVATAR_CACHE_DIR_NAME = "avatar_cache"
 _AVATAR_MANIFEST_NAME = "manifest.json"
-_AVATAR_MAX_BYTES = 2 * 1024 * 1024
 
 _lock = threading.RLock()
 _avatar_lock = threading.RLock()
@@ -50,6 +45,37 @@ def api_path(name: str, **parts) -> str:
 def user_data_dir() -> str:
     """返回启动器用户数据目录，与设置、登录态和头像缓存共用。"""
     return get_launcher_user_dir()
+
+
+def _user_api_config() -> dict:
+    """读取 web_config.json 的 user_api 段。"""
+    try:
+        from functions.base.config.web_config import get_user_api_config
+        data = get_user_api_config()
+    except Exception:
+        data = {}
+    return data if isinstance(data, dict) else {}
+
+
+def _request_timeout():
+    """从 web_config.json 的 user_api 段取 requests 连接/读取超时。"""
+    cfg = _user_api_config()
+    connect = cfg.get("connect_timeout")
+    read = cfg.get("read_timeout")
+    if connect is None and read is None:
+        return None
+    return (connect, read)
+
+
+def _avatar_max_bytes() -> int:
+    """从 web_config.json 的 user_api 段取头像大小上限（字节）。"""
+    raw = _user_api_config().get("avatar_max_bytes")
+    if isinstance(raw, bool):
+        return 0
+    try:
+        return max(0, int(raw or 0))
+    except (TypeError, ValueError):
+        return 0
 
 def session_file() -> str:
     """session文件相关处理。"""
@@ -91,7 +117,7 @@ def api_base() -> str:
         base = get_api_base()
     except Exception:
         base = ""
-    return (base or DEFAULT_API_BASE).rstrip("/")
+    return str(base or "").rstrip("/")
 
 def mask_uid(uid) -> str:
     """maskuid相关处理。"""
@@ -219,7 +245,7 @@ def _request(method: str, path: str, payload: dict | None = None,
     try:
         session = _get_session()
         resp = session.request(method, url, json=payload,
-                               timeout=(CONNECT_TIMEOUT, READ_TIMEOUT))
+                               timeout=_request_timeout())
     except Exception as exc:
         cost = time.time() - started
         print(f"[UserAPI] {label} 连接失败: {exc} ({cost:.2f}s)")
@@ -357,13 +383,16 @@ def load_avatar_local(url: str):
     stored_url = str(entry.get("url") or "").strip()
     if stored_url and _avatar_cache_key(stored_url) != _avatar_cache_key(target):
         return None
+    limit = _avatar_max_bytes()
+    if limit <= 0:
+        return None
     path = os.path.join(avatar_cache_dir(), _avatar_cache_key(target) + ".bin")
     try:
         with open(path, "rb") as fh:
-            data = fh.read(_AVATAR_MAX_BYTES + 1)
+            data = fh.read(limit + 1)
     except OSError:
         return None
-    if not data or len(data) > _AVATAR_MAX_BYTES:
+    if not data or len(data) > limit:
         return None
     try:
         size = int(entry.get("size") or 0)
@@ -382,7 +411,8 @@ def save_avatar_local(url: str, data: bytes, content_type: str,
                       etag: str = "", last_modified: str = "") -> bool:
     """原子写入头像图像和更新元数据，下一次启动可直接离线读取。"""
     target = _resolve_avatar_url(url)
-    if target is None or not data or len(data) > _AVATAR_MAX_BYTES:
+    limit = _avatar_max_bytes()
+    if target is None or not data or limit <= 0 or len(data) > limit:
         return False
     mime = _image_mime(data, content_type)
     if not mime:
@@ -427,9 +457,12 @@ def _avatar_response(url: str, etag: str = "", last_modified: str = ""):
         headers["If-None-Match"] = str(etag)
     if last_modified:
         headers["If-Modified-Since"] = str(last_modified)
+    limit = _avatar_max_bytes()
+    if limit <= 0:
+        return None
     try:
         resp = _get_session().get(
-            target, headers=headers, timeout=(CONNECT_TIMEOUT, READ_TIMEOUT))
+            target, headers=headers, timeout=_request_timeout())
     except Exception as exc:
         print(f"[UserAPI] 头像下载失败: {exc}")
         return None
@@ -439,7 +472,7 @@ def _avatar_response(url: str, etag: str = "", last_modified: str = ""):
     if status != 200:
         return None
     data = resp.content or b""
-    if not data or len(data) > _AVATAR_MAX_BYTES:
+    if not data or len(data) > limit:
         return None
     ctype = _image_mime(data, str(resp.headers.get("Content-Type") or ""))
     if not ctype:

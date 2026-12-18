@@ -151,3 +151,19 @@ def get_lanzou_config() -> dict:
     """取蓝奏云相关配置（限流参数、缓存 TTL、上传凭据等），缺省返回空字典。"""
     data = get_web_config().get('lanzou', {})
     return data if isinstance(data, dict) else {}
+
+
+def get_config_section(name: str) -> dict:
+    """取 web_config.json 中某个顶层配置段，缺省或类型错误返回空字典。"""
+    data = get_web_config().get(str(name or ''), {})
+    return data if isinstance(data, dict) else {}
+
+
+def get_user_api_config() -> dict:
+    """取账号 API 客户端配置（超时、头像上限等）。"""
+    return get_config_section('user_api')
+
+
+def get_official_api_config() -> dict:
+    """取官方游戏接口配置（域名、路由、超时、上限、UA 等）。"""
+    return get_config_section('official_api')
