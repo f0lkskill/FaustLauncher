@@ -3,7 +3,7 @@
 一个安装只有这一份本地状态，按分区保存：
 
 - ``user``：账号身份与本地进度（原 ``settings.json``）
-- ``session``：登录 Cookie（原 ``session.json``）
+- ``session``：登录签名（原 ``session.json``；用户 ID 只保存在 ``user`` 分区，不重复记录）
 - ``device_token``：设备令牌（原 ``device_token.json``）
 - ``cloud_sync``：完整上传标记（原 ``cloud_sync.marker``，全项目只有这一处含义）
 

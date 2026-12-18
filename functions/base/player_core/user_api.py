@@ -146,26 +146,29 @@ def _safe_path(path: str) -> str:
             return label
     return "[Hidden]"
 
+def _local_user_id() -> str:
+    """统一状态文件 ``user`` 分区里的用户 ID。"""
+    user = user_status.get_section("user")
+    return str(user.get("user_id") or "").strip() if isinstance(user, dict) else ""
+
+
 def _restore_cookies(session, base: str) -> None:
-    """从统一状态文件的 session 分区恢复登录 Cookie。"""
+    """恢复登录态：用户 ID 取 user 分区，登录签名取 session 分区。"""
     data = user_status.get_section("session")
-    if not isinstance(data, dict):
-        return
-    cookies = data.get("cookies")
-    if not isinstance(cookies, dict):
+    sig = str(data.get("login_sig") or "").strip() if isinstance(data, dict) else ""
+    uid = _local_user_id()
+    if not uid or not sig:
         return
     host = urlsplit(base).hostname or ""
-    restored = 0
-    for name in _LOGIN_COOKIES:
-        value = cookies.get(name)
-        if isinstance(value, str) and value:
-            try:
-                session.cookies.set(name, value, domain=host, path="/")
-                restored += 1
-            except Exception:
-                pass
+    for name, value in (("login_user", uid), ("login_sig", sig)):
+        try:
+            session.cookies.set(name, value, domain=host, path="/")
+        except Exception:
+            pass
+
+
 def _save_cookies(session) -> None:
-    """把登录 Cookie 写进统一状态文件的 session 分区。"""
+    """只保存登录签名；用户 ID 已经在 user 分区，不再重复写一份。"""
     cookies = {}
     try:
         for c in session.cookies:
@@ -173,12 +176,14 @@ def _save_cookies(session) -> None:
                 cookies[c.name] = c.value
     except Exception:
         return
-    if len(cookies) < len(_LOGIN_COOKIES):
+    sig = str(cookies.get("login_sig") or "").strip()
+    if not sig or not _local_user_id():
         return
     try:
-        user_status.set_section("session", {"cookies": cookies, "saved_at": time.time()})
+        user_status.set_section("session", {"login_sig": sig})
     except Exception as exc:
         print(f"[UserAPI] 保存登录态失败: {exc}")
+
 
 def clear_session() -> None:
     """清空session。"""
@@ -191,13 +196,12 @@ def clear_session() -> None:
         _session = None
         _session_base = ""
 
+
 def has_session() -> bool:
-    """本地是否保存了完整登录态。"""
+    """本地是否保存了完整登录态（用户 ID + 登录签名）。"""
     data = user_status.get_section("session")
-    cookies = data.get("cookies") if isinstance(data, dict) else None
-    return isinstance(cookies, dict) and all(
-        isinstance(cookies.get(name), str) and cookies.get(name)
-        for name in _LOGIN_COOKIES)
+    sig = str(data.get("login_sig") or "").strip() if isinstance(data, dict) else ""
+    return bool(sig and _local_user_id())
 
 def _get_session():
     """内部获取session。"""
