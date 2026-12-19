@@ -1603,6 +1603,10 @@
 <td><code>ExtendTranslateSource</code></td>
 <td>往启动器的翻译源里加词条，一般用不到</td>
 </tr>
+<tr>
+<td><code>ExtendFontSource</code></td>
+<td>注册插件自定义 TTF 字体源（追加 <code>CustomFontSource</code>），启动游戏时转移到游戏字体目录</td>
+</tr>
 </tbody>
 </table>
 <p><strong>3. 打日志用 <code>print(..., flush=True)</code>。</strong> 启动器的控制台里能看到；写没写 <code>flush=True</code>
@@ -1615,7 +1619,7 @@
 </ol>
 <div class="highlight"><pre><span></span><code><a id="__codelineno-3-1" name="__codelineno-3-1" href="#__codelineno-3-1"></a>载入插件 你好世界...
 <a id="__codelineno-3-2" name="__codelineno-3-2" href="#__codelineno-3-2"></a>[你好世界] 你好，世界
-<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>[你好世界] 我拿到的东西：['AddonManager', 'AddonName', 'ExtendTranslateSource', 'Namespaces']
+<a id="__codelineno-3-3" name="__codelineno-3-3" href="#__codelineno-3-3"></a>[你好世界] 我拿到的东西：['AddonManager', 'AddonName', 'ExtendFontSource', 'ExtendTranslateSource', 'Namespaces']
 <a id="__codelineno-3-4" name="__codelineno-3-4" href="#__codelineno-3-4"></a>插件 你好世界 初始化完成!
 </code></pre></div>
 <p>改一下 <code>addon_info.json</code> 里的 <code>招呼语</code>，重启启动器，第二行就跟着变了——这一圈跑通，
