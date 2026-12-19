@@ -801,10 +801,23 @@ function renderPlayerWarehouse() {
   }
   const signature = items.map(item => [item.id, item.count, item.icon].join(':'))
     .join('|');
-  const shouldStagger = (!!ovRevealPending.warehouse ||
-    !ovWarehouseSignature || signature !== ovWarehouseSignature) &&
-    !ovPrefersReducedMotion();
+  const grid = root.querySelector('.ov-items-grid');
+  const changed = signature !== ovWarehouseSignature;
+  const reveal = !!ovRevealPending.warehouse;
   ovRevealPending.warehouse = false;
+  if (grid && !changed) {
+    // 数据没变就不重建 DOM：重建会让旧内容先闪一帧轮廓，再被渐入动画盖掉。
+    // 只有切回背包页需要“重播”时，原地重启动画即可。
+    ovWarehouseSignature = signature;
+    if (reveal && !ovPrefersReducedMotion()) {
+      grid.classList.remove('ov-stagger');
+      void grid.offsetWidth;
+      grid.classList.add('ov-stagger');
+    }
+    return;
+  }
+  const shouldStagger = (reveal || changed || !ovWarehouseSignature) &&
+    !ovPrefersReducedMotion();
   ovWarehouseSignature = signature;
   let html = '<div class="ov-items-grid' +
     (shouldStagger ? ' ov-stagger' : '') + '">';
