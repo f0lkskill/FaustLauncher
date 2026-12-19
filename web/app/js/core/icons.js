@@ -36,6 +36,7 @@ const ICONS = {
   fileAdditionOne: 'file-addition-one.svg',
   fileStaffOne: 'file-staff-one.svg',
   fileSuccess: 'file-success.svg',
+  filter: 'filter.svg',
   folderDownload: 'folder-download.svg',
   hamburger: 'hamburger-button.svg',
   harm: 'harm.svg',

@@ -6,8 +6,8 @@
  *   · 下载任务列表模型、进度/失败/移除、FAB 与抽屉开合
  *   · 云端插件/Mod 列表(资源管理式布局): 搜索、分页、安装、详情模态
  * 本文件提供:
- *  函数: applyDownloadedStyle / markItemDownloaded / addDownloadTask / updateDownloadTask / failDownloadTask / removeDownloadTask / updateFabVisibility / maybeCloseDrawer / toggleDrawer / renderDownloadDrawer / startDownloadItem / updateDownloadCountDisplay / initDownloadCenter / loadDCDisplay / renderDCList / renderDCPagination / markCardInstalled / markCardIsNew / buildDCCard / dcAuthorLinks / openDcModal
- *  状态/常量: downloadedSeen / _currentRec / downloadTasks / dcKind / dcPage / dcSearch / dcAddonItems / dcModItems / dcAddonTagsStyle / dcModTagsStyle
+ *  函数: applyDownloadedStyle / markItemDownloaded / addDownloadTask / updateDownloadTask / failDownloadTask / removeDownloadTask / updateFabVisibility / maybeCloseDrawer / toggleDrawer / renderDownloadDrawer / startDownloadItem / updateDownloadCountDisplay / initDownloadCenter / loadDCDisplay / dcAvailableFilterTags / syncDCFilterButton / toggleDCFilterMenu / renderDCList / renderDCPagination / markCardInstalled / markCardIsNew / buildDCCard / dcAuthorLinks / openDcModal
+ *  状态/常量: downloadedSeen / _currentRec / downloadTasks / dcKind / dcPage / dcSearch / dcAddonItems / dcModItems / dcAddonTagsStyle / dcModTagsStyle / dcHiddenTags
  * 依赖: 依赖 bootstrap/state/utils/ui.tilt
  * 加载顺序: 17/22    (拆分自原 app.js 行 1105-1518)
  * ============================================================================== */
@@ -398,15 +398,39 @@ let dcAddonItems = [];
 let dcModItems = [];
 let dcAddonTagsStyle = {};
 let dcModTagsStyle = {};
+const dcHiddenTags = { addon: new Set(), mod: new Set() };   // 按分区关闭显示的标签
 
 function dcTagsStyle(kind) {
   return kind === 'addon' ? dcAddonTagsStyle : dcModTagsStyle;
+}
+
+// ---- 标签筛选: 收集当前分区标签并控制筛选按钮状态 ----
+function dcAvailableFilterTags() {
+  return collectFilterTags(dcKind === 'addon' ? dcAddonItems : dcModItems);
+}
+
+function syncDCFilterButton() {
+  syncTagFilterButton($('#dc-filter-btn'), dcHiddenTags[dcKind], dcAvailableFilterTags());
+}
+
+function toggleDCFilterMenu() {
+  openTagFilterMenu(
+    $('#dc-filter-btn'),
+    dcAvailableFilterTags(),
+    dcTagsStyle(dcKind),
+    dcHiddenTags[dcKind],
+    () => {
+      dcPage = 1;
+      renderDCList();
+    }
+  );
 }
 
 // ---- 云端列表: 状态与初始化(首次进入才拉取) ----
 function initDownloadCenter() {
   if (!api) return;
   $$('.res-tab[data-dc]').forEach(t => t.addEventListener('click', () => {
+    closeTagFilterMenu();
     $$('.res-tab[data-dc]').forEach(x => x.classList.remove('active'));
     t.classList.add('active');
     dcKind = t.dataset.dc;
@@ -444,12 +468,15 @@ function renderDCList() {
   if (!list) return;
   list.innerHTML = '';
   let items = dcKind === 'addon' ? dcAddonItems : dcModItems;
+  if (dcHiddenTags[dcKind] && dcHiddenTags[dcKind].size) {
+    items = items.filter(it => !itemBlockedByTags(it, dcHiddenTags[dcKind]));
+  }
   if (dcSearch) {
     const kw = dcSearch.toLowerCase();
     items = items.filter(it =>
       (it.name || '').toLowerCase().includes(kw) ||
       (it.desc || '').toLowerCase().includes(kw) ||
-      normalizeTags(it.tags).some(tag => tag.toLowerCase().includes(kw)));
+      itemFilterTags(it).some(tag => tag.toLowerCase().includes(kw)));
   }
   const totalPages = Math.max(1, Math.ceil(items.length / RES_PAGE_SIZE));
   if (dcPage > totalPages) dcPage = totalPages;
@@ -460,6 +487,7 @@ function renderDCList() {
     pageItems.forEach((item, i) => { const c = buildDCCard(item, dcKind); if (c) { c.style.animationDelay = (i * 0.05) + 's'; list.appendChild(c); } });
     hydrateIcons(list);
   }
+  syncDCFilterButton();
   renderDCPagination($('#dc-pagination'), items.length, totalPages);
 }
 

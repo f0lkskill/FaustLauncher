@@ -16,6 +16,7 @@
 let resInited = false;   // 资源管理页首次进入标记 (默认插件模式)
 
 function switchPage(name) {
+  if (typeof closeTagFilterMenu === 'function') closeTagFilterMenu();
   currentPage = name;
   document.body.classList.toggle('user-page-active', name === 'user');
   document.body.classList.toggle('inbox-page-active', name === 'inbox');
@@ -259,6 +260,9 @@ function bindEvents() {
   if (resSearchEl) resSearchEl.addEventListener('input', () => { resSearch = resSearchEl.value.trim(); resPage = 1; renderResList(); });
   const dcSearchEl = $('#dc-search');
   if (dcSearchEl) dcSearchEl.addEventListener('input', () => { dcSearch = dcSearchEl.value.trim(); dcPage = 1; renderDCList(); });
+  // 资源管理/下载中心标签筛选菜单
+  on('#res-filter-btn', 'click', () => { if (typeof toggleResFilterMenu === 'function') toggleResFilterMenu(); });
+  on('#dc-filter-btn', 'click', () => { if (typeof toggleDCFilterMenu === 'function') toggleDCFilterMenu(); });
   // 手动刷新云端列表: 忽略本次启动的已获取内容, 强制重新从云端拉取
   // 该按钮是纯图标按钮, "刷新中"用图标旋转表达, 不再替换成文字
   const dcRefreshEl = $('#dc-refresh');
@@ -287,6 +291,7 @@ function bindEvents() {
   // 选择器必须限定 [data-kind]: 下载中心的 tab 用的是 [data-dc], 之前混在一起,
   // 点下载中心的 tab 会把 resKind 写成 undefined, 于是资源页右上角两组按钮全隐藏。
   $$('.res-tab[data-kind]').forEach(t => t.addEventListener('click', () => {
+    closeTagFilterMenu();
     const kind = t.dataset.kind;
     if (kind !== 'addon' && kind !== 'mod') return;
     resKind = kind;

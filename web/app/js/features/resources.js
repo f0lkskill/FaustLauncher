@@ -8,9 +8,10 @@
  *   · 进入本页的加载态: 立刻清空旧列表 + 转圈, 直到本次刷新结束再渲染
  * 本文件提供:
  *  函数: normalizeResKind / syncResTabs / syncResActions / bindResReinstallButtons / refreshMods / renderResFromCache / resNeedsFetch /
- *        setResLoading / enterResourcePage / confirmReinstall / renderResList / renderResPagination /
- *        authorLinksHtml / buildResCard / renderSettingsFields / collectSettingsFields / openResModal
- *  状态/常量: resKind / resPage / RES_PAGE_SIZE / resSearch / resAddons / resMods / resAddonTagsStyle / resModTagsStyle / resRefreshing / resRefreshedAt / RES_REFRESH_GAP / SETTING_LABELS /
+ *        setResLoading / enterResourcePage / confirmReinstall / resAvailableFilterTags / syncResFilterButton / toggleResFilterMenu /
+ *        renderResList / renderResPagination / authorLinksHtml / buildResCard / renderSettingsFields / collectSettingsFields / openResModal
+ *  状态/常量: resKind / resPage / RES_PAGE_SIZE / resSearch / resAddons / resMods / resAddonTagsStyle / resModTagsStyle / resHiddenTags /
+ *            resRefreshing / resRefreshedAt / RES_REFRESH_GAP / SETTING_LABELS /
  *            resIconCache / resIconInflight
  *  函数(图标): resIconKey / resIconFor / hydrateResIcons —— 图标按当前页按需向后端要, 不随列表一起传
  * 依赖: bootstrap($/api) / state / utils; 卡片的 3D 跟随效果由 ui/tilt.js 的 addCardTilt 提供
@@ -28,6 +29,7 @@ const seenAddonLoadErrors = new Map();   // 已提示过的插件载入错误，
 let resMods = [];               // Mod 列表
 let resAddonTagsStyle = {};     // 云端插件目录 tags_style
 let resModTagsStyle = {};       // 云端 Mod 目录 tags_style
+const resHiddenTags = { addon: new Set(), mod: new Set() };   // 按分区关闭显示的标签
 
 function resTagsStyle(kind) {
   return (kind || resKind) === 'addon' ? resAddonTagsStyle : resModTagsStyle;
@@ -400,18 +402,46 @@ function confirmReinstall(kind, dirs, label) {
   };
 }
 
+// ---- 标签筛选: 收集当前分区标签并控制筛选按钮状态 ----
+function resAvailableFilterTags() {
+  const kind = normalizeResKind();
+  return collectFilterTags(kind === 'addon' ? resAddons : resMods);
+}
+
+function syncResFilterButton() {
+  const kind = normalizeResKind();
+  syncTagFilterButton($('#res-filter-btn'), resHiddenTags[kind], resAvailableFilterTags());
+}
+
+function toggleResFilterMenu() {
+  const kind = normalizeResKind();
+  openTagFilterMenu(
+    $('#res-filter-btn'),
+    resAvailableFilterTags(),
+    resTagsStyle(kind),
+    resHiddenTags[kind],
+    () => {
+      resPage = 1;
+      renderResList();
+    }
+  );
+}
+
 // ---- 列表渲染: 分区 / 搜索 / 分页 ----
 function renderResList() {
   const list = $('#res-list');
   if (!list) return;
   list.innerHTML = '';
   let items = resKind === 'addon' ? resAddons : resMods;
+  if (resHiddenTags[resKind] && resHiddenTags[resKind].size) {
+    items = items.filter(it => !itemBlockedByTags(it, resHiddenTags[resKind]));
+  }
   if (resSearch) {
     const kw = resSearch.toLowerCase();
     items = items.filter(it =>
       (it.name || '').toLowerCase().includes(kw) ||
       (it.description || '').toLowerCase().includes(kw) ||
-      normalizeTags(it.tags).some(tag => tag.toLowerCase().includes(kw)));
+      itemFilterTags(it).some(tag => tag.toLowerCase().includes(kw)));
   }
   // 显示顺序: 已启用的排前面, 已禁用的一律沉到后面 (组内保持后端给的顺序)。
   // 重排只发生在"整页刷新"时 (切换页面 / 换分区 / 搜索 / 翻页 / 后端通知刷新);
@@ -427,6 +457,7 @@ function renderResList() {
     // 图标按需补: 只拉当前页这几张, 不阻塞首屏渲染
     hydrateResIcons(pageItems, list);
   }
+  syncResFilterButton();
   renderResPagination($('#res-pagination'), items.length, totalPages);
 }
 

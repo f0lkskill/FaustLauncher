@@ -6,7 +6,8 @@
  *   · 远程图标统一走后端 get_icon(带磁盘缓存)批量补水 hydrateIcons
  *   · 字节/速率格式化, 以及路径显示缩写 shortPath
  * 本文件提供:
- *  函数: esc / normalizeTags / normalizeTagsStyle / tagsBadgesHtml / toast / toastTop / withTimeout / hydrateIcons / fmtBytes / fmtSpeed / shortPath
+ *  函数: esc / normalizeTags / normalizeTagsStyle / tagsBadgesHtml / toast / toastTop / withTimeout / hydrateIcons / fmtBytes / fmtSpeed / shortPath /
+ *        itemFilterTags / collectFilterTags / itemBlockedByTags / syncTagFilterButton / closeTagFilterMenu / openTagFilterMenu
  * 依赖: 依赖 bootstrap.js(api)
  * 加载顺序: 3/22    (拆分自原 app.js 行 242-313 + 1972-1988)
  * ============================================================================== */
@@ -372,6 +373,160 @@ function shortPath(p) {
   document.addEventListener('mousedown', hide, true);
   window.addEventListener('blur', hide);
 })();
+
+// ---- 标签筛选 ----
+// 标签默认全部开启 (hiddenTags 为空), 用户关闭某个标签后隐藏带该标签的资源;
+// "新发布" 同时兼容云端标签和条目上的 is_new 徽标。
+const TAG_FILTER_NEW = '新发布';
+let _tagFilterMenu = null;
+
+function itemFilterTags(item) {
+  const tags = normalizeTags(item && item.tags);
+  if (item && item.is_new && tags.indexOf(TAG_FILTER_NEW) === -1) tags.push(TAG_FILTER_NEW);
+  return tags;
+}
+
+function collectFilterTags(items) {
+  const result = [];
+  const seen = new Set();
+  (items || []).forEach(item => {
+    itemFilterTags(item).forEach(tag => {
+      if (!tag || seen.has(tag)) return;
+      seen.add(tag);
+      result.push(tag);
+    });
+  });
+  return result;
+}
+
+function itemBlockedByTags(item, hiddenTags) {
+  if (!hiddenTags || !hiddenTags.size) return false;
+  return itemFilterTags(item).some(tag => hiddenTags.has(tag));
+}
+
+function syncTagFilterButton(btn, hiddenTags, availableTags) {
+  if (!btn) return;
+  const hiddenCount = (availableTags || []).filter(tag => hiddenTags && hiddenTags.has(tag)).length;
+  btn.classList.toggle('has-filter', hiddenCount > 0);
+  btn.classList.toggle('menu-open', !!(_tagFilterMenu && _tagFilterMenu.anchor === btn));
+  btn.setAttribute('aria-expanded', (_tagFilterMenu && _tagFilterMenu.anchor === btn) ? 'true' : 'false');
+}
+
+function closeTagFilterMenu() {
+  if (!_tagFilterMenu) return;
+  const menu = _tagFilterMenu;
+  _tagFilterMenu = null;
+  document.removeEventListener('mousedown', menu.onOutside, true);
+  document.removeEventListener('keydown', menu.onKey, true);
+  document.removeEventListener('scroll', menu.onScroll, true);
+  window.removeEventListener('resize', menu.onClose);
+  window.removeEventListener('blur', menu.onClose);
+  if (menu.anchor) {
+    menu.anchor.classList.remove('menu-open');
+    menu.anchor.setAttribute('aria-expanded', 'false');
+  }
+  if (menu.el && menu.el.parentNode) menu.el.parentNode.removeChild(menu.el);
+}
+
+function openTagFilterMenu(anchor, tags, styles, hiddenTags, onChange) {
+  if (!anchor) return;
+  if (_tagFilterMenu && _tagFilterMenu.anchor === anchor) {
+    closeTagFilterMenu();
+    return;
+  }
+  closeTagFilterMenu();
+
+  const styleMap = normalizeTagsStyle(styles);
+  const menu = document.createElement('div');
+  menu.className = 'tag-filter-menu';
+  menu.setAttribute('role', 'menu');
+  menu.innerHTML =
+    '<div class="tag-filter-head">' +
+      '<span>标签筛选</span>' +
+      '<button class="tag-filter-reset" type="button">全部显示</button>' +
+    '</div>' +
+    '<div class="tag-filter-items"></div>';
+
+  const itemsBox = menu.querySelector('.tag-filter-items');
+  const resetBtn = menu.querySelector('.tag-filter-reset');
+
+  function renderRows() {
+    if (!tags.length) {
+      itemsBox.innerHTML = '<div class="tag-filter-empty">当前没有可筛选的标签</div>';
+      resetBtn.hidden = true;
+      return;
+    }
+    itemsBox.innerHTML = tags.map(tag => {
+      const on = !hiddenTags.has(tag);
+      const color = styleMap[tag] || '';
+      return '<button class="tag-filter-item' + (on ? '' : ' off') + '" type="button"' +
+          ' role="menuitemcheckbox" aria-checked="' + on + '" data-tag="' + esc(tag) + '">' +
+        '<span class="tag-filter-check">' + (on ? iconSvg('checkOne') : '') + '</span>' +
+        '<span class="tag-filter-dot"' +
+          (color ? ' style="--tag-filter-color:' + esc(color) + '"' : '') + '></span>' +
+        '<span class="tag-filter-label">' + esc(tag) + '</span>' +
+      '</button>';
+    }).join('');
+    resetBtn.hidden = !tags.some(tag => hiddenTags.has(tag));
+  }
+
+  function notifyChange() {
+    if (typeof onChange === 'function') onChange();
+  }
+
+  itemsBox.addEventListener('click', (e) => {
+    const row = e.target && e.target.closest ? e.target.closest('.tag-filter-item') : null;
+    if (!row) return;
+    const tag = row.dataset.tag;
+    if (hiddenTags.has(tag)) hiddenTags.delete(tag);
+    else hiddenTags.add(tag);
+    renderRows();
+    notifyChange();
+  });
+
+  resetBtn.addEventListener('click', () => {
+    hiddenTags.clear();
+    renderRows();
+    notifyChange();
+  });
+
+  renderRows();
+  document.body.appendChild(menu);
+
+  const rect = anchor.getBoundingClientRect();
+  const menuRect = menu.getBoundingClientRect();
+  let left = rect.left;
+  if (left + menuRect.width > window.innerWidth - 8) left = window.innerWidth - menuRect.width - 8;
+  let top = rect.bottom + 6;
+  if (top + menuRect.height > window.innerHeight - 8) top = rect.top - menuRect.height - 6;
+  menu.style.left = Math.max(8, left) + 'px';
+  menu.style.top = Math.max(8, top) + 'px';
+
+  const onOutside = (e) => {
+    if (menu.contains(e.target) || anchor.contains(e.target)) return;
+    closeTagFilterMenu();
+  };
+  const onKey = (e) => {
+    if (e.key === 'Escape') {
+      closeTagFilterMenu();
+      anchor.focus();
+    }
+  };
+  const onScroll = (e) => {
+    if (menu.contains(e.target)) return;
+    closeTagFilterMenu();
+  };
+  const onClose = () => closeTagFilterMenu();
+
+  _tagFilterMenu = { el: menu, anchor, onOutside, onKey, onScroll, onClose };
+  anchor.classList.add('menu-open');
+  anchor.setAttribute('aria-expanded', 'true');
+  document.addEventListener('mousedown', onOutside, true);
+  document.addEventListener('keydown', onKey, true);
+  document.addEventListener('scroll', onScroll, true);
+  window.addEventListener('resize', onClose);
+  window.addEventListener('blur', onClose);
+}
 // ---------------- 分页器（页数多时折叠中间页码） ----------------
 /* 固定尺寸的方形页码按钮: 数字位数不同也不改变按钮大小; 页数多时首页/末页 +
    当前页前后各一个, 中间折成 …。opts: { page, totalPages, onChange(page) } */
