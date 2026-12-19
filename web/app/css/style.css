@@ -1808,7 +1808,7 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 /* ---------- 下载任务抽屉 ---------- */
 .dl-fab {
   position: fixed; right: 22px; bottom: 22px; z-index: 60;
-  width: 56px; height: 52px; border-radius: 999px;
+  width: 56px; height: 56px; aspect-ratio: 1; border-radius: 50%;
   padding: 0; cursor: pointer;
   border: 1px solid var(--border-2);
   background: linear-gradient(135deg, var(--accent), var(--accent-2));
