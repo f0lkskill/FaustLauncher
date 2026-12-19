@@ -1238,14 +1238,20 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 }
 .pipe-detail-ico {
   flex: 0 0 auto;
+  position: relative; top: 6px;
   font-size: 46px; line-height: 1;
   transform-origin: center bottom;
   filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.45));
 }
-#pipeline-card.running .pipe-detail-ico { animation: pipeIconBob .9s ease-in-out infinite; }
-@keyframes pipeIconBob {
-  0%, 100% { transform: translateY(0) scale(1); }
-  50% { transform: translateY(-5px) scale(1.04); }
+/* 工作中：每隔一段时间左右摇摆一次，像在点头干活；其余时间保持静止。 */
+#pipeline-card.running .pipe-detail-ico { animation: pipeIconSway 3.6s ease-in-out infinite; }
+@keyframes pipeIconSway {
+  0%, 55%, 100% { transform: rotate(0deg); }
+  62% { transform: rotate(-9deg); }
+  70% { transform: rotate(8deg); }
+  78% { transform: rotate(-6deg); }
+  86% { transform: rotate(4deg); }
+  94% { transform: rotate(-2deg); }
 }
 .pipe-detail-ico img { width: 52px; height: 52px; object-fit: contain; }
 .pipe-detail-text {
