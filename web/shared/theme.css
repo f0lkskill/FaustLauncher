@@ -69,7 +69,7 @@
   /* ---- 形状 / 字体 ---- */
   --radius: 14px;
   --radius-sm: 8px;
-  --font: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", system-ui, sans-serif;
+  --font: "Microsoft YaHei", "微软雅黑", "Microsoft YaHei UI", "PingFang SC", "Segoe UI", system-ui, sans-serif;
   --mono: "Cascadia Code", "Consolas", monospace;
   /* ---- 兼容别名: 部分旧子页/工具页沿用这些变量名 ---- */
   --muted: var(--text-3);

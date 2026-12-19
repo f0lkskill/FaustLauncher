@@ -91,7 +91,7 @@
   --sidebar-w: 228px;
   --term-h: 250px;
   --term-handle-h: 36px;
-  --font: "Microsoft YaHei UI", "PingFang SC", "Segoe UI", system-ui, sans-serif;
+  --font: "Microsoft YaHei", "微软雅黑", "Microsoft YaHei UI", "PingFang SC", "Segoe UI", system-ui, sans-serif;
   --mono: "Cascadia Code", "Consolas", monospace;
 }
 
@@ -156,7 +156,7 @@ body {
   -webkit-backface-visibility: hidden;
 }
 /* 动画进行中: 临时摘掉毛玻璃 (由 forceRepaint 加/去 body.animating) */
-body.animating .card,
+body.animating .card::before,
 body.animating .res-card,
 body.animating .dc-card,
 body.animating .link-card,
@@ -447,10 +447,22 @@ body.no-hw .hero {
   background: rgba(var(--panel-rgb), var(--panel-alpha));
   border: 1px solid var(--border);
   border-radius: var(--radius);
-  backdrop-filter: blur(calc(var(--glass-factor) * 22px));
-  -webkit-backdrop-filter: blur(calc(var(--glass-factor) * 22px));
   padding: 20px;
   margin-bottom: 18px;
+}
+/* 毛玻璃放在负层级伪元素上，而不是卡片本身：
+   backdrop-filter 会把卡片内容卷进一张单独的合成面重新栅格化，
+   在 Windows 分数缩放（125%/150%）下卡片里的文字会明显发虚。
+   伪元素只负责模糊身后的背景，文字仍在普通图层里绘制。 */
+.card::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  pointer-events: none;
+  backdrop-filter: blur(calc(var(--glass-factor) * 22px));
+  -webkit-backdrop-filter: blur(calc(var(--glass-factor) * 22px));
 }
 .card-head { display: flex; align-items: center; justify-content: space-between; margin-bottom: 12px; }
 .card-head h3 { font-size: 16px; font-weight: 600; }
@@ -486,7 +498,7 @@ body.no-hw .hero {
 .dc-tab.active {
   /* 纯色高亮: 渐变在这里显得很跳, 用一层淡淡的主题色就够 */
   border-color: rgba(var(--accent-rgb), 0.45);
-  color: var(--text); font-weight: 600;
+  color: var(--text); font-weight: 700;
   background: rgba(var(--accent-rgb), 0.10);
 }
 .dc-content { display: flex; flex-direction: column; gap: 12px; min-height: 200px; }
@@ -569,7 +581,7 @@ body.no-hw .hero {
 .res-tab.active {
   /* 纯色高亮: 渐变在这里显得很跳, 用一层淡淡的主题色就够 */
   border-color: rgba(var(--accent-rgb), 0.45);
-  color: var(--text); font-weight: 600;
+  color: var(--text); font-weight: 700;
   background: rgba(var(--accent-rgb), 0.10);
 }
 .res-actions { display: flex; gap: 8px; flex-wrap: wrap; }
@@ -2932,7 +2944,7 @@ body.user-page-active.animating .res-card {
 .player-tab:hover { color: var(--text); }
 .player-tab.active {
   border-color: rgba(var(--accent-rgb), .45);
-  color: var(--text); font-weight: 600;
+  color: var(--text); font-weight: 700;
   background: rgba(var(--accent-rgb), .10);
 }
 /* 三个分区统一以成就页原始总高度为基准：每页 5 张卡 + 分页 = 467px，
