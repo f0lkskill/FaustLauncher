@@ -32,7 +32,10 @@ SKIP_FRAMES = {
     ("app_core.py", "add_terminal_message"),
 }
 
-_TAG_RE = re.compile(r"^\[([^\[\]\r\n]{1,16})\][ \t]+(\S.*)$", re.S)
+# 正文前缀标签：`[成就监测] 正文` / `[ModForceUninstall] 正文` → 区域=标签, 正文=去掉前缀。
+# 上限放宽到 32：模块名可能超过 16 字符（如 17 字符的 ModForceUninstall），
+# 太短会导致前缀无法提升为前面的区域标签、反而留在正文里。
+_TAG_RE = re.compile(r"^\[([^\[\]\r\n]{1,32})\][ \t]+(\S.*)$", re.S)
 
 PALETTE = {
     "reset": "\x1b[0m",
