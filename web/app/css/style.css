@@ -641,7 +641,8 @@ body.no-hw .hero {
 .btn-ico .ico { width: 17px; height: 17px; margin-right: 0; }
 /* 标签筛选按钮: 打开菜单或有标签被关闭时高亮, 并显示一个状态小圆点 */
 .res-filter-btn { position: relative; }
-.res-toolbar .res-filter-btn { padding: 8px 10px; }
+/* 工具栏里的纯图标按钮统一为正方形, 避免水平内边距把宽度撑大 */
+.res-toolbar .btn.btn-icon { width: 34px; height: 34px; padding: 0; flex: 0 0 34px; }
 .res-filter-btn.has-filter,
 .res-filter-btn.menu-open {
   color: var(--accent);
