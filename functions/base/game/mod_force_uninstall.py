@@ -711,7 +711,7 @@ def _run_uninstall(items, *, dry_run: bool = False, log=None):
         if not restorable:
             missing.append(name)
             if log:
-                log(f"[ModForceUninstall] 跳过 {name}: 未找到原版备份，不修改原版资源")
+                log(f"[ModForceUninstall] 跳过 {name}: 未找到原版备份")
             continue
 
         if dry_run:

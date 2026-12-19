@@ -605,8 +605,7 @@ class PlayerManager:
             return 0
         added = int(recorded.get("added") or 0)
         if added > 0:
-            print(f"[Player] {event}：记录游戏启动 +{added} 次"
-                  f"（累计 {recorded.get('count')} 次）")
+            print(f"[Player] {event}：记录游戏新启动次数 {added} 次。")
         return added
 
     def _probe_startup_launches(self, db, key, data, running):
