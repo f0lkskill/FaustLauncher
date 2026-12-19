@@ -566,11 +566,11 @@ body.no-hw .hero {
   transform: none !important;
 }
 .res-toolbar {
-  display: flex; align-items: center; justify-content: flex-start; gap: 12px;
-  flex-wrap: wrap; padding: 8px 12px; margin-bottom: 0;
+  display: flex; align-items: center; justify-content: flex-start; gap: 8px;
+  flex-wrap: nowrap; padding: 8px 12px; margin-bottom: 0;
 }
-.res-tabs { display: flex; gap: 8px; }
-.res-toolbar .btn { padding: 8px 14px; font-size: 13px; flex-shrink: 0; }
+.res-tabs { display: flex; gap: 8px; flex-shrink: 0; }
+.res-toolbar .btn { padding: 8px 10px; font-size: 13px; flex-shrink: 0; }
 .res-tab {
   font-family: var(--font); font-size: 13px; cursor: pointer;
   border-radius: 8px; border: 1px solid var(--border-2);
@@ -584,8 +584,8 @@ body.no-hw .hero {
   color: var(--text); font-weight: 700;
   background: rgba(var(--accent-rgb), 0.10);
 }
-.res-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
-.res-actions-group { display: flex; gap: 8px; flex-wrap: wrap; }
+.res-actions { display: flex; gap: 8px; flex-wrap: nowrap; margin-left: auto; }
+.res-actions-group { display: flex; gap: 8px; flex-wrap: nowrap; }
 /* hidden 属性优先于 display:flex, 保证按钮组按分区正确切换 */
 .res-actions-group[hidden] { display: none !important; }
 /* 破坏性按钮 (强卸载等): 常态与普通图标按钮一致, 悬停才提示危险 */
@@ -596,9 +596,13 @@ body.no-hw .hero {
   background: rgba(239, 68, 68, 0.10);
 }
 /* 搜索框 (图标 + 输入框; 图标是内联 SVG, 不能塞进 placeholder) */
+/* 搜索框固定同一计算公式: 资源管理与下载中心共享视口宽度, 因此两处等宽;
+   窗口变窄时随视口收缩, 保证工具栏保持单行不换行。 */
 .res-search-wrap {
   position: relative; display: flex; align-items: center;
-  flex: 0 0 260px; width: 260px; max-width: 100%;
+  flex: 0 0 auto;
+  width: clamp(120px, calc(100vw - 740px), 260px);
+  min-width: 120px; max-width: 260px;
 }
 /* 下载中心刷新按钮靠右, 筛选按钮紧跟搜索框右侧 */
 #dc-refresh { margin-left: auto; }

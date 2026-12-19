@@ -60,7 +60,7 @@ function _tagHexRgba(color, alpha) {
 function tagsBadgesHtml(tags, styles) {
   const styleMap = normalizeTagsStyle(styles);
   return normalizeTags(tags).map(tag => {
-    const color = styleMap[tag] || '';
+    const color = styleMap[tag] || (tag === TAG_FILTER_NEW ? TAG_FILTER_NEW_COLOR : '');
     const inline = color
       ? ' style="--tag-color:' + color + ';--tag-bg:' + _tagHexRgba(color, 0.14) +
         ';--tag-border:' + _tagHexRgba(color, 0.55) + '"'
@@ -378,6 +378,7 @@ function shortPath(p) {
 // 标签默认全部开启 (hiddenTags 为空), 用户关闭某个标签后隐藏带该标签的资源;
 // "新发布" 同时兼容云端标签和条目上的 is_new 徽标。
 const TAG_FILTER_NEW = '新发布';
+const TAG_FILTER_NEW_COLOR = '#22c55e';   // "新发布" 默认绿色标签
 let _tagFilterMenu = null;
 
 function itemFilterTags(item) {
@@ -458,7 +459,7 @@ function openTagFilterMenu(anchor, tags, styles, hiddenTags, onChange) {
     }
     itemsBox.innerHTML = tags.map(tag => {
       const on = !hiddenTags.has(tag);
-      const color = styleMap[tag] || '';
+      const color = styleMap[tag] || (tag === TAG_FILTER_NEW ? TAG_FILTER_NEW_COLOR : '');
       return '<button class="tag-filter-item' + (on ? '' : ' off') + '" type="button"' +
           ' role="menuitemcheckbox" aria-checked="' + on + '" data-tag="' + esc(tag) + '">' +
         '<span class="tag-filter-check">' + (on ? iconSvg('checkOne') : '') + '</span>' +
