@@ -671,6 +671,14 @@ body.no-hw .hero {
   from { opacity: 0; transform: translateY(-4px) scale(.98); }
   to { opacity: 1; transform: translateY(0) scale(1); }
 }
+.tag-filter-menu.closing {
+  pointer-events: none;
+  animation: tagMenuOut .12s ease forwards;
+}
+@keyframes tagMenuOut {
+  from { opacity: 1; transform: translateY(0) scale(1); }
+  to { opacity: 0; transform: translateY(-4px) scale(.98); }
+}
 .tag-filter-head {
   display: flex; align-items: center; justify-content: space-between;
   padding: 4px 6px 7px; margin-bottom: 4px;

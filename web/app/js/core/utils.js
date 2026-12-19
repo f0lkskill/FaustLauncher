@@ -413,7 +413,7 @@ function syncTagFilterButton(btn, hiddenTags, availableTags) {
   btn.setAttribute('aria-expanded', (_tagFilterMenu && _tagFilterMenu.anchor === btn) ? 'true' : 'false');
 }
 
-function closeTagFilterMenu() {
+function closeTagFilterMenu(immediate) {
   if (!_tagFilterMenu) return;
   const menu = _tagFilterMenu;
   _tagFilterMenu = null;
@@ -426,7 +426,19 @@ function closeTagFilterMenu() {
     menu.anchor.classList.remove('menu-open');
     menu.anchor.setAttribute('aria-expanded', 'false');
   }
-  if (menu.el && menu.el.parentNode) menu.el.parentNode.removeChild(menu.el);
+  const el = menu.el;
+  if (!el || !el.parentNode) return;
+  const remove = () => {
+    if (el.parentNode) el.parentNode.removeChild(el);
+  };
+  // 重新打开另一个菜单时直接移除旧节点, 避免两个菜单重叠; 正常关闭播放淡出动画
+  if (immediate) {
+    remove();
+    return;
+  }
+  el.classList.add('closing');
+  el.addEventListener('animationend', remove, { once: true });
+  setTimeout(remove, 200);
 }
 
 function openTagFilterMenu(anchor, tags, styles, hiddenTags, onChange) {
@@ -435,7 +447,7 @@ function openTagFilterMenu(anchor, tags, styles, hiddenTags, onChange) {
     closeTagFilterMenu();
     return;
   }
-  closeTagFilterMenu();
+  closeTagFilterMenu(true);
 
   const styleMap = normalizeTagsStyle(styles);
   const menu = document.createElement('div');
