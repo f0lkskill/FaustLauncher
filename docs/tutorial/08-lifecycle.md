@@ -40,6 +40,7 @@ game.start(menu=(...))             # ✅ 在模块顶层启动
 | `AddonManager` | 插件管理器（能问装了什么、读设置） |
 | `Namespaces` | 命名空间入口，`_NS.space('warp')` 拿 WarpHook |
 | `ExtendTranslateSource` | 翻译扩展入口（用不上就别管） |
+| `ExtendFontSource` | 字体扩展入口：追加 `CustomFontSource` 后由启动流程转移字体 |
 
 标准开头三行：
 

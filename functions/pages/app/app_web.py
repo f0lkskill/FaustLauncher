@@ -3930,10 +3930,12 @@ class AppApi:
                     ok = True
             if not ok:
                 return {'error': f'插件 {name} 删除失败，目录仍被占用'}
-            # 删除后插件注册的自定义汉化源要同步从全局列表移除，并刷新首页芯片。
+            # 删除后插件注册的自定义汉化源/字体源要同步从全局列表移除，并刷新首页芯片。
             try:
                 if am is not None and hasattr(am, '_sync_extend_translate_source'):
                     am._sync_extend_translate_source()
+                if am is not None and hasattr(am, '_sync_extend_font_source'):
+                    am._sync_extend_font_source()
             except Exception:
                 pass
             notify_translate_source_changed()

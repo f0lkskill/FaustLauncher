@@ -12,6 +12,7 @@ import tkinter.messagebox as messagebox
 
 from functions.base.config.settings_manager import get_settings_manager
 import functions.web_update.translation_source as translation_source_lib
+import functions.web_update.font_source as font_source_lib
 from functions.extension.addon.addon_utils import AddonManager
 from functions.base.common.translation_patches import apply_patch as _apply_patch, positional_entries
 from functions.base.common.json_io import read_json, write_json
@@ -121,6 +122,10 @@ class GameLauncher:
         if self._addon_manager:
             translation_source_lib.set_extend_translate_source(self._addon_manager.extend_translate_source)
             print(f"已同步插件自定义汉化: {[x.name for x in translation_source_lib.extend_translate_source]}")
+            font_source_lib.set_extend_font_source(
+                getattr(self._addon_manager, 'extend_font_source', []))
+            if font_source_lib.extend_font_source:
+                print(f"已同步插件自定义字体: {[getattr(x, 'name', '?') for x in font_source_lib.extend_font_source]}")
         self._lang_dir = translation_source_lib.get_translation_dir()
 
     def launch(self):
@@ -682,16 +687,22 @@ class GameLauncher:
                 print(f"[Cosmetic] 技能渐变色跳过: {e}")
 
     def _copy_fonts(self):
-        """内部copyfonts相关处理。"""
+        """复制内置字体，并应用插件注册的自定义字体源。"""
         from functions.web_update.translation_source import get_game_lang_dir
         from functions.web_update.zeroasso_download import _PROJECT_ROOT as _font_root
+        manager = getattr(self, '_addon_manager', None)
+        if manager is not None and hasattr(manager, 'extend_font_source'):
+            font_source_lib.set_extend_font_source(manager.extend_font_source)
         src = os.path.join(_font_root, 'assets', 'Font')
-        if not os.path.isdir(src):
-            print(f"[Font] assets/Font 不存在 ({src}), 跳过字体转移")
-            return
         target = os.path.join(get_game_lang_dir(self._game_path), 'Font')
-        os.makedirs(target, exist_ok=True)
-        shutil.copytree(src, target, dirs_exist_ok=True)
+        if os.path.isdir(src):
+            os.makedirs(target, exist_ok=True)
+            shutil.copytree(src, target, dirs_exist_ok=True)
+        else:
+            print(f"[Font] assets/Font 不存在 ({src}), 跳过内置字体转移")
+        applied = font_source_lib.apply_custom_font_sources(target)
+        if applied:
+            print(f"[Font] 已转移插件自定义字体 {applied} 份 -> {target}")
 
     def _create_zeroasso_config(self):
         """内部创建zeroasso配置。"""

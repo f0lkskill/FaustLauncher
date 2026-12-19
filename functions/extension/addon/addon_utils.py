@@ -119,6 +119,7 @@ class _ScratchAddonManager:
         self.enabled_funcs: List[Dict[str, Any]] = []
         self.disabled_funcs: List[Dict[str, Any]] = []
         self.extend_translate_source: List[Any] = []
+        self.extend_font_source: List[Any] = []
         self.run_funcs: Dict[str, Dict[str, Any]] = {}
 
     def register_tray_item(self, item) -> None:
@@ -342,6 +343,7 @@ class AddonManager:
         self.custom_tray_items: List[Any] = []
         self.addons_dir = 'addons'
         self.extend_translate_source:list[CustomTranslateSource] = []
+        self.extend_font_source: List[Any] = []
         # 插件自己的「运行入口」：插件载入时调用 register_run_func 注册，
         # 资源页卡片只在注册过时显示 ▶ 按钮（没注册的插件完全不出现）。
         # 值形如 {'func': callable, 'title': '仓库面板'}。
@@ -359,6 +361,7 @@ class AddonManager:
         # 插件却留下旧菜单/汉化源/命名空间。
         self._addon_menu_items: Dict[str, List[Any]] = {}
         self._addon_translate_sources: Dict[str, List[Any]] = {}
+        self._addon_font_sources: Dict[str, List[Any]] = {}
         # 禁用回调刚执行过的函数 id；随后 unload_addon 再遇到同一个 on_unload
         # 时跳过，避免插件把 disabled = on_unload 后重复清理。
         self._disabled_callback_ids: Dict[str, set] = {}
@@ -697,8 +700,9 @@ class AddonManager:
     def _record_addon_side_effects(self, addon_name: str,
                                    menu_before: List[Any],
                                    custom_before: List[Any],
-                                   source_before: List[Any]) -> None:
-        """记录本次载入新增的托盘项与汉化源，供单插件卸载时回收。
+                                   source_before: List[Any],
+                                   font_before: Optional[List[Any]] = None) -> None:
+        """记录本次载入新增的托盘项、汉化源与字体源，供单插件卸载时回收。
 
         有些老插件不走 ``register_tray_item``，而是直接
         ``MANAGER.menu_items.append(...)``；这里统一按对象身份做前后对比，
@@ -712,6 +716,9 @@ class AddonManager:
         sources = self._new_items(source_before, self.extend_translate_source)
         if sources:
             self._addon_translate_sources.setdefault(addon_name, []).extend(sources)
+        font_sources = self._new_items(font_before or [], self.extend_font_source)
+        if font_sources:
+            self._addon_font_sources.setdefault(addon_name, []).extend(font_sources)
 
     def _copy_extra_files(self, addon_name: str) -> None:
         """把插件的 ``extra_files/`` 导入游戏当前语言目录。
@@ -820,6 +827,7 @@ class AddonManager:
             ADDON_ARG['AddonManager'] = self
             ADDON_ARG['AddonName'] = addon_name
             ADDON_ARG['ExtendTranslateSource'] = self.extend_translate_source
+            ADDON_ARG['ExtendFontSource'] = self.extend_font_source
             # 插件命名空间代理层：所有插件共享同一个容器，任何插件都可以
             # 往里注册自己的命名空间，其他插件按名字读取。
             # 见 namespace_registry.py。
@@ -843,13 +851,15 @@ class AddonManager:
             menu_before = list(self.menu_items)
             custom_before = list(self.custom_tray_items)
             source_before = list(self.extend_translate_source)
+            font_before = list(self.extend_font_source)
             set_current_owner(addon_name)
             try:
                 exec(compile(addon_scr, scr_path, 'exec'), module_globals)
             finally:
                 clear_current_owner()
                 self._record_addon_side_effects(
-                    addon_name, menu_before, custom_before, source_before)
+                    addon_name, menu_before, custom_before, source_before,
+                    font_before)
                 if not hasattr(self, 'gamestart_owners'):
                     self.gamestart_owners = {}
                 for f in self.gamestart_funcs[_gs_before:]:
@@ -979,6 +989,9 @@ class AddonManager:
         for source in self._addon_translate_sources.pop(name, []):
             self.extend_translate_source[:] = [
                 item for item in self.extend_translate_source if item is not source]
+        for source in self._addon_font_sources.pop(name, []):
+            self.extend_font_source[:] = [
+                item for item in self.extend_font_source if item is not source]
         self.namespaces.drop_owner(name)
         self.dep_skipped.pop(name, None)
         self._purge_addon_modules(name)
@@ -1015,6 +1028,7 @@ class AddonManager:
         self.run_funcs.clear()
         self._addon_menu_items.clear()
         self._addon_translate_sources.clear()
+        self._addon_font_sources.clear()
         self._disabled_callback_ids.clear()
         self.clear_custom_tray_items()
 
@@ -1031,6 +1045,7 @@ class AddonManager:
         try:
             with self._reload_lock:
                 self.extend_translate_source.clear()
+                self.extend_font_source.clear()
 
                 self.unload_all_addons()
                 self.scan_addons()
@@ -1139,6 +1154,7 @@ class AddonManager:
                     target_failed = True
 
             self._sync_extend_translate_source()
+            self._sync_extend_font_source()
             self._refresh_tray_menu()
             return True
 
@@ -1224,6 +1240,7 @@ class AddonManager:
                 'AddonManager': scratch,
                 'AddonName': addon_name,
                 'ExtendTranslateSource': scratch.extend_translate_source,
+                'ExtendFontSource': scratch.extend_font_source,
                 'Namespaces': self.namespaces,
             }
             builtins_dict = vars(__builtins__) if isinstance(__builtins__, ModuleType) else dict(__builtins__)
@@ -1385,6 +1402,7 @@ class AddonManager:
             print(f"[debug] 插件命名空间: {self.namespaces.snapshot()}")
 
         self._sync_extend_translate_source()
+        self._sync_extend_font_source()
 
     def _sync_extend_translate_source(self) -> None:
         """把插件注册的自定义汉化源推给翻译模块，失败只打印。"""
@@ -1397,6 +1415,17 @@ class AddonManager:
                 print(f"已同步插件自定义汉化源: {names}")
         except Exception as e:
             print(f"同步插件自定义汉化源失败: {e}")
+
+    def _sync_extend_font_source(self) -> None:
+        """把插件注册的自定义字体源推给字体模块，失败只打印。"""
+        try:
+            from functions.web_update.font_source import set_extend_font_source
+            set_extend_font_source(self.extend_font_source)
+            names = [str(getattr(x, "name", "") or "?") for x in self.extend_font_source]
+            if names:
+                print(f"已同步插件自定义字体源: {names}")
+        except Exception as e:
+            print(f"同步插件自定义字体源失败: {e}")
 
     def run_game_start_event(self) -> None:
         """依次触发插件注册的游戏启动回调，单个失败不影响后续。"""

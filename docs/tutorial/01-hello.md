@@ -71,6 +71,7 @@ FaustLauncher/
 | `AddonManager` | 启动器的插件管理器，`get_addon_info(名字)` 能拿清单和设置 |
 | `Namespaces` | 命名空间容器，`space('warp')` 拿到 WarpHook 的能力（第 02 篇用） |
 | `ExtendTranslateSource` | 往启动器的翻译源里加词条，一般用不到 |
+| `ExtendFontSource` | 注册插件自定义 TTF 字体源（追加 `CustomFontSource`），启动游戏时转移到游戏字体目录 |
 
 **3. 打日志用 `print(..., flush=True)`。** 启动器的控制台里能看到；写没写 `flush=True`
 决定了它是「立刻出现」还是「攒一批才出现」——排查问题时差别很大。
@@ -84,7 +85,7 @@ FaustLauncher/
 ```text
 载入插件 你好世界...
 [你好世界] 你好，世界
-[你好世界] 我拿到的东西：['AddonManager', 'AddonName', 'ExtendTranslateSource', 'Namespaces']
+[你好世界] 我拿到的东西：['AddonManager', 'AddonName', 'ExtendFontSource', 'ExtendTranslateSource', 'Namespaces']
 插件 你好世界 初始化完成!
 ```
 
