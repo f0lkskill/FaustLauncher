@@ -644,15 +644,15 @@ body.no-hw .hero {
 }
 .res-empty { color: var(--text-3); font-size: 13px; padding: 30px 6px; text-align: center; }
 /* 资源卡片: 渐变描边 + 毛玻璃, 3D 跟随鼠标 (JS 驱动), 外层容器不受影响 */
-/* 资源管理/下载中心 卡片初始化动画 (transform/opacity 不影响布局, 不闪烁) */
+/* 资源管理/下载中心 卡片初始化动画 (opacity/scale 不影响滚动溢出, 避免加载时闪出滚动条) */
 @keyframes cardPopIn {
-  from { opacity: 0; transform: translateY(16px) scale(.97); }
-  to { opacity: 1; transform: translateY(0) scale(1); }
+  from { opacity: 0; transform: scale(.97); }
+  to { opacity: 1; transform: scale(1); }
 }
 /* 禁用卡片: 出现动画直接结束到禁用透明度, 避免动画后突兀跳变 */
 @keyframes cardPopInDim {
-  from { opacity: 0; transform: translateY(16px) scale(.97); }
-  to { opacity: .45; transform: translateY(0) scale(1); }
+  from { opacity: 0; transform: scale(.97); }
+  to { opacity: .45; transform: scale(1); }
 }
 .res-card, .dc-card { animation: cardPopIn .38s cubic-bezier(.22,.8,.36,1) backwards; }
 .res-card.disabled, .dc-card.disabled { animation-name: cardPopInDim; }
