@@ -412,7 +412,7 @@ def _fetch_note(keys, verbose=True):
                     if r.status_code != 200:
                         raise RuntimeError(f"HTTP {r.status_code}")
                     if not text.strip():
-                        raise RuntimeError("HTTP 200 但内容为空 (笔记名是否正确/是否已迁移?)")
+                        raise RuntimeError("HTTP 200 但内容为空 (笔记名是否正确?)")
                     if verbose:
                         print(f"[Cloud] {key} 获取成功: ({len(text)} 字节, {cost:.2f}s)")
                     cache_write(key, text)

@@ -612,8 +612,9 @@ def sync_playtime(overwrite: bool = True) -> dict:
     ok = bool(result.get("ok"))
     if ok:
         mark_launches_uploaded(launches)
-    print("[User] 游玩时长已同步" if ok else
-          f"[User] 游玩时长同步失败: {result.get('error') or '云端无响应'}")
+        # print("[User] 游玩时长已同步")
+    else:
+        print(f"[User] 游玩时长同步失败: {result.get('error') or '云端无响应'}")
     return {
         "ok": ok,
         "seconds": int(info["seconds"]),
@@ -648,7 +649,7 @@ def _build_player_payload() -> dict | None:
     }
 
     items = []
-    for row in overview.get("items") or []:
+    for row in overview.get("items") or []: # type: ignore
         if not isinstance(row, dict):
             continue
         items.append({
@@ -688,7 +689,8 @@ def sync_player_snapshot() -> dict:
         return {"ok": False, "skipped": True}
     result = user_api.push_player(payload)
     if result.get("ok"):
-        print("[User] 玩家快照已同步")
+        # print("[User] 玩家快照已同步")
+        pass
     else:
         print(f"[User] 玩家快照同步失败: "
               f"{result.get('error') or '云端无响应'}")
@@ -708,7 +710,7 @@ def sync_user(settings_manager=None) -> dict:
         if settings_manager is not None:
             local_name = str(
                 settings_manager.get_setting("user_name") or "").strip()
-        local_skins = list(_value(local, "unlocked_skins", []))
+        local_skins = list(_value(local, "unlocked_skins", [])) # type: ignore
 
         # 1. 确认云端身份（必要时注册或登录）。
         data, err = _server_identity(uid, {
@@ -764,7 +766,8 @@ def sync_user(settings_manager=None) -> dict:
         try:
             ach = sync_achievements(pull=True)
             if ach.get("ok"):
-                print("[User] 成就已同步")
+                # print("[User] 成就已同步")
+                pass
             else:
                 error = (ach.get("push") or {}).get("error") or "云端读取失败"
                 print(f"[User] 成就同步失败: {error}")
@@ -806,7 +809,7 @@ def push_skins(settings_manager=None) -> dict:
         if not uid:
             return {"ok": False, "user": local, "error": "本地没有用户 ID"}
 
-        local_skins = list(_value(local, "unlocked_skins", []))
+        local_skins = list(_value(local, "unlocked_skins", [])) # type: ignore
         data, err = _server_identity(uid, {"skins": local_skins})
         if data is None:
             err = err or {}
