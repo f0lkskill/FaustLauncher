@@ -690,10 +690,15 @@ def main():
         assert payload and payload["available"]
         assert payload["profile"]["level"] == 12
         assert payload["profile"]["game_launches"] == 3
-        assert payload["items"] == [{
-            "id": 201, "name": "纺锤", "count": 9,
-            "desc": "可兑换物品", "flavor": "背景故事",
-        }]
+        assert payload["core_resources"] == [
+            {"key": "lunacy", "count": 30},
+            {"key": "stamina", "count": 16},
+            {"key": "modules", "count": 7},
+        ]
+        assert payload["items"] == [{"id": 201, "count": 9}]
+        assert "name" not in payload["items"][0]
+        assert "desc" not in payload["items"][0]
+        assert "flavor" not in payload["items"][0]
         assert "game_uid" not in payload["profile"]
         captured = {}
         old_request = user_api._request

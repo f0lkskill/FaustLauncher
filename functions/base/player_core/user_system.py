@@ -676,7 +676,11 @@ def sync_playtime(overwrite: bool = True) -> dict:
 
 
 def _build_player_payload() -> dict | None:
-    """整理当前内存玩家快照，只保留服务器公开展示所需字段。"""
+    """整理当前内存玩家快照，只保留服务器公开展示所需的最小字段。
+
+    道具只上传 ``id`` / ``count``，名称、描述和背景文本由服务器按
+    ``assets/items.json`` 回填，避免每次同步都把整套文本重复写入云端笔记。
+    """
     try:
         from functions.base.player_core import player_view
         overview = player_view.get_player_overview()
@@ -704,13 +708,18 @@ def _build_player_payload() -> dict | None:
             continue
         items.append({
             "id": row.get("id"),
-            "name": row.get("name") or "",
             "count": row.get("count"),
-            "desc": row.get("desc") or "",
-            "flavor": row.get("flavor") or "",
         })
 
-    resources = overview.get("core_resources")
+    resources = []
+    for row in overview.get("core_resources") or []: # type: ignore
+        if not isinstance(row, dict):
+            continue
+        resources.append({
+            "key": row.get("key"),
+            "count": row.get("count"),
+        })
+
     return {
         "available": True,
         "enabled": True,
@@ -718,7 +727,7 @@ def _build_player_payload() -> dict | None:
         "profile": profile,
         "identities": overview.get("identities"),
         "egos": overview.get("egos"),
-        "core_resources": resources if isinstance(resources, list) else [],
+        "core_resources": resources,
         "items": items,
         "current_story_node": overview.get("current_story_node"),
         "story_progress": overview.get("story_progress"),
