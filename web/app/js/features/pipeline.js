@@ -37,6 +37,7 @@ function pipelineReset(withLaunch) {
   const card = $('#pipeline-card');
   flipGridBelow(() => { card.hidden = false; });
   card.classList.remove('visible');
+  card.classList.add('running');
   void card.offsetWidth; // 强制 reflow, 保证过渡动画生效
   requestAnimationFrame(() => card.classList.add('visible'));
   const wrap = $('#pipe-steps');
@@ -95,6 +96,8 @@ function pipelineError(detail) {
 // 启动按钮会正确回到"关闭游戏"而不是"启动游戏"。
 function finishPipelineUI() {
   pipeline.running = false;
+  const card = $('#pipeline-card');
+  if (card) card.classList.remove('running');
   // 已收尾: 停掉状态收敛轮询, 避免定时器空转
   if (typeof stopPipelineWatch === 'function') stopPipelineWatch();
   if (typeof launchBtnState !== 'undefined') {
@@ -138,7 +141,7 @@ function pipelineIdle() {
   // 流程回归初始状态: 流水线卡滑出消失, 复位进度
   clearTimeout(pipeline._hideTimer);
   const card = $('#pipeline-card');
-  card.classList.remove('visible');
+  card.classList.remove('visible', 'running');
   pipeline.running = false;
   pipeline.currentIdx = -1;
   const wrap = $('#pipe-steps');
