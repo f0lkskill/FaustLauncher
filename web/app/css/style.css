@@ -584,7 +584,7 @@ body.no-hw .hero {
   color: var(--text); font-weight: 700;
   background: rgba(var(--accent-rgb), 0.10);
 }
-.res-actions { display: flex; gap: 8px; flex-wrap: wrap; }
+.res-actions { display: flex; gap: 8px; flex-wrap: wrap; margin-left: auto; }
 .res-actions-group { display: flex; gap: 8px; flex-wrap: wrap; }
 /* hidden 属性优先于 display:flex, 保证按钮组按分区正确切换 */
 .res-actions-group[hidden] { display: none !important; }
@@ -598,8 +598,10 @@ body.no-hw .hero {
 /* 搜索框 (图标 + 输入框; 图标是内联 SVG, 不能塞进 placeholder) */
 .res-search-wrap {
   position: relative; display: flex; align-items: center;
-  flex: 1; min-width: 160px; max-width: 260px; margin-right: auto;
+  flex: 0 0 260px; width: 260px; max-width: 100%;
 }
+/* 下载中心刷新按钮靠右, 筛选按钮紧跟搜索框右侧 */
+#dc-refresh { margin-left: auto; }
 /* 用 mask 绘制实色放大镜：颜色只取皮肤变量，不再受 SVG currentColor/水合顺序影响。 */
 .res-search-wrap .res-search-ico { display: none; }
 .res-search-wrap::before {
