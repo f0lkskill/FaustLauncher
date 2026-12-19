@@ -288,16 +288,6 @@ async function syncUserFromPage() {
   }
 }
 
-function showUserLoginError(msg) {
-  const box = $('#user-login-error');
-  if (!box) return false;
-  box.textContent = msg || '';
-  box.classList.toggle('show', !!msg);
-  const input = $('#user-login-input');
-  if (input) input.classList.toggle('has-error', !!msg);
-  return true;
-}
-
 function openUserLoginModal() {
   const old = document.getElementById('user-login-modal');
   if (old) old.remove();
@@ -306,7 +296,7 @@ function openUserLoginModal() {
   panel.className = 'panel-overlay';
   panel.innerHTML = '<div class="panel-card user-modal-card">' +
     '<div class="panel-head"><h3>使用用户 ID 登录</h3>' + panelCloseBtn('user-login-close') + '</div>' +
-    '<div class="panel-body user-modal-body"><p class="user-modal-tip">输入你的用户 ID 进行登录。</p><input class="user-modal-input" id="user-login-input" type="text" placeholder="" autocomplete="off"><div class="user-modal-error" id="user-login-error" role="alert"></div></div>' +
+    '<div class="panel-body user-modal-body"><p class="user-modal-tip">输入你的用户 ID 进行登录。</p><input class="user-modal-input" id="user-login-input" type="text" placeholder="" autocomplete="off"></div>' +
     '<div class="panel-foot"><button class="btn btn-ghost" id="user-login-cancel">取消</button><button class="btn btn-primary" id="user-login-submit">登录</button></div>' +
     '</div>';
   document.body.appendChild(panel);
@@ -317,13 +307,11 @@ function openUserLoginModal() {
   $('#user-login-close').onclick = close;
   $('#user-login-cancel').onclick = close;
   panel.addEventListener('click', e => { if (e.target === panel) close(); });
-  const input = $('#user-login-input');
-  if (input) input.addEventListener('input', () => showUserLoginError(''));
   $('#user-login-submit').onclick = () => {
-    const field = $('#user-login-input');
-    const id = field ? field.value.trim() : '';
-    if (!id) { showUserLoginError('请输入用户 ID'); return; }
-    if (id === userDataValues(userPageData).id) { showUserLoginError('当前已经是该账号'); return; }
+    const input = $('#user-login-input');
+    const id = input ? input.value.trim() : '';
+    if (!id) { toast('请输入用户 ID', 'warn'); return; }
+    if (id === userDataValues(userPageData).id) { toast('当前已经是该账号', 'warn'); return; }
     // 切换账号会替换本地身份, 先让用户确认一次
     openLoginConfirmModal(id, () => doUserLogin(id, close));
   };
@@ -365,12 +353,7 @@ function openLoginConfirmModal(userId, onConfirm) {
 // 确认后真正执行登录 (只切换本地身份, 不动云端其它账号的记录)
 async function doUserLogin(id, closeLoginModal) {
   const result = await api.login_user(id).catch(e => ({ ok: false, error: String(e) }));
-  if (!result || !result.ok) {
-    const message = (result && result.error) || '登录失败';
-    // 模态窗口里优先就地提示（全局 toast 在模态打开时会让位给遮罩）。
-    if (!showUserLoginError(message)) toast(message, 'error');
-    return;
-  }
+  if (!result || !result.ok) { toast((result && result.error) || '登录失败', 'error'); return; }
   if (typeof closeLoginModal === 'function') closeLoginModal();
   // 昵称跟随新账号 (后端已写入设置项, 这里同步前端缓存与主页问候语)
   const newName = (result.cloud && result.cloud.user_name) || '';

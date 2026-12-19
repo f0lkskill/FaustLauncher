@@ -2088,10 +2088,10 @@ body.path-locked #app *:focus { outline: none; }
 .term-line.wait { color: var(--info); }
 
 /* ---------- Toast ---------- */
-#toasts { position: fixed; top: calc(var(--titlebar-h) + 16px); right: 16px; z-index: 200; display: flex; flex-direction: column; gap: 10px; }
+#toasts { position: fixed; top: calc(var(--titlebar-h) + 16px); right: 16px; z-index: 900; display: flex; flex-direction: column; gap: 10px; }
 #toasts-top {
   position: fixed; top: calc(var(--titlebar-h) + 18px); left: 50%; transform: translateX(-50%);
-  z-index: 200; display: flex; flex-direction: column; gap: 10px; align-items: center;
+  z-index: 900; display: flex; flex-direction: column; gap: 10px; align-items: center;
 }
 #toasts-top .toast { animation: toastTopIn .3s ease; }
 @keyframes toastTopIn { from { opacity: 0; transform: translateY(-14px); } to { opacity: 1; transform: none; } }
@@ -2121,10 +2121,6 @@ body.path-locked #app *:focus { outline: none; }
 @keyframes toastIn { from { opacity: 0; transform: translateX(30px); } to { opacity: 1; transform: none; } }
 @keyframes toastOut { to { opacity: 0; transform: translateX(30px); } }
 @keyframes toastTopOut { to { opacity: 0; transform: translateY(-16px); } }
-/* 模态窗口打开时让位：压到遮罩(.panel-overlay z-index:120)之下，
-   避免全局提示盖住用户正在操作的对话框。 */
-body.modal-open #toasts,
-body.modal-open #toasts-top { z-index: 110; }
 
 /* 滚动条美化 (暗色, 页面/终端统一)
    设计要点:
@@ -3383,12 +3379,6 @@ body.user-page-active.animating .res-card {
 .login-switch-arrow { color: var(--text-3); font-size: 12px; margin: 7px 0; text-align: center; }
 .user-modal-input:focus { border-color: var(--accent); box-shadow: 0 0 0 3px rgba(var(--accent-rgb), .15); }
 .user-modal-input::placeholder { color: var(--text-3); }
-.user-modal-input.has-error { border-color: var(--danger); box-shadow: 0 0 0 3px rgba(239, 68, 68, .14); }
-.user-modal-error {
-  display: none; margin-top: 8px;
-  font-size: 12.5px; line-height: 1.6; color: var(--danger);
-}
-.user-modal-error.show { display: block; }
 
 .unlock-state {
   display: inline-flex; align-items: center; gap: 7px;
