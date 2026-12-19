@@ -3012,14 +3012,15 @@ class AppApi:
         """把所有 Mod 对游戏资源的改写还原成原版（强卸载）。"""
         try:
             from functions.base.game import mod_force_uninstall as mfu
-            plan = mfu.scan()
-            if not plan:
-                return {'ok': True, 'total': 0, 'uninstalled': [], 'missing': [],
-                        'errors': [], 'message': '当前没有可卸载的 Mod'}
             result = mfu.force_uninstall_all(log=print)
             if result.get('ok'):
-                result['message'] = (f"已还原 {len(result['uninstalled'])} 处资源改写"
-                                     f"（共扫描 {result['total']} 个 Mod）")
+                if result.get('total'):
+                    result['message'] = (f"已还原 {len(result['uninstalled'])} 处资源改写"
+                                         f"（共扫描 {result['total']} 个 Mod）")
+                else:
+                    orphans = result.get('orphans_cleaned') or 0
+                    result['message'] = ('当前没有可卸载的 Mod'
+                                         + (f"，已清理 {orphans} 处孤儿残留" if orphans else ''))
             else:
                 result['message'] = (f"已还原 {len(result['uninstalled'])} 处，"
                                      f"{len(result['errors'])} 处失败")
@@ -3956,6 +3957,13 @@ class AppApi:
                     print(f"删除 Mod {name} 失败: 目录不存在 {path}", flush=True)
                     return
                 print(f"开始删除 Mod: {name} (目录 {path})", flush=True)
+                try:
+                    from functions.base.game import mod_force_uninstall as mfu
+                    restored = mfu.force_uninstall_mod(str(name), log=print)
+                    print(f"Mod {name} 资源还原完成: "
+                          f"{len(restored.get('uninstalled') or [])} 处", flush=True)
+                except Exception as e:
+                    print(f"还原 Mod {name} 游戏资源失败(继续删除): {e}", flush=True)
                 try:
                     mm.unload_mod(str(name), run_bat=True)
                     print(f"Mod {name} 卸载缓存完成", flush=True)

@@ -653,8 +653,31 @@ class ModManager:
 
         all_mod_paths = self.get_mod_path()
         if not all_mod_paths:
-            print("mods 目录下没有可处理的 mod, 跳过本轮残留清理")
+            print("mods 目录下没有可处理的 mod, 清理残留投放与孤儿资源")
+            try:
+                stale = []
+                kept = {}
+                for name, info in old_entries.items():
+                    if info.get("kind") == "manual":
+                        if info.get("derived"):
+                            kept[name] = info
+                            continue
+                        path = os.path.join(manifest_root, name)
+                        if os.path.isfile(path):
+                            entry = dict(info)
+                            entry["fingerprint"] = _stat_key(path)
+                            kept[name] = entry
+                        continue
+                    stale.append(name)
+                if stale:
+                    _remove_stale_packages(manifest_root, stale)
+                _purge_rebank_stamps(manifest_root)
+                if stale or old_entries or old_manifest.get(LOADER_KEY) is not None:
+                    _write_manifest(manifest_root, kept, loader=None)
+            except Exception as e:
+                print(f"清理残留投放失败: {e}", flush=True)
             self._cleanup_orphan_bank_backups(set())
+            self._cleanup_orphan_carra2_backups()
             return loaded_mods
         # 载入前先清掉 Mod 源目录里的 Unity 缓存元数据，避免 Installer.bat
         # 或投放复制把它们带进游戏缓存、覆盖 Unity 自己的 __info 索引。
@@ -850,7 +873,18 @@ class ModManager:
             and info.get("origin")
         }
         self._cleanup_orphan_bank_backups(active_origins)
+        self._cleanup_orphan_carra2_backups()
         return loaded_mods
+
+    def _cleanup_orphan_carra2_backups(self) -> int:
+        """还原没有生效 carra2 包引用的 Unity `__original` 孤儿缓存。"""
+        try:
+            from functions.base.game import mod_force_uninstall as mfu
+            return mfu.cleanup_orphan_carra2_backups(
+                mfu.active_carra2_hashes(), log=print)
+        except Exception as e:
+            print(f"清理孤儿资源缓存失败: {e}", flush=True)
+            return 0
 
     def _cleanup_orphan_bank_backups(self, active_origins: set) -> int:
         """清理没有被任何生效 ``.rebank`` 引用的 ``.bank.orig`` 备份。

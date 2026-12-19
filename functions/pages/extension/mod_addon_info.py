@@ -503,6 +503,11 @@ class ModAddonManagerPage:
         if os.path.exists(mod_path):
             if messagebox.askyesno("确认删除", f"确定要删除Mod {mod_name} 吗？"):
                 try:
+                    try:
+                        from functions.base.game import mod_force_uninstall as mfu
+                        mfu.force_uninstall_mod(str(mod_name), log=print)
+                    except Exception as e:
+                        print(f"还原 Mod {mod_name} 资源失败(继续删除): {e}", flush=True)
                     self.mod_manager.unload_mod(mod_name)
                     import shutil
                     shutil.rmtree(mod_path)

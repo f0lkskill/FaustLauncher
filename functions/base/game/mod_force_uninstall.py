@@ -16,10 +16,11 @@ mod 包本身保留在磁盘上（否则用户连自己装过什么都不知道�
 
 - `.carra2`: 本质是 zip。包内路径形如 `<hash1>/<hash2>/<xxx>`，对应 Unity 的
   bundle 缓存 `%LOCALAPPDATA%\\..\\LocalLow\\Unity\\ProjectMoon_LimbusCompany\\
-  <hash1>\\<hash2>`。**`<hash1>` 才是这个资源在 Unity 缓存里的索引**，`<hash2>`
-  只是某一版 bundle 的缓存名（mod 包更新或游戏重打 bundle 后会变），所以卸载时
-  直接**删掉整个 `<hash1>` 目录**，把它下面所有版本的缓存一起清掉。游戏启动时会
-  用游戏目录里的原版 bundle 重新解包出这层缓存，于是恢复到原样。
+  <hash1>\\<hash2>`。loader 修补 bundle 前会把原版保存为同目录的
+  `__original`，所以优先用它把 `__data` 还原回原版；没有备份时才删除整个
+  `<hash1>` 目录，交给游戏/Steam 重新解包。**`<hash1>` 才是这个资源在 Unity
+  缓存里的索引**，`<hash2>` 只是某一版 bundle 的缓存名（mod 包更新或游戏
+  版本重打 bundle 后会变）。
 - `.rebank` / `.bank`: 本质也是 zip。根目录 `rebank.json` 里的 `base_bank` 指明了
   被改写的 bank（`<base_bank>.bank`，位于游戏目录 `LimbusCompany_Data\\StreamingAssets\\
   Assets\\Sound\\FMODBuilds\\Desktop`）。mods 目录里如果留着 `<base_bank>.bank.orig`
@@ -116,7 +117,15 @@ def _rebank_target(path: str):
     """从 rebank 包里读出 base_bank（例如 Voice_Default_S2_4.assets）。"""
     try:
         with zipfile.ZipFile(path) as zf:
-            raw = zf.read(REBANK_MANIFEST)
+            config = next(
+                (name for name in zf.namelist()
+                 if name.replace("\\", "/").rsplit("/", 1)[-1].lower()
+                 == REBANK_MANIFEST),
+                None,
+            )
+            if not config:
+                return None
+            raw = zf.read(config)
     except (OSError, KeyError, zipfile.BadZipFile):
         return None
     try:
@@ -201,11 +210,104 @@ def _iter_mod_files(mod_name: str = None):
 
 
 def _bank_target(base: str):
-    """把 `Voice_Default_S2_4.assets` 这样的 bank 名换成游戏里的绝对路径。"""
+    """把 `Voice_Default_S2_4`（或带 `.bank` 后缀）换成游戏里的绝对路径。"""
     bank_dir = game_bank_dir()
+    base = str(base or "").strip()
     if not bank_dir or not base:
         return None
-    return os.path.join(bank_dir, base + BANK_EXT)
+    if not base.lower().endswith(BANK_EXT):
+        base += BANK_EXT
+    return os.path.join(bank_dir, base)
+
+
+def _bank_key(value) -> str:
+    """把 bank 名称/路径统一成小写、带 `.bank` 后缀的基名。"""
+    base = os.path.basename(str(value or "").strip())
+    if not base:
+        return ""
+    if not base.lower().endswith(BANK_EXT):
+        base += BANK_EXT
+    return base.lower()
+
+
+def _manifest_source_map(root: str):
+    """读取投放清单里的 `{文件名: 来源Mod}`；缺失或损坏时返回空字典。"""
+    try:
+        with open(os.path.join(root, MANIFEST_NAME), "r", encoding="utf-8-sig") as fp:
+            data = json.load(fp)
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    sources = {}
+    for name, info in data.items():
+        if str(name).startswith("__") or not isinstance(info, dict):
+            continue
+        if "source" in info:
+            sources[name] = info.get("source")
+    return sources
+
+
+def _package_belongs_to_mod(name: str, mod_name: str, sources: dict) -> bool:
+    """判断投放包是否属于指定 Mod；优先用清单来源，缺失时回退前缀。"""
+    if name in sources:
+        return sources[name] == mod_name
+    return name.startswith(mod_name + "_")
+
+
+def active_carra2_hashes(exclude_mod: str = None) -> set:
+    """收集当前已投放 carra2 包引用的 `<hash1>` 集合。
+
+    只认 `%APPDATA%/LimbusCompanyMods` 里真正投放的包：卸载/删除某 Mod 后
+    它的包已经不在，残留缓存才能被判定为孤儿。传入 `exclude_mod` 时排除
+    该 Mod 自己的投放包，供单 Mod 强卸载在删包前判断。
+    """
+    exclude = str(exclude_mod or "").strip()
+    active = set()
+    root = mods_dir()
+    if not root:
+        return active
+    sources = _manifest_source_map(root) if exclude else {}
+    for name in _listdir_safe(root):
+        if not name.lower().endswith(CARRA_EXT):
+            continue
+        if exclude and _package_belongs_to_mod(name, exclude, sources):
+            continue
+        path = os.path.join(root, name)
+        if not os.path.isfile(path):
+            continue
+        pair = _carra2_target(path)
+        if pair and pair[0]:
+            active.add(pair[0].lower())
+    return active
+
+
+def active_bank_targets(exclude_mod: str = None) -> set:
+    """收集当前已投放音效包会改写的游戏 bank 基名（小写）。"""
+    exclude = str(exclude_mod or "").strip()
+    active = set()
+    root = mods_dir()
+    if not root:
+        return active
+    sources = _manifest_source_map(root) if exclude else {}
+    for name in _listdir_safe(root):
+        lower = name.lower()
+        if not lower.endswith((REBANK_EXT, BANK_EXT)):
+            continue
+        if exclude and _package_belongs_to_mod(name, exclude, sources):
+            continue
+        path = os.path.join(root, name)
+        if not os.path.isfile(path):
+            continue
+        if lower.endswith(REBANK_EXT):
+            base = _rebank_target(path) or os.path.basename(name)[:-len(REBANK_EXT)]
+        else:
+            # 有些 Mod 把 rebank 包直接命名成 .bank，按内嵌配置解析才准确。
+            base = _rebank_target(path) or os.path.basename(name)[:-len(BANK_EXT)]
+        key = _bank_key(base)
+        if key:
+            active.add(key)
+    return active
 
 
 def _exists(kind: str, target) -> bool:
@@ -224,7 +326,8 @@ def _target_for(path: str):
             return "carra2", None
         return "carra2", os.path.join(unity_cache_root(), pair[0], pair[1])
     if lower.endswith(BANK_EXT):
-        return "rebank", _bank_target(os.path.splitext(os.path.basename(path))[0])
+        base = _rebank_target(path) or os.path.splitext(os.path.basename(path))[0]
+        return "rebank", _bank_target(base)
     base = _rebank_target(path)
     return "rebank", (_bank_target(base) if base else None)
 
@@ -294,36 +397,151 @@ def scan_mod(mod_name: str):
     return scan(name) if name else []
 
 
-def _restore_bank(target: str) -> str:
+def _carra2_hash1_dir(target: str):
+    """把 carra2 的目标路径归并到 Unity 缓存里的 `<hash1>` 目录。"""
+    if not target:
+        return None
+    root = os.path.abspath(unity_cache_root())
+    target_abs = os.path.abspath(target)
+    try:
+        rel = os.path.relpath(target_abs, root)
+    except ValueError:
+        rel = ""
+    if rel and rel != "." and not rel.startswith("..") and not os.path.isabs(rel):
+        first = rel.split(os.sep)[0]
+        candidate = os.path.join(root, first)
+        if os.path.isdir(candidate):
+            return candidate
+    if os.path.isdir(target_abs):
+        return target_abs
+    return None
+
+
+def _iter_carra2_original_backups(hash1_dir: str):
+    """遍历一个 `<hash1>` 缓存目录下所有 `__original` 备份。"""
+    try:
+        for dirpath, _dirs, files in os.walk(hash1_dir):
+            if "__original" in files:
+                yield os.path.join(dirpath, "__original")
+    except OSError:
+        return
+
+
+def _restore_carra2_backup(backup: str) -> bool:
+    """用 `__original` 备份覆盖同目录的 `__data`，成功后删掉备份。"""
+    target = os.path.join(os.path.dirname(backup), "__data")
+    if os.path.isfile(target):
+        shutil.copy2(backup, target)
+    else:
+        os.replace(backup, target)
+        return True
+    try:
+        os.remove(backup)
+    except OSError as exc:
+        # 内容已经还原，备份删不掉通常是短暂占用，下次清理还会再处理。
+        print(f"[ModForceUninstall] 已还原但暂时无法删除备份 {backup}: {exc}", flush=True)
+    return True
+
+
+def _restore_carra2_originals(hash1_dir: str, *, log=None) -> int:
+    """把一个 `<hash1>` 下所有 `__original` 还原回 `__data`，返回还原数量。"""
+    restored = 0
+    for backup in sorted(_iter_carra2_original_backups(hash1_dir)):
+        try:
+            if _restore_carra2_backup(backup):
+                restored += 1
+                data = os.path.join(os.path.dirname(backup), "__data")
+                if log:
+                    log(f"[ModForceUninstall] 已还原 {data}  <-  __original")
+        except OSError as exc:
+            if log:
+                log(f"[ModForceUninstall] 还原失败: {backup} ({exc})")
+    return restored
+
+
+def _restore_bank(target: str, *, keep_backup: bool = False) -> str:
     """还原一条 bank：优先用 mods 目录里的 .bank.orig 备份，否则删除。
 
+    还原成功后，没有其它启用 Mod 共用该 bank 时删掉备份；仍有共用时保留
+    备份，供下一次应用/卸载继续还原。删除失败时留给孤儿清理兜底。
     返回实际做的事，`restored` 或 `removed`。
     """
-    base = os.path.basename(target)[: -len(".bank")]
+    base = os.path.basename(target)[: -len(BANK_EXT)]
     backup = os.path.join(mods_dir(), base + BANK_ORIG_SUFFIX)
     if os.path.isfile(backup):
         shutil.copy2(backup, target)
+        if keep_backup:
+            return "restored"
+        try:
+            os.remove(backup)
+        except OSError as exc:
+            print(f"[ModForceUninstall] 已还原但暂时无法删除备份 {backup}: {exc}", flush=True)
         return "restored"
     os.remove(target)
     return "removed"
 
 
-def _uninstall_resource(kind: str, target: str) -> str:
+def _uninstall_resource(kind: str, target: str, *, keep_backup: bool = False) -> str:
     """还原一处被 mod 改写的资源（不判断是否存在的内部实现）。
 
-    - `carra2`: 删掉 Unity 缓存里的整个 `<hash2>` 目录，游戏会用原版 bundle
-      重新解包出这层缓存；
-    - `rebank`: 有 `.bank.orig` 备份就覆盖还原，否则删除 bank 交给 Steam
-      完整性验证重新下发。
+    - `carra2`: 优先把 Unity 缓存里的 `__original` 还原回 `__data`；没有
+      原版备份时才删掉整个 `<hash1>` 目录，游戏会用原版 bundle 重新解包；
+    - `rebank`: 有 `.bank.orig` 备份就覆盖还原并删除备份，否则删除 bank
+      交给 Steam 完整性验证重新下发。
 
     返回 `removed` / `restored`；删除失败抛 `OSError`。
     """
     if kind == "carra2":
+        hash1_dir = _carra2_hash1_dir(target)
+        if hash1_dir and os.path.isdir(hash1_dir):
+            backups = list(_iter_carra2_original_backups(hash1_dir))
+            if backups:
+                restored = _restore_carra2_originals(hash1_dir)
+                if restored == len(backups):
+                    return "restored"
+                raise OSError(f"原版缓存还原失败（可能被游戏占用）: {hash1_dir}")
+            shutil.rmtree(hash1_dir, ignore_errors=True)
+            if os.path.isdir(hash1_dir):
+                raise OSError(f"删除失败（可能被游戏或启动器占用）: {hash1_dir}")
+            return "removed"
         shutil.rmtree(target, ignore_errors=True)
         if os.path.isdir(target):
             raise OSError(f"删除失败（可能被游戏或启动器占用）: {target}")
         return "removed"
-    return _restore_bank(target)
+    return _restore_bank(target, keep_backup=keep_backup)
+
+
+def cleanup_orphan_carra2_backups(active_hashes=None, *, cache_root=None, log=None) -> int:
+    """还原没有被任何生效 carra2 引用的孤儿 `__original` 缓存。
+
+    删除 Mod 时如果资源暂时被占用，或用户直接从资源管理器删掉了 Mod 目录，
+    对应投放包已经消失，无法再从包反推目标；这里直接扫描 Unity 缓存里的
+    `__original` 备份，把不属于任何现存 carra2 包的缓存还原回原版。
+
+    Args:
+        active_hashes: 仍然生效的 carra2 包所引用的 `<hash1>` 集合（大小写不敏感）。
+        cache_root: Unity 缓存根目录；默认取 :func:`unity_cache_root`。
+        log: 可选日志回调。
+
+    Returns:
+        实际还原的 bundle 备份数量。
+    """
+    root = cache_root or unity_cache_root()
+    active = {str(name).lower() for name in (active_hashes or set()) if name}
+    if not root or not os.path.isdir(root):
+        return 0
+    restored = 0
+    for name in _listdir_safe(root):
+        if name.lower() in active:
+            continue
+        hash1_dir = os.path.join(root, name)
+        if not os.path.isdir(hash1_dir):
+            continue
+        count = _restore_carra2_originals(hash1_dir, log=log)
+        if count and log:
+            log(f"[ModForceUninstall] 已还原孤儿资源缓存 {name}（{count} 个 bundle）")
+        restored += count
+    return restored
 
 
 def uninstall_resource(kind: str, target):
@@ -404,7 +622,10 @@ def _run_uninstall(items, *, dry_run: bool = False, log=None):
             if not _exists(item["kind"], target):
                 continue
             try:
-                action = _uninstall_resource(item["kind"], target)
+                action = _uninstall_resource(
+                    item["kind"], target,
+                    keep_backup=bool(item.get("keep_backup")),
+                )
                 cleaned += 1
                 removed.append({
                     "name": name,
@@ -437,12 +658,27 @@ def _run_uninstall(items, *, dry_run: bool = False, log=None):
 
 
 def force_uninstall_all(*, dry_run: bool = False, log=None):
-    """卸载所有 mod 对游戏资源的改写。
+    """卸载所有 mod 对游戏资源的改写，并清掉无处归属的孤儿缓存/备份。
 
     `dry_run=True` 只扫描不落盘。返回:
-    `{ok, total, uninstalled, missing, errors, actions, removed, unity_root, bank_dir}`
+    `{ok, total, uninstalled, missing, errors, actions, removed,
+      orphans_cleaned, unity_root, bank_dir}`
     """
     result = _run_uninstall(scan(), dry_run=dry_run, log=log)
+    result["orphans_cleaned"] = 0
+    if not dry_run:
+        try:
+            result["orphans_cleaned"] += cleanup_orphan_carra2_backups(
+                set(), log=log)
+        except Exception as exc:
+            if log:
+                log(f"[ModForceUninstall] 清理孤儿资源缓存失败: {exc}")
+        try:
+            from functions.extension.mod.mod_utils import ModManager
+            result["orphans_cleaned"] += ModManager()._cleanup_orphan_bank_backups(set())
+        except Exception as exc:
+            if log:
+                log(f"[ModForceUninstall] 清理孤儿音效备份失败: {exc}")
     result["unity_root"] = unity_cache_root()
     result["bank_dir"] = game_bank_dir()
     return result
@@ -453,7 +689,8 @@ def force_uninstall_mod(mod_name: str, *, dry_run: bool = False, log=None):
 
     顺序:
     1. `scan_mod` 只收这个 mod 的包（启动器目录 + APPDATA `{mod名}_` 前缀）；
-    2. 逐条还原资源（carra2 删缓存目录 / bank 还原或删除）；
+    2. 逐条还原资源（carra2 优先用 `__original` 还原 / 无备份时删缓存目录；
+       bank 优先用 `.bank.orig` 还原 / 无备份时删除）；
     3. `uninstall_launcher_package` 清掉启动器投放的包副本，避免下次启动
        mod loader 又用这些副本把资源打回去。
 
@@ -461,7 +698,17 @@ def force_uninstall_mod(mod_name: str, *, dry_run: bool = False, log=None):
     额外带 `mod_name` / `package_cleaned`。
     """
     name = str(mod_name or "").strip()
-    result = _run_uninstall(scan_mod(name), dry_run=dry_run, log=log)
+    items = scan_mod(name)
+    if items and name:
+        # 其它启用中的 Mod 仍共用同一个游戏 bank 时，还原原版后先保留
+        # `.bank.orig`：它之后卸载时还需要用这份备份还原。资源本身仍要
+        # 还原，否则被删 Mod 的改写会继续留在游戏缓存里。
+        active_banks = active_bank_targets(exclude_mod=name)
+        for item in items:
+            if (item.get("kind") == "rebank"
+                    and _bank_key(item.get("target")) in active_banks):
+                item["keep_backup"] = True
+    result = _run_uninstall(items, dry_run=dry_run, log=log)
     result["mod_name"] = name
     result["package_cleaned"] = False
     if not dry_run and name:
@@ -473,6 +720,21 @@ def force_uninstall_mod(mod_name: str, *, dry_run: bool = False, log=None):
                 "error": f"启动器 mod 包清理失败: {error}",
             })
             result["ok"] = False
+    result["orphans_cleaned"] = 0
+    if not dry_run:
+        try:
+            result["orphans_cleaned"] += cleanup_orphan_carra2_backups(
+                active_carra2_hashes(), log=log)
+        except Exception as exc:
+            if log:
+                log(f"[ModForceUninstall] 清理孤儿资源缓存失败: {exc}")
+        try:
+            from functions.extension.mod.mod_utils import ModManager
+            result["orphans_cleaned"] += ModManager()._cleanup_orphan_bank_backups(
+                active_bank_targets())
+        except Exception as exc:
+            if log:
+                log(f"[ModForceUninstall] 清理孤儿音效备份失败: {exc}")
     result["unity_root"] = unity_cache_root()
     result["bank_dir"] = game_bank_dir()
     return result
