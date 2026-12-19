@@ -273,6 +273,15 @@ class GameLauncher:
 
         if first_is_folder:
             # 用户显式写了子汉化包目录：只改这一个，不扩散。
+            # 但第三方汉化源的目录名由插件注册，自定义汉化工具里看不到它；
+            # 用户 changes.json 往往仍沿用内置目录前缀（如 LLC_zh-CN/...）。
+            # 当前使用第三方源时把内置前缀当作当前汉化包的占位，改投到
+            # 当前第三方源目录，否则补丁会写进未启用的内置目录而不生效。
+            custom_active = bool(getattr(translation_source_lib, "extend_translate_source", None))
+            builtin_prefix = parts[0] in translation_source_lib.DIR_NAME_BY_SOURCE.values()
+            if custom_active and current and builtin_prefix and parts[0] != current:
+                target = os.path.join(lang_root, current, *parts[1:])
+                return [target] if os.path.isfile(target) else []
             target = os.path.join(lang_root, *parts)
             return [target] if os.path.isfile(target) else []
 
