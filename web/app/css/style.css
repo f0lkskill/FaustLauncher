@@ -1835,9 +1835,9 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 .dl-drawer {
   position: fixed; top: var(--titlebar-h); right: 0; bottom: 0; z-index: 62;
   width: 340px; max-width: 86vw;
-  background: rgba(var(--panel-rgb), var(--panel-alpha));
-  backdrop-filter: blur(calc(var(--glass-factor) * 14px)) saturate(120%);
-  -webkit-backdrop-filter: blur(calc(var(--glass-factor) * 14px)) saturate(120%);
+  /* 下载抽屉是浮在页面内容上的操作面板，必须完全不透明：
+     半透明会让背后的文字/图标透出来，进度与任务名难以辨认。 */
+  background: rgb(var(--panel-rgb));
   border-left: 1px solid var(--border);
   display: flex; flex-direction: column;
   transform: translateX(102%); transition: transform .28s cubic-bezier(.4,0,.2,1);
