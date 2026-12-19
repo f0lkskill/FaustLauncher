@@ -154,7 +154,6 @@ function pipelineIdle() {
 const KEYWORD_MAP = [
   { k: 'download', re: /开始下载汉化包|下载翻译资源/ },
   { k: 'resource', re: /汉化包下载完成|检查资源/ },
-  { k: 'bubble', re: /开始下载气泡文本/ },
   { k: 'install', re: /气泡文本载入完成|检测到新的汉化版本|安装到|复制汉化文件|最新版本/ },
   { k: 'mods', re: /汉化下载及处理全部完成|重载插件|加载.*[Mm]od/ },
   { k: 'launch', re: /启动游戏|正在启动|launch/ },
