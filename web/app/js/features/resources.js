@@ -410,7 +410,8 @@ function renderResList() {
     const kw = resSearch.toLowerCase();
     items = items.filter(it =>
       (it.name || '').toLowerCase().includes(kw) ||
-      (it.description || '').toLowerCase().includes(kw));
+      (it.description || '').toLowerCase().includes(kw) ||
+      normalizeTags(it.tags).some(tag => tag.toLowerCase().includes(kw)));
   }
   // 显示顺序: 已启用的排前面, 已禁用的一律沉到后面 (组内保持后端给的顺序)。
   // 重排只发生在"整页刷新"时 (切换页面 / 换分区 / 搜索 / 翻页 / 后端通知刷新);

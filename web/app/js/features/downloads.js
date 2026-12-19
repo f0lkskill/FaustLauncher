@@ -448,7 +448,8 @@ function renderDCList() {
     const kw = dcSearch.toLowerCase();
     items = items.filter(it =>
       (it.name || '').toLowerCase().includes(kw) ||
-      (it.desc || '').toLowerCase().includes(kw));
+      (it.desc || '').toLowerCase().includes(kw) ||
+      normalizeTags(it.tags).some(tag => tag.toLowerCase().includes(kw)));
   }
   const totalPages = Math.max(1, Math.ceil(items.length / RES_PAGE_SIZE));
   if (dcPage > totalPages) dcPage = totalPages;
