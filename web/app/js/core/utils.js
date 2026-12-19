@@ -71,6 +71,9 @@ function tagsBadgesHtml(tags, styles) {
 // icon: 可选, icons.js 里的图标名 (为兼容原有调用, 放在末尾)
 function toast(msg, type = 'info', ms = 3200, icon = '') {
   const box = $('#toasts');
+  // 正在淡出的旧提示已经不可见却仍占着布局，会把新提示往下顶；
+  // 新提示出现时直接摘掉它们，保证最新一条贴着顶部。
+  box.querySelectorAll('.toast.out').forEach(old => old.remove());
   const el = document.createElement('div');
   el.className = 'toast ' + type;
   el.innerHTML = (icon ? iconSvg(icon) : '') + esc(msg);
@@ -85,6 +88,8 @@ function toastTop(msg, type = 'info', ms = 3200, icon = '') {
     box.id = 'toasts-top';
     document.body.appendChild(box);
   }
+  // 同 toast(): 清掉占位但已不可见的旧提示。
+  box.querySelectorAll('.toast.out').forEach(old => old.remove());
   const el = document.createElement('div');
   el.className = 'toast ' + type;
   el.innerHTML = (icon ? iconSvg(icon) : '') + esc(msg);
