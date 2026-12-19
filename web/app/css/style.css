@@ -1238,7 +1238,7 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 }
 .pipe-detail-ico {
   flex: 0 0 auto;
-  position: relative; top: 6px;
+  position: relative; top: 2px;
   font-size: 46px; line-height: 1;
   transform-origin: center bottom;
   filter: drop-shadow(0 4px 12px rgba(0, 0, 0, 0.45));
