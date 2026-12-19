@@ -119,12 +119,12 @@ _PATH_LABELS = {
     "me": "读取用户信息",
     "me_skins": "上报皮肤信息",
     "me_name": "上报昵称",
-    "me_achievements": "上报成就 (用户信息路径)",
+    "me_achievements": "上报成就",
     "achievements_overwrite": "上报成就 (覆写)",
     "me_playtime": "上报游玩时长",
     "me_launch": "上报游戏启动",
     "me_player": "上报玩家数据",
-    "achievements_add": "上报成就 (单条添加)",
+    "achievements_add": "上报成就 (单条)",
     "leaderboard": "读取排行榜信息",
     "download": "上报资源下载数据",
 }
@@ -225,7 +225,7 @@ def _request(method: str, path: str, payload: dict | None = None,
              keep_cookies: bool = False, note: str = "", _device_retry: bool = False) -> dict:
     """内部请求相关处理。"""
     url = api_base() + path
-    label = f"{method} {_safe_path(path)}" + (f" [{note}]" if note else "")
+    label = f"{method} {_safe_path(path)}"
     started = time.time()
     try:
         session = _get_session()
