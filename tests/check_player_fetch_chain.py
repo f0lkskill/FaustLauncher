@@ -222,7 +222,7 @@ def main():
         official_login.fetch_materials = saved_materials
         addon_host.game_running = saved_running
 
-    # 旧版分散状态文件不再识别：内容视为丢失，只做残留清理。
+    # 旧版分散状态文件迁移进统一状态：保留账号进度，旧文件清理掉。
     import tempfile as _tempfile
     from functions.base.player_core import user_status, user_system
     with _tempfile.TemporaryDirectory() as user_tmp:
@@ -264,17 +264,23 @@ def main():
         user_status.status_dir = lambda: user_tmp
         user_system._legacy_restrictions_checked = False
         try:
-            fresh = user_system.load_user()
-            # 旧记录不被承认：重新生成身份，旧文件被删除。
-            assert fresh["user_id"] != "FL-OLD"
-            assert fresh["game_launches"] == 0
-            assert fresh["launch_upload_pending"] is False
+            migrated = user_system.load_user()
+            # 旧记录迁移保留原账号与进度，不再重新生成身份。
+            assert migrated["user_id"] == "FL-OLD"
+            assert "faust" in migrated["unlocked_skins"]
+            assert migrated["completed_achievements"] == ["ach"]
+            assert migrated["game_launches"] == 4
+            assert migrated["launch_log_mark"] == 1.5
+            assert migrated["launch_upload_pending"] is True
             assert not user_path.exists()
             assert not restrictions_path.exists()
             status_path = Path(user_tmp) / "user_status.json"
             on_disk = json.loads(status_path.read_text(encoding="utf-8"))
             assert "server_profile" not in on_disk["user"]
             assert isinstance(on_disk["user"]["unlocked_skins"], list)
+            # 旧 cloud_sync.marker 不沿用，升级后补一次完整同步。
+            assert "cloud_sync" not in on_disk
+            assert on_disk.get("legacy_login_pending") == "FL-OLD"
 
             # 服务端资料只放内存缓存，不会写入状态文件。
             user_system._remember_server_profile(

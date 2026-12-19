@@ -133,6 +133,7 @@ def main():
                 return {"ok": True, "data": {"id": uid}}
 
             user_api.me = lambda: {"ok": False}
+            user_api.login = lambda target: {"ok": False, "error": "not found"}
             user_api.register = fake_register
             data, err = user_system._server_identity("FL-TEST0000000000BB")
             assert err is None and data["id"] == "FL-TEST0000000000BB"

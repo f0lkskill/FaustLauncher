@@ -4,8 +4,9 @@
 ``user`` 分区是扁平的用户记录，只保存需要跨次启动保留的原始值；服务端
 返回的资料仅缓存在进程内存中，不写入本地文件。
 
-旧版本分散在 settings.json / session.json / device_token.json /
-cloud_sync.marker 里的内容一律不再识别（视为全部丢失），首次加载时自动删除。
+旧版本分散在 settings.json / session.json / device_token.json 里的用户进度、
+登录签名和设备令牌会由 :mod:`user_status` 迁移到统一文件；迁移后按旧用户 ID
+向服务器请求登录态并继续完整同步（绑定 Steam 身份、合并云端资料）。
 """
 
 from __future__ import annotations
@@ -72,10 +73,16 @@ def _cleanup_legacy_user_files() -> None:
             os.remove(os.path.join(user_dir(), _LEGACY_RESTRICTIONS_FILE))
         except OSError:
             pass
-        # 旧版本把状态拆在多个文件里：格式一律不承认，内容视为全部丢失。
-        removed = user_status.cleanup_legacy()
-        if removed:
-            print("[User] 已删除旧版本残留状态文件: " + ", ".join(removed))
+        # 旧版本把状态拆在多个文件里：迁移进统一状态文件并保留账号进度。
+        migration = user_status.migrate_legacy()
+        removed = migration.get("removed") or []
+        if migration.get("migrated"):
+            old_uid = str(migration.get("user_id") or "").strip()
+            masked = (user_api.mask_uid(old_uid).replace("•", "*")
+                      if old_uid else "(未知)")
+            print(f"[User] 已迁移旧版本用户数据到 user_status.json（账号 {masked}）")
+        elif removed:
+            print("[User] 已清理旧版本残留状态文件: " + ", ".join(removed))
 
 
 def drop_legacy_user_cache() -> None:
@@ -313,17 +320,56 @@ def _local_identity_unused() -> bool:
     return True
 
 
-def ensure_local_identity() -> str:
-    """本地没有登录态、或只有一份空身份时，先用 Steam 找回旧账号。
+def _login_legacy_account(uid: str) -> bool:
+    """旧版本升级后按原用户 ID 向服务器请求登录态，并合并云端字段。"""
+    uid = str(uid or "").strip()
+    if not uid:
+        return False
+    try:
+        result = user_api.login(uid)
+    except Exception as exc:  # noqa: BLE001 - 登录失败保留旧版本本地数据
+        print(f"[User] 旧版本账号重新登录失败，保留本地数据稍后重试: {exc}")
+        return False
+    if not result.get("ok"):
+        print("[User] 旧版本账号重新登录失败，保留本地数据稍后重试: "
+              + str(result.get("error") or "云端无响应"))
+        return False
 
-    在启动器创建/使用本地账号之前静默执行：向服务器查询该 Steam 账号
-    是否已经绑定过启动器账号，查到就写回本地，避免把启动器复制到别的
-    机器后反复注册新空号；查不到（或没登录 Steam）时什么都不做，后续
-    仍走原来的注册流程。
+    data = result.get("data") or {}
+    remote_id = str(data.get("id") or "").strip()
+    if remote_id and remote_id != uid:
+        print("[User] 旧版本账号登录返回的身份与本地不一致，保留本地数据")
+        return False
+    with _USER_LOCK:
+        local = load_user()
+        local = _merge_identity_payload(local, data)
+        local = _normalize(local)
+        if not save_user(local):
+            return False
+        _remember_server_profile(uid, data)
+    user_status.set_section(user_status.LEGACY_LOGIN_PENDING_KEY, None)
+    print("[User] 旧版本账号已用原用户 ID 重新登录，继续更新本地数据")
+    return True
+
+
+def ensure_local_identity() -> str:
+    """本地旧版本升级、没有登录态或只有空身份时，优先恢复原账号。
+
+    1. 旧版本升级：先迁移旧状态文件；若带有原用户 ID，直接用该 ID 向服务器
+       请求登录态并合并云端字段，不再走 Steam 找回或重新注册。
+    2. 本地没有登录态或只有空身份时，用本机 Steam 身份找回旧账号。
 
     Returns:
-        str: 找回的用户 ID；没有找回时返回空串。
+        str: 找回/恢复的用户 ID；没有找回时返回空串。
     """
+    try:
+        _cleanup_legacy_user_files()
+        pending_uid = str(user_status.get_section(
+            user_status.LEGACY_LOGIN_PENDING_KEY, "") or "").strip()
+    except Exception:
+        pending_uid = ""
+    if pending_uid:
+        return pending_uid if _login_legacy_account(pending_uid) else ""
     try:
         if os.path.isfile(user_file()) and not _local_identity_unused():
             return ""
@@ -459,13 +505,21 @@ def _merge_identity_payload(local: dict, data: dict) -> dict:
 def _server_identity(uid: str, defaults: dict | None = None):
     """确认云端当前身份与本地 uid 一致，返回 ``(data, error)``。
 
-    顺序：``GET /api/me`` -> 用本地资料 ``register`` -> ``login``。
+    顺序：``GET /api/me`` -> 用本地已有 ID ``login`` 请求登录态 ->
+    本地确实没有账号时才用本地资料 ``register``。
     """
     result = user_api.me()
     if result.get("ok"):
         remote_id = str((result.get("data") or {}).get("id") or "")
         if remote_id == uid:
             return result["data"], None
+
+    # 旧版本升级或登录签名丢失时，已有账号直接凭本地记录的用户 ID 重新登录。
+    login_result = user_api.login(uid)
+    if login_result.get("ok"):
+        return login_result["data"], None
+    if login_result.get("offline"):
+        return None, login_result
 
     payload = dict(defaults or {})
     steam_id = _local_steam_id()
@@ -477,11 +531,7 @@ def _server_identity(uid: str, defaults: dict | None = None):
         return reg["data"], None
     if reg.get("offline"):
         return None, reg
-
-    login_result = user_api.login(uid)
-    if login_result.get("ok"):
-        return login_result["data"], None
-    return None, (login_result if login_result.get("error") else reg)
+    return None, (reg if reg.get("error") else login_result)
 
 
 def pull_achievements_from_cloud(mode: str = "union") -> dict:
@@ -734,6 +784,9 @@ def sync_user(settings_manager=None) -> dict:
             uid = remote_id
             local["user_id"] = uid
 
+        # 身份已经通过服务器确认，旧版本迁移留下的待登录标记可以清掉。
+        user_status.set_section(user_status.LEGACY_LOGIN_PENDING_KEY, None)
+
         # 2. 合并皮肤；仅当合并结果与云端不同时写回。
         remote_skins = [str(s).strip() for s in (data.get("skins") or [])
                         if str(s).strip()]
@@ -921,6 +974,7 @@ def login_user(user_id: str, settings_manager=None) -> dict:
         local = _normalize(local)
         if not save_user(local):
             return {"ok": False, "error": "本地用户信息保存失败"}
+        user_status.set_section(user_status.LEGACY_LOGIN_PENDING_KEY, None)
 
         remote_name = str(data.get("user_name") or "").strip()
         if remote_name:
