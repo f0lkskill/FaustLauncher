@@ -3949,26 +3949,39 @@ class AppApi:
         def _run():
             """内部执行相关操作。"""
             try:
-                from functions.extension.mod.mod_utils import ModManager
                 import os
-                mm = ModManager()
                 path = os.path.join('mods', str(name))
                 if not os.path.isdir(path):
                     print(f"删除 Mod {name} 失败: 目录不存在 {path}", flush=True)
                     return
                 print(f"开始删除 Mod: {name} (目录 {path})", flush=True)
+
+                # 先把该 Mod 对游戏资源（carra2 / bank）的改写还原，并清掉
+                # 它的投放包；任何一步失败都不删除源目录，保留重试依据。
                 try:
                     from functions.base.game import mod_force_uninstall as mfu
                     restored = mfu.force_uninstall_mod(str(name), log=print)
-                    print(f"Mod {name} 资源还原完成: "
-                          f"{len(restored.get('uninstalled') or [])} 处", flush=True)
                 except Exception as e:
-                    print(f"还原 Mod {name} 游戏资源失败(继续删除): {e}", flush=True)
-                try:
-                    mm.unload_mod(str(name), run_bat=True)
-                    print(f"Mod {name} 卸载缓存完成", flush=True)
-                except Exception as e:
-                    print(f"卸载 Mod {name} 缓存失败(继续删除): {e}", flush=True)
+                    print(f"还原 Mod {name} 游戏资源异常: {e}", flush=True)
+                    self._notify_res_changed(
+                        'mod',
+                        error=f"删除失败: 还原游戏资源时出错，未删除 Mod\n{e}")
+                    return
+
+                if not restored.get('ok'):
+                    errors = restored.get('errors') or []
+                    detail = (errors[0].get('error') if errors
+                              else restored.get('error') or '未知错误')
+                    print(f"Mod {name} 资源还原未完成: {detail}", flush=True)
+                    self._notify_res_changed(
+                        'mod',
+                        error=f"删除失败: 游戏资源或投放文件仍被占用，未删除 Mod\n{detail}")
+                    return
+
+                print(f"Mod {name} 资源还原与投放包清理完成: "
+                      f"{len(restored.get('uninstalled') or [])} 处", flush=True)
+
+                # 资源和投放包都已还原，此时才删 Mod 源目录。
                 errs = self._rmtree_robust(path)
                 if errs:
                     print(f"删除 Mod {name} 失败: 部分文件被占用无法删除", flush=True)

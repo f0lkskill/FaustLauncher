@@ -498,17 +498,34 @@ class ModAddonManagerPage:
             messagebox.showerror("错误", f"更新Mod设置失败: {str(e)}")
     
     def delete_mod(self, mod_name):
-        """删除Mod。"""
+        """删除Mod。
+
+        先还原该 Mod 改写的游戏资源并清理投放包；只有全部成功后才删除
+        Mod 源目录，失败时保留源目录以便关闭游戏后重试。
+        """
         mod_path = os.path.join(ModManager.mod_dir, mod_name)
         if os.path.exists(mod_path):
             if messagebox.askyesno("确认删除", f"确定要删除Mod {mod_name} 吗？"):
                 try:
-                    try:
-                        from functions.base.game import mod_force_uninstall as mfu
-                        mfu.force_uninstall_mod(str(mod_name), log=print)
-                    except Exception as e:
-                        print(f"还原 Mod {mod_name} 资源失败(继续删除): {e}", flush=True)
-                    self.mod_manager.unload_mod(mod_name)
+                    from functions.base.game import mod_force_uninstall as mfu
+                    result = mfu.force_uninstall_mod(str(mod_name), log=print)
+                except Exception as e:
+                    print(f"还原 Mod {mod_name} 资源异常: {e}", flush=True)
+                    messagebox.showerror(
+                        "错误", f"删除Mod失败: 还原游戏资源时出错，未删除 Mod\n{str(e)}")
+                    return
+
+                if not result.get('ok'):
+                    errors = result.get('errors') or []
+                    detail = (errors[0].get('error') if errors
+                              else result.get('error') or '未知错误')
+                    print(f"Mod {mod_name} 资源还原未完成: {detail}", flush=True)
+                    messagebox.showerror(
+                        "错误",
+                        f"删除Mod失败: 游戏资源或投放文件仍被占用，未删除 Mod\n{detail}")
+                    return
+
+                try:
                     import shutil
                     shutil.rmtree(mod_path)
                     self.refresh_mods_tab()

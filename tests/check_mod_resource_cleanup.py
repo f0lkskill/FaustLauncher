@@ -144,6 +144,163 @@ def main():
         assert not os.path.exists(os.path.join(target_root, "B_Vo_shared.rebank"))
         shutil.rmtree(os.path.join(launcher_mods, "B"))
 
+        # 未启用且从未投放的 Mod：删除时不得删除原版 bank 或 Unity 缓存。
+        u_path = os.path.join(launcher_mods, "U")
+        _write_json(os.path.join(u_path, "mod_info.json"), {
+            "name": "U",
+            "settings": {"enable": False},
+            "file_names": ["Orig.bank", "U_bundle.carra2"],
+        })
+        _write(os.path.join(u_path, "Orig.bank"), b"MOD_ORIG_BANK")
+        _write_zip(
+            os.path.join(u_path, "U_bundle.carra2"),
+            {"hashU1/hashU12/0.1": b"x"},
+        )
+        orig_bank = os.path.join(desktop, "Orig.bank")
+        _write(orig_bank, b"ORIGINAL_BANK")
+        _write(_cache_file(root, "hashU1", "hashU12", "__data"), b"ORIGINAL_CACHE")
+
+        result = mfu.force_uninstall_mod("U", log=lambda *_: None)
+        assert result["ok"], result
+        assert result["uninstalled"] == [], result
+        assert _read(orig_bank) == b"ORIGINAL_BANK"
+        assert _read(_cache_file(root, "hashU1", "hashU12", "__data")) == b"ORIGINAL_CACHE"
+        shutil.rmtree(u_path)
+
+        # 已投放但从未应用（无任何原版备份）：只清投放包，不得删原版资源。
+        v_path = os.path.join(launcher_mods, "V")
+        _write_json(os.path.join(v_path, "mod_info.json"), {
+            "name": "V",
+            "settings": {"enable": True},
+            "file_names": ["V_bundle.carra2", "V_bank.bank"],
+        })
+        _write_zip(
+            os.path.join(v_path, "V_bundle.carra2"),
+            {"hashV1/hashV12/0.1": b"x"},
+        )
+        _write(os.path.join(v_path, "V_bank.bank"), b"MOD_V_BANK")
+        _write_json(os.path.join(target_root, "launcher_manifest.json"), {
+            "V_V_bundle.carra2": {
+                "kind": "package", "source": "V", "origin": "V_bundle.carra2",
+            },
+            "V_V_bank.bank": {
+                "kind": "package", "source": "V", "origin": "V_bank.bank",
+            },
+        })
+        _write_zip(
+            os.path.join(target_root, "V_V_bundle.carra2"),
+            {"hashV1/hashV12/0.1": b"x"},
+        )
+        _write(os.path.join(target_root, "V_V_bank.bank"), b"MOD_V_BANK")
+        v_bank = os.path.join(desktop, "V_bank.bank")
+        _write(v_bank, b"ORIGINAL_V_BANK")
+        _write(_cache_file(root, "hashV1", "hashV12", "__data"), b"ORIGINAL_V_CACHE")
+
+        result = mfu.force_uninstall_mod("V", log=lambda *_: None)
+        assert result["ok"], result
+        assert not os.path.exists(os.path.join(target_root, "V_V_bundle.carra2"))
+        assert not os.path.exists(os.path.join(target_root, "V_V_bank.bank"))
+        assert _read(v_bank) == b"ORIGINAL_V_BANK"
+        assert _read(_cache_file(root, "hashV1", "hashV12", "__data")) == b"ORIGINAL_V_CACHE"
+        shutil.rmtree(v_path)
+
+        # 资源还原失败时返回 ok=False 并保留投放包，供调用方保留 Mod 源目录重试。
+        x_path = os.path.join(launcher_mods, "X")
+        _write_json(os.path.join(x_path, "mod_info.json"), {
+            "name": "X",
+            "settings": {"enable": True},
+            "file_names": ["X_bundle.carra2"],
+        })
+        _write_zip(
+            os.path.join(x_path, "X_bundle.carra2"),
+            {"hashX1/hashX12/0.1": b"x"},
+        )
+        _write_json(os.path.join(target_root, "launcher_manifest.json"), {
+            "X_X_bundle.carra2": {
+                "kind": "package", "source": "X", "origin": "X_bundle.carra2",
+            },
+        })
+        _write_zip(
+            os.path.join(target_root, "X_X_bundle.carra2"),
+            {"hashX1/hashX12/0.1": b"x"},
+        )
+        _write(_cache_file(root, "hashX1", "hashX12", "__data"), b"MOD_X")
+        _write(_cache_file(root, "hashX1", "hashX12", "__original"), b"ORIG_X")
+
+        original_uninstall_resource = mfu._uninstall_resource
+
+        def _locked(*args, **kwargs):
+            raise OSError("locked for test")
+
+        mfu._uninstall_resource = _locked
+        try:
+            result = mfu.force_uninstall_mod("X", log=lambda *_: None)
+        finally:
+            mfu._uninstall_resource = original_uninstall_resource
+
+        assert not result["ok"] and result["errors"], result
+        assert os.path.exists(os.path.join(target_root, "X_X_bundle.carra2"))
+        assert _read(_cache_file(root, "hashX1", "hashX12", "__data")) == b"MOD_X"
+        assert os.path.exists(_cache_file(root, "hashX1", "hashX12", "__original"))
+
+        result = mfu.force_uninstall_mod("X", log=lambda *_: None)
+        assert result["ok"], result
+        assert not os.path.exists(os.path.join(target_root, "X_X_bundle.carra2"))
+        assert _read(_cache_file(root, "hashX1", "hashX12", "__data")) == b"ORIG_X"
+        assert not os.path.exists(_cache_file(root, "hashX1", "hashX12", "__original"))
+        shutil.rmtree(x_path)
+
+        # 投放包删除失败时 uninstall_launcher_package 必须返回失败而不是静默。
+        w_path = os.path.join(launcher_mods, "W")
+        _write_json(os.path.join(w_path, "mod_info.json"), {
+            "name": "W",
+            "settings": {"enable": True},
+            "file_names": ["W_bundle.carra2"],
+        })
+        _write_zip(
+            os.path.join(w_path, "W_bundle.carra2"),
+            {"hashW1/hashW12/0.1": b"x"},
+        )
+        _write_json(os.path.join(target_root, "launcher_manifest.json"), {
+            "W_W_bundle.carra2": {
+                "kind": "package", "source": "W", "origin": "W_bundle.carra2",
+            },
+        })
+        _write_zip(
+            os.path.join(target_root, "W_W_bundle.carra2"),
+            {"hashW1/hashW12/0.1": b"x"},
+        )
+
+        original_unload = mod_utils.ModManager.unload_mod
+        mod_utils.ModManager.unload_mod = lambda self, *a, **k: "W"
+        try:
+            ok, error = mfu.uninstall_launcher_package("W")
+        finally:
+            mod_utils.ModManager.unload_mod = original_unload
+
+        assert not ok and error and "未清理" in error, (ok, error)
+        os.remove(os.path.join(target_root, "W_W_bundle.carra2"))
+        shutil.rmtree(w_path)
+
+        # 存在无法解析的 carra2 投放包时，孤儿缓存清理必须跳过而不是误还原。
+        broken_package = os.path.join(target_root, "Broken.carra2")
+        _write(broken_package, b"not a zip")
+        _write(_cache_file(root, "hashO1", "hashO12", "__data"), b"MOD_ORPHAN")
+        _write(_cache_file(root, "hashO1", "hashO12", "__original"), b"ORIG_ORPHAN")
+
+        cleaned = mfu.cleanup_orphan_carra2_backups(
+            mfu.active_carra2_hashes(), log=lambda *_: None)
+        assert cleaned == 0, cleaned
+        assert _read(_cache_file(root, "hashO1", "hashO12", "__data")) == b"MOD_ORPHAN"
+        assert os.path.exists(_cache_file(root, "hashO1", "hashO12", "__original"))
+
+        os.remove(broken_package)
+        cleaned = mfu.cleanup_orphan_carra2_backups(
+            mfu.active_carra2_hashes(), log=lambda *_: None)
+        assert cleaned == 1, cleaned
+        assert _read(_cache_file(root, "hashO1", "hashO12", "__data")) == b"ORIG_ORPHAN"
+        assert not os.path.exists(_cache_file(root, "hashO1", "hashO12", "__original"))
+
         # 无 Mod 时 load_all_mods：清掉清单里遗留的陈旧投放包，并还原孤儿缓存与备份。
         _write_zip(
             os.path.join(target_root, "Ghost_old.carra2"),

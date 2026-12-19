@@ -1,9 +1,11 @@
 """回归：Assets 缓存元数据清理与孤儿 .bank.orig 处理。"""
 
+import json
 import os
 import shutil
 import sys
 import tempfile
+import zipfile
 
 ROOT = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
 sys.path.insert(0, ROOT)
@@ -49,8 +51,11 @@ def check_orphan_bank(root):
     bank("diff", b"ORIG")                 # 目标被改写 -> 还原后删备份
     _write(os.path.join(desktop, "diff.bank"), b"MODDED")
     bank("active", b"AAA")                # 清单仍引用 -> 保留
-    bank("manual", b"AAA")                # 有 .rebank 文件 -> 保留
-    _write(os.path.join(target_root, "某个Mod_manual.rebank"), b"x")
+    bank("manual", b"AAA")                # 有效 .rebank 的 base_bank -> 保留
+    manual_rebank = os.path.join(target_root, "某个Mod_manual.rebank")
+    os.makedirs(target_root, exist_ok=True)
+    with zipfile.ZipFile(manual_rebank, "w") as zf:
+        zf.writestr("rebank.json", json.dumps({"base_bank": "manual"}))
     bank("missing", b"AAA")               # 目标不存在 -> 删备份
     os.remove(os.path.join(desktop, "missing.bank"))
 
@@ -74,6 +79,16 @@ def check_orphan_bank(root):
     assert os.path.exists(os.path.join(target_root, "active.bank.orig"))
     assert os.path.exists(os.path.join(target_root, "manual.bank.orig"))
     assert not os.path.exists(os.path.join(target_root, "missing.bank.orig"))
+
+    # 存在无法解析的 .rebank 时必须跳过整轮孤儿清理，避免误还原仍可能
+    # 被该包引用的 bank。
+    _write(os.path.join(target_root, "broken.rebank"), b"not a zip")
+    _write(os.path.join(desktop, "orphan2.bank"), b"MODDED")
+    _write(os.path.join(target_root, "orphan2.bank.orig"), b"ORIG")
+    cleaned = mgr._cleanup_orphan_bank_backups({"active.bank"})
+    assert cleaned == 0, cleaned
+    assert os.path.exists(os.path.join(target_root, "orphan2.bank.orig"))
+    assert open(os.path.join(desktop, "orphan2.bank"), "rb").read() == b"MODDED"
 
 
 def main():

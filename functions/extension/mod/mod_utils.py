@@ -895,12 +895,14 @@ class ModManager:
         2. 目标 bank 与备份内容一致：备份冗余，直接删除；
         3. 目标 bank 仍是被改写的版本：先用备份还原，再删除备份。
 
-        游戏路径无效或目标目录不存在时不做任何删除，避免误删仍可能需要
-        用于还原的备份。
+        游戏路径无效、目标目录不存在，或投放目录里存在无法解析的
+        ``.rebank`` 包时，不做任何删除：无法确认引用关系时宁可保留，
+        也不能误还原仍在生效的音效。引用关系直接按 ``.rebank`` 内嵌的
+        ``base_bank`` 精确判定，不再用文件名后缀猜测。
 
         Args:
             active_origins: 当前清单里仍在生效的 ``.rebank`` 源 bank 文件名
-                （小写）。
+                （大小写不敏感）。
 
         Returns:
             int: 实际清理的备份数量。
@@ -910,32 +912,66 @@ class ModManager:
             game_path = str(SettingsManager().get_setting('game_path') or '').strip()
         except Exception:
             game_path = ''
+
         if not game_path or not os.path.isdir(game_path):
             return 0
+
         desktop = os.path.join(game_path, 'LimbusCompany_Data', 'StreamingAssets',
                                'Assets', 'Sound', 'FMODBuilds', 'Desktop')
         if not os.path.isdir(desktop):
             return 0
 
         try:
-            rebank_names = [name.lower() for name in os.listdir(target_root)
-                            if name.lower().endswith('.rebank')]
+            entries = sorted(os.listdir(target_root))
         except OSError:
-            rebank_names = []
+            entries = []
+        try:
+            from functions.base.game import mod_force_uninstall as mfu
+        except Exception:
+            mfu = None
+
+        # 汇总所有仍生效的 bank：清单记录的来源 + 目录里有效 .rebank 的 base_bank。
+        protected = set()
+        for value in (active_origins or set()):
+            key = mfu._bank_key(value) if mfu else str(value).lower()
+            if key:
+                protected.add(key)
+
+        unresolved = []
+        for name in entries:
+            if not name.lower().endswith('.rebank'):
+                continue
+
+            path = os.path.join(target_root, name)
+            if not os.path.isfile(path):
+                continue
+
+            base = mfu._rebank_target(path) if mfu else None
+            if not base:
+                # 解析失败不能当成「没有引用」，否则会误还原仍在使用的 bank。
+                unresolved.append(name)
+                continue
+
+            key = mfu._bank_key(base)
+            if key:
+                protected.add(key)
+
+        if unresolved:
+            print("存在无法解析的音效包，跳过孤儿音效备份清理（避免误还原）: "
+                  + ", ".join(unresolved), flush=True)
+            return 0
 
         cleaned = 0
         suffix = '.bank.orig'
-        for name in sorted(os.listdir(target_root)):
+        for name in entries:
             if not name.lower().endswith(suffix):
                 continue
+
             backup = os.path.join(target_root, name)
             bank_name = name[:-len(suffix)] + '.bank'
             bank_lower = bank_name.lower()
-            stem = bank_name[:-len('.bank')].lower()
 
-            if bank_lower in active_origins:
-                continue
-            if any(rb.endswith(stem + '.rebank') for rb in rebank_names):
+            if bank_lower in protected:
                 continue
 
             target = os.path.join(desktop, bank_name)
