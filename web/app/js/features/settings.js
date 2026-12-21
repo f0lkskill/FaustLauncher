@@ -168,7 +168,7 @@ function pcManualCopy(reason, raw, fromSteam) {
                '</code>），否则启动器将无法继续使用。</div>';
   if (!raw) {
     return {
-      body: '<div class="pc-desc">启动器没能从 <b>Steam VDF</b> 自动找到边狱巴士。' + tail + '</div>',
+      body: '<div class="pc-desc">启动器没能从 <b>Steam VDF</b> 自动找到边狱巴士。</div>' + tail,
       hint: '', hintKind: ''
     };
   }
@@ -234,7 +234,6 @@ function pcMount(eyebrow, title, bodyHtml, footMode, hint, hintKind) {
   panel.className = 'pc-overlay';
   panel.innerHTML =
     '<div class="pc-card">' +
-      '<span class="pc-accent" aria-hidden="true"></span>' +
       '<header class="pc-head">' +
         '<img class="pc-mark" data-project-icon src="' + PROJECT_ICON + '" alt="" draggable="false">' +
         '<div class="pc-head-main">' +
@@ -242,7 +241,7 @@ function pcMount(eyebrow, title, bodyHtml, footMode, hint, hintKind) {
           '<div class="pc-title">' + title + '</div>' +
         '</div>' +
       '</header>' +
-      '<div class="pc-rule"></div>' + bodyHtml +
+      '<div class="pc-body">' + bodyHtml + '</div>' +
       '<div class="pc-hint" id="pc-hint" hidden></div>' +
       '<footer class="pc-foot" id="pc-foot"></footer>' +
     '</div>';
