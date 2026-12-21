@@ -75,7 +75,6 @@ const STEPS_FULL = [
   { key: 'prepare', label: '准备检查', icon: 'search' },
   { key: 'download', label: '下载汉化包', icon: 'folderDownload' },
   { key: 'resource', label: '检查资源', icon: 'allApplication' },
-  { key: 'bubble', label: '下载气泡', icon: 'paperclip' },
   { key: 'install', label: '安装汉化', icon: 'install' },
   { key: 'mods', label: '更新插件/Mod', icon: 'boltOne' },
   { key: 'launch', label: '启动游戏', icon: 'power' },
@@ -93,7 +92,6 @@ const STEP_DETAILS = {
     ? '正在从 OurPlay 服务器下载最新汉化包...'
     : '正在从零协会社区下载最新汉化包...',
   resource: () => '正在检查云端资源更新 (字体/素材)...',
-  bubble: () => '正在下载并对齐战斗气泡汉化文本...',
   install: () => isOurPlaySource()
     ? '正在校验并转码 OurPlay 汉化包...'
     : '正在解压并将汉化文件合并到游戏目录...',

@@ -53,6 +53,7 @@ class DownloadGUI:
 
         self.config_path = config_path
         self.is_downloading = True
+        self.download_success = None
         self._bg_photo = None
 
         self.current_file_var = tk.StringVar(value="初始化下载组件...")
@@ -290,6 +291,7 @@ class DownloadGUI:
         """执行下载。"""
         try:
             success = download_func(self, self.config_path) # type: ignore
+            self.download_success = bool(success)
             if success:
                 self.root.after(1000, self.root.destroy)
             else:
@@ -297,6 +299,7 @@ class DownloadGUI:
                 time.sleep(3)
                 self.root.after(1000, self.root.destroy)
         except Exception as e:
+            self.download_success = False
             self.current_file_var.set(f"下载过程中出现错误: {e}")
         finally:
             self.is_downloading = False

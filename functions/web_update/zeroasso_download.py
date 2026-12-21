@@ -479,7 +479,7 @@ def _fetch_download_path(note_name: str, pwd: str, get_path) -> tuple[str, str] 
 
     note = loads(note.note_content)
     path = get_path(note)
-    version = note['llc_version']
+    version = str(note.get('llc_version') or '')
 
     if path:
         print(f"成功获取到下载地址: {path}")
@@ -500,10 +500,30 @@ def get_download_path_ByGhProxy() -> tuple[str, str] | None:
                                 lambda n: 'https://gh-proxy.org/' + n['llc_download_url']['seven'])
 
 def get_download_path_ByLanzouyun() -> tuple[str, str] | None:
-    """获取下载路径ByLanzouyun。"""
+    """获取下载路径ByLanzouyun；云端未提供蓝奏云镜像时回退到 UpFile 镜像。"""
     address, _ = get_webnote('translation')
-    return _fetch_download_path(address, "",
-                                lambda n: n['lanzou_download_url']['seven'])
+
+    def _pick_path(note) -> str:
+        """优先取蓝奏云转存链接，缺失时回退到笔记里的 UpFile 镜像。"""
+        # 蓝奏云镜像缺失或失效时优先回退到 GitHub(gh-proxy) 直链，
+        # 最后才退到 UpFile 镜像；避免把“没有蓝奏云链接”直接当成下载失败。
+        lanzou = note.get('lanzou_download_url') or {}
+        path = lanzou.get('seven') if isinstance(lanzou, dict) else ''
+        if path:
+            return path
+        github = note.get('llc_download_url') or {}
+        seven = github.get('seven') if isinstance(github, dict) else ''
+        if seven:
+            print("[Download] 云端未提供蓝奏云镜像, 回退到 GitHub 代理源")
+            return 'https://gh-proxy.org/' + seven
+        mirror = note.get('llc_download_mirror') or {}
+        seven = mirror.get('seven') if isinstance(mirror, dict) else {}
+        direct = seven.get('direct') if isinstance(seven, dict) else ''
+        if direct:
+            print("[Download] 云端未提供蓝奏云镜像, 回退到 UpFile 镜像")
+        return direct
+
+    return _fetch_download_path(address, "", _pick_path)
 
 def _find_refer_root() -> str:
     """内部查找refer根。"""

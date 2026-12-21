@@ -140,8 +140,10 @@ def check_need_up_translate(version_info: str = "") -> bool:
     if not os.path.isfile(os.path.join(local_dir, "info", "version.json")):
         print(f"[Locale] 本地 {local_dir} 缺少 info/version.json, 需要下载")
         return True
-    if version_info == "":
-        return False
+    if not str(version_info or "").strip():
+        # 云端版本未知时宁可重新下载，不能把“没有版本信息”当成已是最新。
+        print(f"[Locale] 云端版本信息为空, 按需要更新处理")
+        return True
     try:
         local_platform = get_local_platform()
         if local_platform and local_platform != PLATFORM_TAG_BY_SOURCE[get_translate_source()]:

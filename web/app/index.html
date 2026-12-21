@@ -319,9 +319,8 @@
   </div>
 
   <!-- toast 容器必须留在 #app 之外:
-       #app 是带 transform 的合成层 (startup-ready 的 translateY(0)),
-       会让 position:fixed 的后代改为相对 #app 定位, 并被其 z-index 困在
-       页面层级里, 盖不过 body 上的模态遮罩。 -->
+       #app 启动完成后是带 transform 的层叠上下文, 会让 position:fixed 的后代
+       相对 #app 定位并被其层级困住, 导致 toast 偏离顶部且被模态遮罩盖住。 -->
   <div id="toasts"></div>
 
   <!-- ==================== 下载任务抽屉 ==================== -->
@@ -346,7 +345,7 @@
      ============================================================ -->
 <!-- core: 基座层(环境/状态/工具/后端通道/外壳) -->
 <script src="js/core/bootstrap.js?v=171"></script>
-<script src="js/core/state.js?v=172"></script>
+<script src="js/core/state.js?v=171"></script>
 <script src="js/core/utils.js?v=181"></script>
 <!-- 图标仓库: 内联 SVG (assets/icon/*.svg), 取代此前的 emoji 图标 -->
 <script src="js/core/icons.js?v=173"></script>
@@ -365,7 +364,7 @@
 <script src="js/ui/notice_modal.js?v=2"></script>
 <script src="js/ui/scrollbar.js?v=1"></script>
 <!-- features: 业务功能(流水线/资源/下载/工具/主页/设置/关于) -->
-<script src="js/features/pipeline.js?v=172"></script>
+<script src="js/features/pipeline.js?v=171"></script>
 <script src="js/features/resources.js?v=188"></script>
 <script src="js/features/downloads.js?v=188"></script>
 <script src="js/features/tools.js?v=172"></script>
