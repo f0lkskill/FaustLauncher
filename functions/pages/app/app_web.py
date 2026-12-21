@@ -5519,6 +5519,7 @@ def _start_game_state_watcher(window_ref):
         seeded = False
         last_push = 0.0
         gone = 0
+        previous_alive = None
         while True:
             win = window_ref.get("win") if window_ref else None
             if win is None:
@@ -5535,7 +5536,7 @@ def _start_game_state_watcher(window_ref):
                     print("[Game] 已建立进程状态基线")
                 else:
                     changed = _update_game_state(alive, busy)
-                    if alive != previous_alive:
+                    if previous_alive is not None and alive != previous_alive:
                         from functions.base.player_core.user_system import get_player_manager
                         get_player_manager().trigger("game_start" if alive else "game_exit")
                         if alive:
