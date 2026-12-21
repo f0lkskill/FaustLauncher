@@ -316,9 +316,13 @@
     </div>
     <div id="term-body"></div>
   </div>
-
-<div id="toasts"></div>
   </div>
+
+  <!-- toast 容器必须留在 #app 之外:
+       #app 是带 transform 的合成层 (startup-ready 的 translateY(0)),
+       会让 position:fixed 的后代改为相对 #app 定位, 并被其 z-index 困在
+       页面层级里, 盖不过 body 上的模态遮罩。 -->
+  <div id="toasts"></div>
 
   <!-- ==================== 下载任务抽屉 ==================== -->
   <button class="dl-fab" id="dl-fab">
