@@ -10,6 +10,7 @@
   * `_on_closing` 不在 UI 线程做 sleep/淡出;
   * 前端 showPathGate() 调用带 .catch，避免未捕获 rejection 触发 [ASYNC] 红蒙版;
   * bootstrap 向后端上报 JS 异常 (report_js_error);
+  * 红色蒙版提供关闭/隐藏按钮与 window.__hideJSError() 程序化隐藏;
 """
 
 import pathlib
@@ -76,6 +77,14 @@ def main() -> int:
     # 5. 前端 showPathGate 带 .catch
     check(re.search(r"showPathGate\(\)\.catch", app) is not None,
           "app.js 中 showPathGate() 未加 .catch")
+
+    # 6. 红色蒙版有关闭按钮与程序化隐藏
+    check("__hideJSError" in boot,
+          "bootstrap 缺少 window.__hideJSError() 隐藏入口")
+    check("js-err-content" in boot,
+          "bootstrap 缺少错误浮层内容容器 (按钮应单独存在)")
+    check('btn.onclick = function () { box.style.display = \'none\'; }' in boot,
+          "bootstrap 缺少关闭按钮的隐藏行为")
 
     if errors:
         print("FAIL:")

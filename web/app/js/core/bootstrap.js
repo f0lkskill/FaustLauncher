@@ -30,18 +30,44 @@
       }
     } catch (_) {}
   }
+  // 程序化隐藏错误浮层(供外部/控制台调用, 如 window.__hideJSError())
+  window.__hideJSError = function () {
+    var box = document.getElementById('js-err');
+    if (box) box.style.display = 'none';
+    return box ? box.style.display === 'none' : true;
+  };
+
   function show(tag, msg) {
     try {
       let box = document.getElementById('js-err');
+      let content;
       if (!box) {
         box = document.createElement('div');
         box.id = 'js-err';
         box.style.cssText = 'position:fixed;bottom:6px;left:6px;right:6px;z-index:99999;' +
           'background:rgba(140,20,20,.96);color:#ffd;font:12px/1.45 monospace;' +
-          'padding:6px 10px;border-radius:6px;white-space:pre-wrap;max-height:38vh;overflow:auto;';
+          'padding:6px 10px;border-radius:6px;white-space:pre-wrap;max-height:38vh;overflow:auto;' +
+          'display:none;';
+        // 关闭/隐藏按钮
+        var btn = document.createElement('button');
+        btn.type = 'button';
+        btn.textContent = '×';
+        btn.style.cssText = 'float:right;margin-left:8px;background:transparent;border:none;' +
+          'color:#ffd;font-size:16px;line-height:1;cursor:pointer;padding:0 4px;' +
+          'opacity:.8;';
+        btn.title = '隐藏错误';
+        btn.onclick = function () { box.style.display = 'none'; };
+        box.appendChild(btn);
+        content = document.createElement('div');
+        content.id = 'js-err-content';
+        content.style.cssText = 'white-space:pre-wrap;';
+        box.appendChild(content);
         document.body.appendChild(box);
+      } else {
+        content = document.getElementById('js-err-content') || box;
       }
-      box.textContent = (box.textContent ? box.textContent + '\n---\n' : '') +
+      box.style.display = 'block';
+      content.textContent = (content.textContent ? content.textContent + '\n---\n' : '') +
         '[' + tag + '] ' + msg;
     } catch (_) {}
   }
