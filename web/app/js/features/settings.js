@@ -318,7 +318,6 @@ async function pcAcceptDetected() {
   if (!api) { pcHint('浏览器预览模式无法写入设置', 'warn'); return; }
   if (pcBusy) return;
   pcBusy = true;
-  pcHint('正在写入…');
   const r = await api.confirm_steam_game_path(true).catch(e => ({ ok: false, error: String(e) }));
   if (r && r.ok) { pcDone(r); return; }
   // 后端否掉了自动检测到的路径 (没 exe / 目录没了) -> 直接换成手选窗口
@@ -341,7 +340,6 @@ async function pcPickManually() {
   pcBusy = true;
   // 先否定自动检测到的路径, 让后端别再用它
   api.confirm_steam_game_path(false).catch(() => {});
-  pcHint('正在等待选择游戏目录…');
   const picked = await api.pick_folder().catch(() => '');
   const path = String(picked || '').trim();
   if (!path) {
