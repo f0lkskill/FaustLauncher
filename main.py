@@ -21,6 +21,13 @@ except OSError as e:
     print(f"切换工作目录失败(继续使用当前目录): {e}")
 
 
+if __name__ == "__main__" and "--acquire-steam-ticket" in sys.argv:
+    # 打包后的取票子进程入口：必须在加载 app_initializer / 单实例检查之前
+    # 分流，否则会按普通启动器启动并立即以 0 退出，给父进程空输出。
+    from functions.base.player_core.steam_ticket import run_ticket_process
+
+    raise SystemExit(run_ticket_process())
+
 if __name__ == "__main__" and "--addon-host" in sys.argv:
     # 已废弃：启动器全面使用无头模式，不再拉起独立宿主。
     # 这里只为兼容旧版本遗留的宿主进程。

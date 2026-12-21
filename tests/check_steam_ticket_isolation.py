@@ -10,9 +10,47 @@ from functions.base.player_core import steam_ticket
 def main():
     # 主进程内不应存在直接调用 SteamTicketSession 的取票路径。
     assert hasattr(steam_ticket, "acquire_steam_ticket")
+    assert hasattr(steam_ticket, "run_ticket_process")
     source = Path(steam_ticket.__file__).read_text(encoding="utf-8")
     assert "subprocess.run(" in source
     assert "--acquire-steam-ticket" in source
+    main_source = (Path(steam_ticket.__file__).resolve().parents[3]
+                   / "main.py").read_text(encoding="utf-8")
+    assert "run_ticket_process" in main_source
+    assert "--acquire-steam-ticket" in main_source
+
+    # 打包后 sys.executable 是启动器自身：子进程必须走专用参数分支，
+    # 不能套用 python -m，否则会启动第二个启动器并以空输出退出。
+    import subprocess
+    seen = {}
+    saved_run = steam_ticket.subprocess.run
+    saved_dll = steam_ticket.find_steam_api_dll
+    had_frozen = hasattr(sys, "frozen")
+    saved_frozen = getattr(sys, "frozen", False)
+    try:
+        def fake_run(cmd, **kwargs):
+            seen["cmd"] = list(cmd)
+            return subprocess.CompletedProcess(
+                cmd, 1, stdout="", stderr="SteamTicketError: probe\n")
+
+        steam_ticket.find_steam_api_dll = lambda: "fake.dll"
+        steam_ticket.subprocess.run = fake_run
+        sys.frozen = True
+        try:
+            steam_ticket.acquire_steam_ticket(timeout=5)
+        except steam_ticket.SteamTicketError as exc:
+            assert str(exc) == "probe", str(exc)
+        else:
+            raise AssertionError("expected SteamTicketError")
+        assert seen["cmd"][1:] == ["--acquire-steam-ticket"], seen["cmd"]
+        assert "-m" not in seen["cmd"], seen["cmd"]
+    finally:
+        steam_ticket.subprocess.run = saved_run
+        steam_ticket.find_steam_api_dll = saved_dll
+        if had_frozen:
+            sys.frozen = saved_frozen
+        else:
+            del sys.frozen
 
     # 模拟 Steam 将 AppID 1973530 登记为运行中，但真实游戏进程不存在时，
     # _start_game 必须无提示回退到直接启动游戏 exe。

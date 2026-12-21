@@ -193,11 +193,74 @@ class SteamTicketSession:
         self._cleanup_dir()
 
 
+def _write_child_output(kind: str, text: str) -> bool:
+    """子进程回传 stdout/stderr；打包为无控制台 exe 时 sys.stdout 为 None。
+
+    父进程用管道捕获子进程输出时，系统标准句柄仍然有效，直接写原始句柄
+    即可，避免 Windows 窗口程序模式下 ``sys.stdout`` 不存在导致空输出。
+    """
+    stream = sys.stderr if kind == "stderr" else sys.stdout
+    if stream is not None:
+        try:
+            stream.write(text)
+            stream.flush()
+            return True
+        except Exception:
+            pass
+    if os.name != "nt":
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetStdHandle.argtypes = [wintypes.DWORD]
+        kernel32.GetStdHandle.restype = wintypes.HANDLE
+        kernel32.WriteFile.argtypes = [
+            wintypes.HANDLE, wintypes.LPCVOID, wintypes.DWORD,
+            ctypes.POINTER(wintypes.DWORD), wintypes.LPVOID,
+        ]
+        kernel32.WriteFile.restype = wintypes.BOOL
+
+        std_id = -12 if kind == "stderr" else -11
+        handle = kernel32.GetStdHandle(wintypes.DWORD(std_id & 0xFFFFFFFF))
+        if not handle or handle == wintypes.HANDLE(-1).value:
+            return False
+        raw = text.encode("utf-8", "replace")
+        written = wintypes.DWORD(0)
+        ok = kernel32.WriteFile(
+            handle, raw, len(raw), ctypes.byref(written), None)
+        return bool(ok and written.value == len(raw))
+    except Exception:
+        return False
+
+
+def run_ticket_process() -> int:
+    """独立取票子进程入口：加载 DLL 取票，仅把票据十六进制写回父进程。"""
+    try:
+        with SteamTicketSession() as session:
+            ticket = session.acquire_ticket()
+            if not session.logged_on():
+                raise SteamTicketError("steam_not_logged_on")
+            _write_child_output(
+                "stdout", "TICKET_HEX:" + bytes(ticket).hex() + "\n")
+        return 0
+    except SteamTicketError as exc:
+        _write_child_output("stderr", f"SteamTicketError: {exc}\n")
+        return 1
+    except Exception:
+        _write_child_output(
+            "stderr", "SteamTicketError: ticket_process_exception\n")
+        return 1
+
+
 def acquire_steam_ticket(timeout: float | None = None) -> bytearray:
     """在独立短命子进程中取 Steam Web API 票据并返回字节。
 
     主进程绝不加载 ``steam_api64.dll``：子进程只负责初始化 Steam API、取票
     后退出，等待 Steam 客户端回收其 PID，避免把启动器误登记为运行中的游戏。
+    打包后 ``sys.executable`` 是启动器自身，必须走专用参数分支进入取票入口，
+    不能套用 ``python -m``。
     """
     timeout = _TICKET_PROCESS_TIMEOUT_SECONDS if timeout is None else float(timeout)
     if timeout <= 0:
@@ -207,18 +270,22 @@ def acquire_steam_ticket(timeout: float | None = None) -> bytearray:
 
     env = os.environ.copy()
     env["PYTHONIOENCODING"] = "utf-8"
-    package_root = str(Path(__file__).resolve().parents[3])
-    current_pythonpath = env.get("PYTHONPATH", "")
-    if package_root not in current_pythonpath.split(os.pathsep):
-        env["PYTHONPATH"] = package_root + (
-            os.pathsep + current_pythonpath if current_pythonpath else ""
-        )
+    if getattr(sys, "frozen", False):
+        cmd = [sys.executable, _TICKET_PROCESS_FLAG]
+    else:
+        package_root = str(Path(__file__).resolve().parents[3])
+        current_pythonpath = env.get("PYTHONPATH", "")
+        if package_root not in current_pythonpath.split(os.pathsep):
+            env["PYTHONPATH"] = package_root + (
+                os.pathsep + current_pythonpath if current_pythonpath else ""
+            )
+        cmd = [sys.executable, "-m",
+               "functions.base.player_core.steam_ticket", _TICKET_PROCESS_FLAG]
 
     creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
     try:
         completed = subprocess.run(
-            [sys.executable, "-m", "functions.base.player_core.steam_ticket",
-             _TICKET_PROCESS_FLAG],
+            cmd,
             env=env,
             capture_output=True,
             text=True,
@@ -278,20 +345,8 @@ def probe_ticket():
 
 if __name__ == "__main__":
     if _TICKET_PROCESS_FLAG in sys.argv:
-        # 子进程专用入口：加载 DLL 后写入十六进制票据到 stdout，退出前清理。
-        try:
-            with SteamTicketSession() as session:
-                ticket = session.acquire_ticket()
-                if not session.logged_on():
-                    raise SteamTicketError("steam_not_logged_on")
-                sys.stdout.write("TICKET_HEX:" + bytes(ticket).hex() + "\n")
-                sys.stdout.flush()
-        except SteamTicketError as exc:
-            sys.stderr.write(f"SteamTicketError: {exc}\n")
-            sys.stderr.flush()
-            raise SystemExit(1) from None
-    else:
-        try:
-            print(probe_ticket())
-        except SteamTicketError as exc:
-            raise SystemExit(str(exc)) from None
+        raise SystemExit(run_ticket_process())
+    try:
+        print(probe_ticket())
+    except SteamTicketError as exc:
+        raise SystemExit(str(exc)) from None
