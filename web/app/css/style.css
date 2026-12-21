@@ -2189,9 +2189,9 @@ body.path-locked #app *:focus { outline: none; }
 .term-line.wait { color: var(--info); }
 
 /* ---------- Toast ---------- */
-#toasts { position: fixed; top: calc(var(--titlebar-h) + 16px); right: 16px; z-index: 900; display: flex; flex-direction: column; gap: 10px; }
+#toasts { position: fixed; top: calc(var(--titlebar-h) + 8px); right: 16px; z-index: 900; display: flex; flex-direction: column; gap: 10px; }
 #toasts-top {
-  position: fixed; top: calc(var(--titlebar-h) + 18px); left: 50%; transform: translateX(-50%);
+  position: fixed; top: calc(var(--titlebar-h) + 8px); left: 50%; transform: translateX(-50%);
   z-index: 900; display: flex; flex-direction: column; gap: 10px; align-items: center;
 }
 #toasts-top .toast { animation: toastTopIn .3s ease; }
