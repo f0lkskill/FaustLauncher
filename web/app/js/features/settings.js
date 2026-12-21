@@ -237,7 +237,7 @@ function pcMount(eyebrow, title, bodyHtml, footMode, hint, hintKind) {
       '<header class="pc-head">' +
         '<img class="pc-mark" data-project-icon src="' + PROJECT_ICON + '" alt="" draggable="false">' +
         '<div class="pc-head-main">' +
-          '<div class="pc-eyebrow">' + eyebrow + '</div>' +
+          (eyebrow ? '<div class="pc-eyebrow">' + eyebrow + '</div>' : '') +
           '<div class="pc-title">' + title + '</div>' +
         '</div>' +
       '</header>' +
@@ -257,7 +257,7 @@ function renderPathLoading() {
   if (pcBusy) return;
   if (pcModalEl && pcState === 'loading') return;
   pcState = 'loading';
-  pcMount('正在检测游戏路径', '正在从 Steam 读取边狱巴士路径…',
+  pcMount('', '正在从 Steam 读取边狱巴士路径…',
     '<div class="pc-loading"><span class="pc-spin" aria-hidden="true"></span>' +
       '<span>正在解析 Steam 库文件，稍等片刻…</span></div>' +
     '<div class="pc-desc">检测到有效路径会请你确认；没检测到就需要你自己选一个游戏目录。</div>',
@@ -276,14 +276,14 @@ function renderPathConfirmModal(d) {
   const canConfirm = !!raw && d.path_ok !== false;   // 目录里有 exe 才允许"是"
   pcState = key;
   if (canConfirm) {
-    pcMount('检测到游戏路径', '这是你的游戏路径吗？',
+    pcMount('', '这是你的游戏路径吗？',
       '<div class="pc-desc">启动器已自动从 <b>Steam VDF</b> 读取到边狱巴士安装路径：</div>' +
       '<div class="pc-path">' + esc(raw) + '</div>',
       'ask');
     return;
   }
   const copy = pcManualCopy(d.reason, raw, !!d.from_steam);
-  pcMount('需要设置游戏路径', '请选择游戏目录', copy.body, 'manual', copy.hint, copy.hintKind);
+  pcMount('', '请选择游戏目录', copy.body, 'manual', copy.hint, copy.hintKind);
 }
 
 function openPathConfirmModal(d) {

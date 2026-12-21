@@ -2070,7 +2070,6 @@ img.icon-fade { animation: iconFadeIn .26s ease both; }
 .pc-head {
   display: flex; align-items: center; gap: 12px;
   padding: 16px 20px;
-  border-bottom: 1px solid var(--border);
 }
 .pc-head .pc-mark {
   width: 38px; height: 38px; border-radius: 10px; flex-shrink: 0; object-fit: cover;
