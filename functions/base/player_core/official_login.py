@@ -24,7 +24,7 @@ from urllib.request import Request, urlopen
 from functions.base.player_core import protocol_probe
 from functions.base.player_core.steam_ticket import (
     SteamTicketError,
-    SteamTicketSession,
+    acquire_steam_ticket,
 )
 
 
@@ -377,36 +377,36 @@ def _sign_in(materials):
     game_version = materials.profile["game_version"]
     synchronous_version = materials.profile["synchronous_data_version"]
 
-    # 票据只在本轮请求内存中使用，结束后立即清零。
-    with SteamTicketSession() as steam:
-        ticket = steam.acquire_ticket()
-        try:
-            unix_ms = int(time.time() * 1000)
-            envelope = {
-                "userAuth": {
-                    "uid": 0,
-                    "dbid": 0,
-                    "authCode": "",
-                    "version": game_version,
-                    "synchronousDataVersion": synchronous_version,
-                },
-                "parameters": {
-                    "steamToken": bytes(ticket).hex().upper(),
-                    "version": game_version,
-                    "deviceModel": "Desktop",
-                    "deviceLanguage": "ChineseSimplified",
-                },
-                "packetId": request_id,
-            }
-            body = materials.codec.encode_request(envelope, unix_ms)
-            del envelope
-        finally:
-            for index in range(len(ticket)):
-                ticket[index] = 0
-            del ticket
-        status, raw, headers = _post_encrypted(
-            sign_in_path, body, unix_ms, request_id)
-        del body
+    # 票据通过独立短命子进程获取，主进程不加载游戏的 steam_api64.dll，
+    # 避免 Steam 将启动器登记为 AppID 1973530 的运行中进程；用后立即清零。
+    ticket = acquire_steam_ticket()
+    try:
+        unix_ms = int(time.time() * 1000)
+        envelope = {
+            "userAuth": {
+                "uid": 0,
+                "dbid": 0,
+                "authCode": "",
+                "version": game_version,
+                "synchronousDataVersion": synchronous_version,
+            },
+            "parameters": {
+                "steamToken": bytes(ticket).hex().upper(),
+                "version": game_version,
+                "deviceModel": "Desktop",
+                "deviceLanguage": "ChineseSimplified",
+            },
+            "packetId": request_id,
+        }
+        body = materials.codec.encode_request(envelope, unix_ms)
+        del envelope
+    finally:
+        for index in range(len(ticket)):
+            ticket[index] = 0
+        del ticket
+    status, raw, headers = _post_encrypted(
+        sign_in_path, body, unix_ms, request_id)
+    del body
 
     summary = {
         "ok": False,

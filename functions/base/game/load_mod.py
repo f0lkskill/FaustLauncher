@@ -120,12 +120,58 @@ def _steam_launch_bound() -> bool:
         return False
 
 
+def _steam_running_app_ids() -> list[str]:
+    """读取 Steam 当前登记的运行中 AppID 列表（读不到返回空列表）。"""
+    ids = []
+    try:
+        import winreg
+    except Exception:
+        return ids
+    for root in (winreg.HKEY_CURRENT_USER, winreg.HKEY_LOCAL_MACHINE):
+        for sub in (r"Software\Valve\Steam",
+                    r"Software\WOW6432Node\Valve\Steam"):
+            try:
+                with winreg.OpenKey(root, sub) as key:
+                    value, _ = winreg.QueryValueEx(key, "RunningAppID")
+            except OSError:
+                continue
+            text = str(value or "").strip()
+            if text and text not in ids:
+                ids.append(text)
+    return ids
+
+
+def _steam_pretending_game_running() -> bool:
+    """Steam 是否把非游戏进程登记成了 AppID 1973530 的运行中进程。
+
+    当 Steam 登记了 AppID 1973530，但本机并没有真正的 ``LimbusCompany.exe``
+    进程时，继续走 ``steam://rungameid/1973530`` 只会卡在 WaitingPrevProcess，
+    因此回退到直接启动游戏 exe。读取失败一律按“未异常”处理，避免误判。
+    """
+    ids = _steam_running_app_ids()
+    if STEAM_APP_ID in ids:
+        return not _game_is_running()
+    return False
+
+
+def _game_is_running() -> bool:
+    """本机是否已有 ``LimbusCompany.exe`` 进程在运行。"""
+    try:
+        from functions.extension.addon.addon_host import _find_process_pids
+        return bool(_find_process_pids(GAME_EXE))
+    except Exception:
+        return False
+
+
 def _start_game(launcher_mode: bool) -> bool:
     """内部启动游戏。"""
     if launcher_mode:
         return _run_game_exe()
     if _steam_launch_bound():
         print("Steam 启动项已绑定本启动器, 为免重复拉起启动器, 这里直接启动游戏 exe")
+        return _run_game_exe()
+    if _steam_pretending_game_running():
+        print("检测到 Steam 当前把非游戏进程登记为运行中, 回退为直接启动游戏 exe")
         return _run_game_exe()
     return _launch_via_steam()
 

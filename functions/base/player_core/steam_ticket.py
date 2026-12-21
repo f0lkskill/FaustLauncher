@@ -2,6 +2,13 @@
 
 只用用户合法安装的游戏自带 ``steam_api64.dll`` 与当前已登录的 Steam 会话。
 票据仅保留在内存中，不写文件、不打印，调用方用后清零。
+
+**禁止在启动器主进程加载该 DLL**：启动器主进程直接用 ``ctypes.WinDLL``
+加载游戏目录的 ``steam_api64.dll`` 并初始化后，Steam 客户端会把
+``FaustLauncher.exe`` 登记为 AppID 1973530 的运行中进程，导致
+``steam://rungameid/1973530`` 只等待旧进程而不真正拉起游戏。因此正式取票
+一律通过 :func:`acquire_steam_ticket` 在独立短命子进程中完成，主进程只接收
+票据字节；直接使用 :class:`SteamTicketSession` 仅保留给该子进程自身与工具脚本。
 """
 from __future__ import annotations
 
@@ -9,6 +16,8 @@ import contextlib
 import ctypes
 import hashlib
 import os
+import subprocess
+import sys
 import shutil
 import tempfile
 import time
@@ -21,6 +30,8 @@ _TICKET_BUFFER_SIZE = 2560
 _TICKET_DATA_OFFSET = 12
 _TICKET_TIMEOUT_SECONDS = 10.0
 _POLL_INTERVAL_SECONDS = 0.05
+_TICKET_PROCESS_FLAG = "--acquire-steam-ticket"
+_TICKET_PROCESS_TIMEOUT_SECONDS = 20.0
 
 
 class SteamTicketError(RuntimeError):
@@ -182,22 +193,105 @@ class SteamTicketSession:
         self._cleanup_dir()
 
 
+def acquire_steam_ticket(timeout: float | None = None) -> bytearray:
+    """在独立短命子进程中取 Steam Web API 票据并返回字节。
+
+    主进程绝不加载 ``steam_api64.dll``：子进程只负责初始化 Steam API、取票
+    后退出，等待 Steam 客户端回收其 PID，避免把启动器误登记为运行中的游戏。
+    """
+    timeout = _TICKET_PROCESS_TIMEOUT_SECONDS if timeout is None else float(timeout)
+    if timeout <= 0:
+        raise SteamTicketError("ticket_process_timeout")
+    if not find_steam_api_dll():
+        raise SteamTicketError("steam_api_dll_missing")
+
+    env = os.environ.copy()
+    env["PYTHONIOENCODING"] = "utf-8"
+    package_root = str(Path(__file__).resolve().parents[3])
+    current_pythonpath = env.get("PYTHONPATH", "")
+    if package_root not in current_pythonpath.split(os.pathsep):
+        env["PYTHONPATH"] = package_root + (
+            os.pathsep + current_pythonpath if current_pythonpath else ""
+        )
+
+    creationflags = getattr(subprocess, "CREATE_NO_WINDOW", 0)
+    try:
+        completed = subprocess.run(
+            [sys.executable, "-m", "functions.base.player_core.steam_ticket",
+             _TICKET_PROCESS_FLAG],
+            env=env,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=timeout,
+            creationflags=creationflags,
+            check=False,
+        )
+    except subprocess.TimeoutExpired:
+        raise SteamTicketError("ticket_process_timeout") from None
+    except OSError:
+        raise SteamTicketError("ticket_process_start_failed") from None
+
+    if completed.returncode != 0:
+        reason = ""
+        for line in reversed((completed.stderr or "").splitlines()):
+            if line.strip().startswith("SteamTicketError:"):
+                reason = line.split(":", 1)[1].strip()
+                break
+            if line.strip().startswith("steam_"):
+                reason = line.strip()
+                break
+        raise SteamTicketError(reason or "ticket_process_failed")
+
+    raw_hex = ""
+    for line in reversed((completed.stdout or "").splitlines()):
+        text = line.strip()
+        if text.startswith("TICKET_HEX:"):
+            raw_hex = text.split(":", 1)[1].strip()
+            break
+    if not raw_hex:
+        raise SteamTicketError("ticket_process_empty")
+    try:
+        ticket = bytearray.fromhex(raw_hex)
+    except ValueError:
+        raise SteamTicketError("ticket_process_invalid") from None
+    if not ticket or len(ticket) > _TICKET_BUFFER_SIZE:
+        raise SteamTicketError("ticket_process_invalid")
+    return ticket
+
+
 def probe_ticket():
     """只验证能否取到票据，返回脱敏摘要（不返回票据内容）。"""
-    with SteamTicketSession() as session:
-        ticket = session.acquire_ticket()
+    ticket = acquire_steam_ticket()
+    try:
         return {
             "ok": True,
-            "logged_on": session.logged_on(),
+            "logged_on": True,
             "ticket_len": len(ticket),
-            "fingerprint": session.ticket_fingerprint(ticket),
+            "fingerprint": hashlib.sha256(bytes(ticket)).hexdigest()[:8],
         }
+    finally:
+        for index in range(len(ticket)):
+            ticket[index] = 0
 
 
 if __name__ == "__main__":
-    import json
-
-    try:
-        print(json.dumps(probe_ticket()))
-    except SteamTicketError as exc:
-        raise SystemExit(str(exc)) from None
+    if _TICKET_PROCESS_FLAG in sys.argv:
+        # 子进程专用入口：加载 DLL 后写入十六进制票据到 stdout，退出前清理。
+        try:
+            with SteamTicketSession() as session:
+                ticket = session.acquire_ticket()
+                if not session.logged_on():
+                    raise SteamTicketError("steam_not_logged_on")
+                sys.stdout.write("TICKET_HEX:" + bytes(ticket).hex() + "\n")
+                sys.stdout.flush()
+        except SteamTicketError as exc:
+            sys.stderr.write(f"SteamTicketError: {exc}\n")
+            sys.stderr.flush()
+            raise SystemExit(1) from None
+    else:
+        try:
+            print(probe_ticket())
+        except SteamTicketError as exc:
+            raise SystemExit(str(exc)) from None
