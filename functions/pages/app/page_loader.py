@@ -1210,6 +1210,7 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
         from functions.web_update.translation_source import (
             get_translation_dir, get_translation_dir_name, is_ourplay_source,
             get_builtin_translation_dir, get_builtin_dir_name,
+            get_game_lang_dir, get_local_version,
         )
         pipe_kind = 'launch' if (need_run_game or obj is not None) else 'translate'
 
@@ -1270,6 +1271,28 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
 
             print("开始核对汉化版本...")
 
+            # 版本核对: 下载链路内部已与云端版本比对;
+            # 这里再独立核对一次本地版本, 让"缺包 / 版本落后"都能明确提示,
+            # 不再把"没有解压产物"静默当成"本地已是最新版本"。
+            local_ver = get_local_version()
+            if not lang_path or not os.path.isdir(lang_path) or not local_ver:
+                print(f"[Locale] 本地汉化包缺失或缺少版本信息 "
+                      f"(目录={lang_path}, 版本={local_ver!r}), 无法确认版本, 请重新下载汉化包")
+                try:
+                    from functions.web_update import zeroasso_download as _zd
+                    _push = getattr(_zd, '_web_progress', None)
+                    if _push:
+                        _push('dialog', {
+                            'kind': 'warning', 'title': '汉化包缺失',
+                            'message': '本地汉化包缺失或版本信息不完整，请到下载中心重新下载汉化包。',
+                        })
+                except Exception:
+                    pass
+            else:
+                # 真正的版本检查: 本地版本已读到, 是否落后由下载链路的
+                # check_need_up_translate 决定; 这里给出可读的核对结果。
+                print(f"[Locale] 本地汉化版本: {local_ver}, 核对完成")
+
             src_lang = os.path.join(download_path, 'LimbusCompany_Data', 'Lang', get_builtin_dir_name())
 
             if os.path.exists(src_lang) or (is_ourplay and os.path.isdir(lang_path)):
@@ -1308,7 +1331,26 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
                     else:
                         print(f"错误: 未找到 lang 下的 {get_builtin_dir_name()} 文件夹")
             else:
-                print(f"没有新解压的汉化包 ({src_lang}), 跳过合并 (本地已是最新版本)")
+                # 没有解压产物: 只有当本地汉化包确实存在且版本有效时,
+                # 才能说"已是最新"; 否则就是缺包, 上面已给出明确提示。
+                if local_ver and os.path.isdir(lang_path):
+                    print(f"没有新解压的汉化包 ({src_lang}), 本地已是最新版本 ({local_ver}), 跳过合并")
+                else:
+                    print(f"没有新解压的汉化包 ({src_lang}), 且本地汉化包缺失/版本未知, 跳过合并")
+
+            # 气泡文本: 源是 resources/bubble_speech, 目标是游戏目录当前汉化包。
+            # 不再用本地 lang_path (打包版/第三方源下可能不存在), 直接用游戏目录。
+            game_lang_dir = get_game_lang_dir(_game_path)
+            _push_step('bubble')
+            print("开始下载气泡文本...")
+            try:
+                if os.path.isdir(game_lang_dir):
+                    transfer_bubble(game_lang_dir)
+                else:
+                    print(f"[Cosmetic] 游戏汉化目录不存在, 跳过气泡: {game_lang_dir}")
+            except Exception as e:
+                print(f"重新应用有色气泡失败: {e}")
+            print("气泡文本载入完成")
 
             if not is_ourplay and not os.path.exists('assets/Font/Context/ChineseFont.ttf'):
                 if os.path.isdir('lang/Font') and os.listdir('lang/Font'):
@@ -1351,8 +1393,8 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
         gui_res.root.destroy()
 
         try:
-            if os.path.isdir(lang_path):
-                transfer_bubble(lang_path)
+            if os.path.isdir(get_game_lang_dir(_game_path)):
+                transfer_bubble(get_game_lang_dir(_game_path))
         except Exception as e:
             print(f"重新应用有色气泡失败: {e}")
 
