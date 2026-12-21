@@ -358,26 +358,6 @@ def _set_window_alpha(hwnd, alpha):
     except Exception:
         pass
 
-def _fade_window(hwnd, start, end, step=20, delay=0.01):
-    """内部fade窗口相关处理。"""
-    import time
-    if start == end:
-        _set_window_alpha(hwnd, end)
-        return
-    a = start
-    while True:
-        _set_window_alpha(hwnd, a)
-        time.sleep(delay)
-        if start < end:
-            a = min(a + step, end)
-            if a >= end:
-                break
-        else:
-            a = max(a - step, end)
-            if a <= end:
-                break
-    _set_window_alpha(hwnd, end)
-
 def _win32_show_window_impl(window, show=True):
     """内部win32show窗口impl相关处理。"""
     try:
@@ -391,6 +371,22 @@ def _win32_show_window_impl(window, show=True):
     except Exception:
         pass
     return False
+
+def _plain_show_window(window, show: bool = True) -> None:
+    """显示/隐藏主窗口：只 ShowWindow，不触碰 WS_EX_LAYERED / alpha 淡入淡出。
+
+    WebView2 的顶层窗口不支持可靠的分层窗口与 alpha 淡入：部分显卡/显存状态
+    下会出现整窗黑屏，停在 alpha=0 时则表现为「卡死但无响应」。因此主窗口
+    一律直接 show/hide，背景色 (#0b0e14) 已能遮住加载白闪。
+    """
+
+    try:
+        hwnd = _win32_hwnd(window)
+        if hwnd:
+            _clear_layered(hwnd)
+    except Exception:
+        pass
+    _win32_show_window_impl(window, show)
 
 def _patch_network_timeouts():
     """内部patchnetworktimeouts相关处理。"""
@@ -1046,36 +1042,25 @@ def _request_show_existing() -> bool:
 
 
 def _hide_main_window() -> None:
-    """把主窗口淡出并隐藏；窗口对象保留，后续可以直接 Show。"""
+    """把主窗口隐藏；窗口对象保留，后续可以直接 Show。"""
 
     window = _RUNTIME.get("window")
     if window is None:
         return
     try:
-        hwnd = _win32_hwnd(window)
-        if hwnd:
-            _ensure_layered(hwnd)
-            _fade_window(hwnd, 255, 0)
-        _win32_show_window_impl(window, False)
+        _plain_show_window(window, False)
     except Exception:
         pass
 
 
 def _show_main_window() -> None:
-    """把主窗口重新显示出来（alpha 先复位再淡入）。"""
+    """把主窗口重新显示出来（直接 show，复位分层状态）。"""
 
     window = _RUNTIME.get("window")
     if window is None:
         return
     try:
-        hwnd = _win32_hwnd(window)
-        if hwnd:
-            _ensure_layered(hwnd)
-            _set_window_alpha(hwnd, 0)
-        _win32_show_window_impl(window, True)
-        if hwnd:
-            _fade_window(hwnd, 0, 255)
-            _clear_layered(hwnd)
+        _plain_show_window(window, True)
     except Exception:
         pass
 
@@ -1131,6 +1116,11 @@ def _hide_process_windows() -> None:
 _JS_QUEUE = {"queue": None}
 _JS_QUEUE_LOCK = threading.Lock()
 _JS_QUEUE_MAX = 512
+#: 单条 evaluate_js 最长等待 (秒)。超时则丢弃该任务、继续下一条，
+#: 避免单个卡死的脚本把整条推送队列冻住。
+_JS_TASK_TIMEOUT = 12.0
+#: 评估 JS 泵超时日志的节流，避免持续卡死时刷屏。
+_JS_LAST_TIMEOUT_TS = {"value": 0.0}
 
 
 def _js_queue():
@@ -1148,14 +1138,47 @@ def _js_queue():
 
 
 def _js_pump(queue_obj) -> None:
-    """在唯一一个后台线程里执行排队中的 JS 推送。"""
+    """在唯一一个后台线程里执行排队中的 JS 推送。
+
+    为了防止单个 ``evaluate_js`` 卡死拖死整个推送队列，每个任务都在独立
+    线程里跑；若前一个任务在超时内没结束，泵不再等待，把控制权让给下一个
+    任务（卡死的线程作为守护线程被丢弃）。推送顺序在正常情况下保持，
+    异常时最多让一次推送“串位”，但不会让整条队列冻住，也不会让主界面
+    因 WebView2 卡死而整体卡死。
+    """
+
+    import time as _time
+    prev: threading.Thread | None = None
 
     while True:
         task = queue_obj.get()
-        try:
-            task()
-        except Exception:
-            pass
+        done = threading.Event()
+
+        def _run(task=task, done=done) -> None:
+            try:
+                task()
+            except BaseException:  # noqa: BLE001 - 推送失败不应中断泵线程
+                pass
+            finally:
+                done.set()
+
+        runner = threading.Thread(target=_run, name="faust-js-task", daemon=True)
+        runner.start()
+
+        if prev is not None:
+            prev.join(_JS_TASK_TIMEOUT)
+            if prev.is_alive():
+                now = _time.time()
+                if now - _JS_LAST_TIMEOUT_TS["value"] > 60.0:
+                    _JS_LAST_TIMEOUT_TS["value"] = now
+                    try:
+                        if sys.__stderr__ is not None:
+                            sys.__stderr__.write(
+                                "[JS] 推送任务超时，已继续执行下一个任务\n")
+                    except Exception:
+                        pass
+
+        prev = runner
 
 
 def _defer_js(task) -> None:
@@ -2387,6 +2410,16 @@ class AppApi:
             _log_lines.clear()
         return True
 
+    def report_js_error(self, tag='', message='', source=''):
+        """记录前端 JS 错误 (bootstrap 通过 error/unhandledrejection 上报)。"""
+        try:
+            text = (f"[JS error] tag={str(tag)!r} source={str(source)!r}\n"
+                    f"    msg={str(message)!r}")
+            print(text)
+        except Exception:
+            pass
+        return True
+
     def get_setting(self, key):
         """获取setting。"""
         return self.core.settings_manager.get_setting(key)
@@ -2396,7 +2429,9 @@ class AppApi:
         try:
             win = self.window_ref.get("win") if self.window_ref else None
             if win is not None:
-                win.evaluate_js("window.__onPathSynced()")
+                # 走队列: 直接 evaluate_js 可能在 UI 线程上执行后永久等信号量
+                # (pywebview 没有超时), 导致整个进程卡死。
+                _push_js_to(win, "window.__onPathSynced()")
         except Exception as e:
             print(f"通知前端同步游戏路径失败: {e}")
 
@@ -3856,9 +3891,12 @@ class AppApi:
                 return
             if error:
                 import json as _json
-                win.evaluate_js("window.__onResError(" + _json.dumps(str(error), ensure_ascii=False) + ")")
+                code = ("window.__onResError(" +
+                        _json.dumps(str(error), ensure_ascii=False) + ")")
             else:
-                win.evaluate_js("window.__onResChanged('%s')" % kind)
+                code = "window.__onResChanged('%s')" % kind
+            # 与其它推送统一走队列, 避免直接 evaluate_js 造成卡死
+            _push_js_to(win, code)
         except Exception:
             pass
 
@@ -4686,9 +4724,13 @@ if %errorlevel% equ 0 (
                 def progress_cb(percent, msg):
                     """进度cb相关处理。"""
                     try:
-                        self.window_ref.evaluate_js(
-                            "window.__onEvent('translate_progress', {percent:" + str(percent) +
-                            ",message:" + json.dumps(msg) + "})")
+                        # self.window_ref 在某些路径是 dict, 直接 .evaluate_js 会
+                        # AttributeError 并被吞掉; 统一取 win 并走 JS 队列
+                        win = self.window_ref.get("win") if self.window_ref else None
+                        _push_js_to(
+                            win,
+                            "window.__onEvent('translate_progress', {percent:" +
+                            str(percent) + ",message:" + json.dumps(msg) + "})")
                     except Exception:
                         pass
                 auto_translate(source, target, blacklist, progress_callback=progress_cb)
@@ -4844,7 +4886,9 @@ if %errorlevel% equ 0 (
             if win is None:
                 return False
             payload = json.dumps(data if data is not None else {}, ensure_ascii=False)
-            win.evaluate_js("window.__onEvent(%s, %s)" % (json.dumps(str(event)), payload))
+            # 统一走队列 + 任务超时: 直接 evaluate_js 无超时, 一旦 WebView2
+            # 卡死会让调用方线程永远挂起 (通常还是 UI/桥接线程)。
+            _push_js_to(win, "window.__onEvent(%s, %s)" % (json.dumps(str(event)), payload))
             return True
         except Exception as e:
             print(f"[PushEvent] {event} 失败: {e}")
@@ -4857,7 +4901,9 @@ if %errorlevel% equ 0 (
             if win is None:
                 return False
             self._version_payload = dict(payload or {})
-            win.evaluate_js("window.__onVersionModal(%s)" % json.dumps(payload, ensure_ascii=False))
+            _push_js_to(
+                win,
+                "window.__onVersionModal(%s)" % json.dumps(payload, ensure_ascii=False))
             return True
         except Exception as e:
             print(f"[Update] 推送应用内模态窗口失败: {e}")
@@ -5549,20 +5595,9 @@ def _start_tray(core, window, win32_show):
         def _do():
             """内部do相关处理。"""
             try:
-                hwnd = _win32_hwnd(window)
-                if show:
-                    if hwnd:
-                        _ensure_layered(hwnd)
-                        _set_window_alpha(hwnd, 0)
-                    win32_show(True)
-                    if hwnd:
-                        _fade_window(hwnd, 0, 255)
-                        _clear_layered(hwnd)
-                else:
-                    if hwnd:
-                        _ensure_layered(hwnd)
-                        _fade_window(hwnd, 255, 0)
-                    win32_show(False)
+                # 主窗口一律直接 show/hide：不使用分层窗口/alpha 淡入淡出
+                # （WebView2 顶层窗口不支持可靠的 layered 渲染，易黑屏）
+                win32_show(show)
             except Exception:
                 pass
         threading.Thread(target=_do, daemon=True).start()
@@ -5580,11 +5615,7 @@ def _start_tray(core, window, win32_show):
         def _quit():
             """内部quit相关处理。"""
             try:
-                hwnd = _win32_hwnd(window)
-                if hwnd:
-                    _ensure_layered(hwnd)
-                    _fade_window(hwnd, 255, 0)
-                win32_show(False)
+                _plain_show_window(window, False)
             except Exception:
                 pass
             _terminate_now()
@@ -5812,17 +5843,9 @@ def run_web_ui(debug: bool = False):
             _win32_show_window(True)
             return
         _disable_system_drag(window)
-        _ensure_layered(hwnd)
-        _set_window_alpha(hwnd, 0)
-        _win32_show_window(True)
-
-        time.sleep(0.05)
-        def _fade_in_then_unlayer():
-            """内部fadeinthenunlayer相关处理。"""
-            _fade_window(hwnd, 0, 255, step=15, delay=0.01)
-            _clear_layered(hwnd)
-
-        threading.Thread(target=_fade_in_then_unlayer, daemon=True).start()
+        # 直接显示：不对承载 WebView2 的顶层窗口加 WS_EX_LAYERED / alpha
+        # （分层窗口在部分显卡状态下会整窗黑屏），背景色已遮白闪。
+        _plain_show_window(window, True)
 
     try:
         api.ready_callback = _show_after_load # type: ignore
@@ -5880,11 +5903,7 @@ def run_web_ui(debug: bool = False):
                 def _hide():
                     """内部隐藏相关操作。"""
                     try:
-                        _hwnd = _win32_hwnd(window)
-                        if _hwnd:
-                            _ensure_layered(_hwnd)
-                            _fade_window(_hwnd, 255, 0)
-                        _win32_show_window(False)
+                        _plain_show_window(window, False)
                     except Exception:
                         pass
                 threading.Thread(target=_hide, daemon=True).start()
@@ -5908,11 +5927,9 @@ def run_web_ui(debug: bool = False):
         except Exception:
             pass
         try:
-            _hwnd = _win32_hwnd(window)
-            if _hwnd:
-                _ensure_layered(_hwnd)
-                _fade_window(_hwnd, 255, 0)
-            _win32_show_window(False)
+            # 退出路径：直接隐藏，不在 UI 线程做任何 sleep/淡出（原实现会
+            # 在 UI 线程阻塞数秒，表现为卡死）
+            _plain_show_window(window, False)
         except Exception:
             pass
         return True
