@@ -311,7 +311,7 @@ def _download_and_install(version_name, url, push):
     push({"stage": "ready", "percent": 100, "text": "更新准备完成, 即将重启并安装新版本…"})
     print("[Update] 新版本准备完成, 启动更新器并退出启动器", flush=True)
     time.sleep(1.2)
-    subprocess.Popen(["wscript.exe", updater], cwd=new_dir, close_fds=True)
+    subprocess.Popen(["wscript.exe", updater, str(os.getpid())], cwd=new_dir, close_fds=True)
     os._exit(0)
 
 def manual_payload():

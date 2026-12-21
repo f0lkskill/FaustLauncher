@@ -1,185 +1,491 @@
 Option Explicit
 On Error Resume Next
-Dim fso, WshShell
-Dim scriptName, currentDir, up1Dir, up2Dir, up3Dir
-Dim exePath, exeDir
-Dim file, fd, sk
-Dim internalSrc, internalDst, internalNew, internalOld
-Dim skinsNew, skinsOld
-Dim errNo, missing
 
+Dim fso, WshShell
 Set fso = CreateObject("Scripting.FileSystemObject")
 Set WshShell = CreateObject("WScript.Shell")
 
-' 脚本自身名字
+Dim scriptName, currentDir, up1Dir, up2Dir, rootDir
+Dim srcInternal, mainInternal, stageRoot, bakRoot, logPath
+Dim topFiles(), topCount, committedCount
+Dim internalSwapped, allowCleanupBak, rollbackOk
+Dim file, fd, sk, i, name, dest, backup, retryCount
+
+retryCount = 20
+
 scriptName = WScript.ScriptName
-
-' 当前目录: 用**脚本自身所在目录**, 不要用 "当前工作目录"
-' (正常更新时由 version_utils 以 cwd=更新包目录 启动 wscript, 两者一致;
-'  但用户手动双击 updater.vbs、或被安全软件代为启动时, cwd 可能是 System32 之类的
-'  无关目录 —— 按 cwd 推算会把文件复制到错误的位置)
 currentDir = fso.GetParentFolderName(WScript.ScriptFullName)
-
-' 计算 上上上级目录
 up1Dir = fso.GetParentFolderName(currentDir)
 up2Dir = fso.GetParentFolderName(up1Dir)
-up3Dir = fso.GetParentFolderName(up2Dir)
+rootDir = fso.GetParentFolderName(up2Dir)
 
-' EXE 路径
-exeDir = up3Dir
-exePath = fso.BuildPath(exeDir, "FaustLauncher.exe")
-
-' ========== 0) 位置自检 ==========
-' 本脚本必须待在 "<安装根>\cache\new_version\FaustLauncher\" 里, 从它往上数三层 (up3Dir)
-' 才是真正的安装根。如果它被放到别的位置执行 —— 最常见的是用户直接在发行包根目录里
-' 双击它 —— up3Dir 会算成安装根的曾祖父目录, 第 1 步就会把 FaustLauncher.exe 等根目录
-' 文件"复制过去再删掉原件", exe 当场从安装目录消失(而更新本身并不会完成)。
-' 所以动手之前先确认 up3Dir 确实是一个已安装的 FaustLauncher 目录。
-If (Not fso.FileExists(exePath)) Or _
-   (Not fso.FolderExists(fso.BuildPath(up3Dir, "_internal")) And _
-    Not fso.FolderExists(fso.BuildPath(up3Dir, "web"))) Then
-    Set fso = Nothing
-    Set WshShell = Nothing
-    WScript.Quit 1
+' 本脚本必须位于 <安装根>\cache\new_version\FaustLauncher\ 下，
+' 且安装根存在 FaustLauncher.exe 与 _internal（或旧版 web）才算合法。
+If LCase(fso.GetFileName(up1Dir)) <> "new_version" Or _
+   LCase(fso.GetFileName(up2Dir)) <> "cache" Then
+    QuitClean 1
+End If
+If Not fso.FileExists(fso.BuildPath(rootDir, "FaustLauncher.exe")) Then
+    QuitClean 1
+End If
+If Not fso.FolderExists(fso.BuildPath(rootDir, "_internal")) And _
+   Not fso.FolderExists(fso.BuildPath(rootDir, "web")) Then
+    QuitClean 1
 End If
 
-' ========== 等待旧进程退出 (5 秒) ==========
-' 旧启动器退出时会先隐藏窗口再后台慢慢关闭 (WebView2 销毁), 需等待其完全退出,
-' 否则覆盖 exe 时文件被占用而失败
-WScript.Sleep 8000
+srcInternal = fso.BuildPath(currentDir, "_internal")
+mainInternal = fso.BuildPath(rootDir, "_internal")
+stageRoot = fso.BuildPath(rootDir, "_update_tmp")
+bakRoot = fso.BuildPath(rootDir, "_update_bak")
+logPath = fso.BuildPath(rootDir, "cache\updater.log")
 
-' ========== 1) 顶层文件: 覆盖复制 (排除 VBS 自己) ==========
+allowCleanupBak = True
+rollbackOk = True
+internalSwapped = False
+committedCount = 0
+
+LogLine "==== updater 启动 ===="
+
+' 旧启动器在拉起本脚本后会立即退出；有新代码传 PID 就等该 PID 的
+' FaustLauncher.exe 消失，旧代码不带参数则等待所有 FaustLauncher.exe 退出。
+Dim pidArg, pidNum
+pidArg = ""
+If WScript.Arguments.Count > 0 Then
+    pidArg = Trim(WScript.Arguments(0))
+End If
+If IsNumeric(pidArg) Then
+    pidNum = CLng(pidArg)
+Else
+    pidNum = 0
+End If
+If Not WaitForLauncherExit(pidNum, 30000) Then
+    LogLine "等待旧进程退出超时，放弃本次更新（未改动任何安装文件）"
+    QuitClean 2
+End If
+
+' 上次异常中断可能留下备份：若主 _internal 丢失则先恢复，再清理陈旧临时目录。
+If Not fso.FolderExists(mainInternal) And _
+   fso.FolderExists(fso.BuildPath(bakRoot, "_internal")) Then
+    If MoveFolderRetry(fso.BuildPath(bakRoot, "_internal"), mainInternal, 40) Then
+        LogLine "恢复上次中断留下的 _internal 备份"
+    End If
+End If
+If fso.FolderExists(stageRoot) Then DeleteFolderRetry stageRoot, 10
+If fso.FolderExists(bakRoot) Then
+    If fso.FolderExists(mainInternal) Then
+        MergeUserSkins fso.BuildPath(bakRoot, "_internal"), mainInternal
+    End If
+    DeleteFolderRetry bakRoot, 10
+End If
+
+' 更新前校验新包完整性（任何改动之前）。
+If Not fso.FileExists(fso.BuildPath(currentDir, "FaustLauncher.exe")) Then
+    AbortUpdate "更新包缺少 FaustLauncher.exe", True
+End If
+If Not fso.FileExists(fso.BuildPath(srcInternal, "web\app\index.html")) And _
+   Not fso.FileExists(fso.BuildPath(currentDir, "web\app\index.html")) Then
+    AbortUpdate "更新包缺少前端页面 index.html", True
+End If
+
+' ========== 1) 暂存：先完整复制到临时目录，不碰现有安装 ==========
+Err.Clear
+fso.CreateFolder stageRoot
+If Not fso.FolderExists(stageRoot) Then
+    AbortUpdate "无法创建临时目录 " & stageRoot, True
+End If
+
+topCount = 0
+ReDim topFiles(0)
 For Each file In fso.GetFolder(currentDir).Files
     If LCase(file.Name) <> LCase(scriptName) Then
-        Err.Clear
-        fso.CopyFile file.Path, fso.BuildPath(up3Dir, file.Name), True
-        If Err.Number = 0 Then
-            fso.DeleteFile file.Path, True
+        If Not CopyFileRetry(file.Path, fso.BuildPath(stageRoot, file.Name), True, retryCount) Then
+            AbortUpdate "暂存顶层文件失败: " & file.Name, True
         End If
+        ReDim Preserve topFiles(topCount)
+        topFiles(topCount) = file.Name
+        topCount = topCount + 1
     End If
 Next
 
-' ========== 2) _internal: 整体替换 ==========
-' 为什么不能像其它目录那样"合并覆盖":
-'   _internal 里全是 PyInstaller 的运行时 (DLL / .pyd / PYZ)。CopyFolder 的覆盖语义是
-'   **合并** —— 只会覆盖同名文件, 新版本删掉的文件会永远留在旧目录里。结果是新旧
-'   DLL / 扩展模块混在一起被加载 (典型症状: 更新后启动崩溃、行为诡异), 而且目录只会
-'   越滚越大 (当前约 65MB / 1900 个文件)。
-'
-' 替换过程分三步, 任何一步失败都不会破坏现有安装:
-'   1) 新内容先复制成 _internal.new   —— 失败: 旧 _internal 原样未动, 启动器仍可用
-'   2) 旧的改名为 _internal.old       —— 改名是瞬时的, 不额外占空间
-'   3) _internal.new 改名为 _internal —— 失败: 把 .old 改回来, 恢复原状
-' 三步都成功后才删除 .old。
-internalSrc = fso.BuildPath(currentDir, "_internal")
-internalDst = fso.BuildPath(up3Dir, "_internal")
-internalNew = fso.BuildPath(up3Dir, "_internal.new")
-internalOld = fso.BuildPath(up3Dir, "_internal.old")
-
-If fso.FolderExists(internalSrc) Then
-
-    ' ---- 2.1 新内容先落到 _internal.new ----
-    Err.Clear
-    If fso.FolderExists(internalNew) Then fso.DeleteFolder internalNew, True
-    Err.Clear
-    fso.CopyFolder internalSrc, internalNew, True
-    errNo = Err.Number
-    If errNo <> 0 Then
-        fso.DeleteFolder internalNew, True
-        Set fso = Nothing
-        Set WshShell = Nothing
-        WScript.Quit 1
+Dim stagedInternal
+stagedInternal = fso.BuildPath(stageRoot, "_internal")
+If fso.FolderExists(srcInternal) Then
+    Dim okCopy
+    okCopy = False
+    For i = 1 To 5
+        If fso.FolderExists(stagedInternal) Then DeleteFolderRetry stagedInternal, 5
+        Err.Clear
+        fso.CopyFolder srcInternal, stagedInternal, True
+        If Err.Number = 0 And fso.FolderExists(stagedInternal) Then
+            okCopy = True
+            Exit For
+        End If
+        WScript.Sleep 300
+    Next
+    If Not okCopy Then
+        AbortUpdate "暂存 _internal 失败: " & Err.Description, True
     End If
-
-    ' ---- 2.2 旧目录挪开 (瞬时改名) ----
-    Err.Clear
-    If fso.FolderExists(internalOld) Then fso.DeleteFolder internalOld, True
-    Err.Clear
-    fso.MoveFolder internalDst, internalOld
-    errNo = Err.Number
-    If errNo <> 0 Then
-        fso.DeleteFolder internalNew, True
-        Set fso = Nothing
-        Set WshShell = Nothing
-        WScript.Quit 1
-    End If
-
-    ' ---- 2.3 新目录就位 ----
-    Err.Clear
-    fso.MoveFolder internalNew, internalDst
-    errNo = Err.Number
-    If errNo <> 0 Then
-        fso.MoveFolder internalOld, internalDst      ' 回滚, 保证启动器还能用
-        Set fso = Nothing
-        Set WshShell = Nothing
-        WScript.Quit 1
-    End If
-
-    ' ---- 2.4 补回用户自己放的/下载的皮肤 ----
-    ' 新包不再内置皮肤包, 但 _internal\web\app_skins 仍是皮肤的存放位置:
-    ' 升级会把整个 _internal 换掉, 所以这里把"新包里没有的"皮肤目录复制回来。
-    ' 只搬子目录 (真正的皮肤包), zip 之类的残留文件不搬。
-    skinsNew = fso.BuildPath(internalDst, "web\app_skins")
-    skinsOld = fso.BuildPath(internalOld, "web\app_skins")
-    If fso.FolderExists(skinsOld) Then
-        For Each sk In fso.GetFolder(skinsOld).SubFolders
-            If Not fso.FolderExists(fso.BuildPath(skinsNew, sk.Name)) Then
-                Err.Clear
-                If Not fso.FolderExists(skinsNew) Then fso.CreateFolder skinsNew
-                fso.CopyFolder sk.Path, fso.BuildPath(skinsNew, sk.Name), True
-            End If
-        Next
-    End If
-
-    ' ---- 2.5 清理: 旧目录 + 源目录 ----
-    ' 删除失败(仍被占用)不影响使用, 下次更新会再清一次
-    fso.DeleteFolder internalOld, True
-    fso.DeleteFolder internalSrc, True
 End If
 
-' ========== 3) 其余子文件夹: 合并覆盖 (保留用户数据) ==========
-' config / lang / mods / addons 等目录里可能装着用户自己的东西 (设置、汉化、Mod),
-' 这些只做合并覆盖, 绝不整体删除。
+' ========== 2) 提交：旧内容进备份区，新内容就位；任何一步失败整体回滚 ==========
+Err.Clear
+fso.CreateFolder bakRoot
+If Not fso.FolderExists(bakRoot) Then
+    AbortUpdate "无法创建备份目录 " & bakRoot, True
+End If
+
+Dim commitError
+commitError = ""
+If fso.FolderExists(stagedInternal) Then
+    If fso.FolderExists(mainInternal) Then
+        If Not MoveFolderRetry(mainInternal, fso.BuildPath(bakRoot, "_internal"), 40) Then
+            commitError = "无法备份旧 _internal: " & Err.Description
+        End If
+    End If
+    If commitError = "" Then
+        If MoveFolderRetry(stagedInternal, mainInternal, 40) Then
+            internalSwapped = True
+        Else
+            commitError = "无法启用新 _internal: " & Err.Description
+        End If
+    End If
+End If
+
+If commitError = "" Then
+    For i = 0 To topCount - 1
+        name = topFiles(i)
+        dest = fso.BuildPath(rootDir, name)
+        backup = fso.BuildPath(bakRoot, name)
+        If fso.FileExists(dest) Then
+            If Not MoveFileRetry(dest, backup, 40) Then
+                commitError = "无法备份旧文件 " & name & ": " & Err.Description
+                Exit For
+            End If
+        End If
+        If Not MoveFileRetry(fso.BuildPath(stageRoot, name), dest, 40) Then
+            commitError = "无法写入新文件 " & name & ": " & Err.Description
+            Exit For
+        End If
+        committedCount = committedCount + 1
+    Next
+End If
+
+If commitError <> "" Then
+    LogLine "提交失败，开始回滚: " & commitError
+    RollbackCommit
+    If rollbackOk Then
+        LogLine "回滚完成，已恢复旧版本文件"
+        AbortUpdate commitError, True
+    Else
+        allowCleanupBak = False
+        LogLine "回滚未完全成功，备份保留在 " & bakRoot
+        MsgBox "FaustLauncher 更新失败，且自动回滚未能完全完成。" & vbCrLf & _
+               "旧版本备份已保留在：" & vbCrLf & bakRoot & vbCrLf & vbCrLf & _
+               "详见日志：" & logPath, 16, "FaustLauncher 更新失败"
+        AbortUpdate commitError, True
+    End If
+End If
+
+' ========== 3) 迁移旧 _internal 里用户下载的皮肤 ==========
+Dim skinsOk
+skinsOk = True
+If fso.FolderExists(fso.BuildPath(bakRoot, "_internal")) And _
+   fso.FolderExists(mainInternal) Then
+    skinsOk = MergeUserSkins(fso.BuildPath(bakRoot, "_internal"), mainInternal)
+End If
+If Not skinsOk Then
+    allowCleanupBak = False
+    LogLine "迁移用户皮肤失败，旧 _internal 备份保留在 " & bakRoot
+Else
+    If fso.FolderExists(bakRoot) Then
+        If Not DeleteFolderRetry(bakRoot, 20) Then
+            LogLine "旧版本备份清理失败（不影响使用）: " & bakRoot
+        End If
+    End If
+End If
+
+' ========== 4) 合并其余子目录（保留用户设置/Mod/语言包） ==========
+Dim mergeErrors
+mergeErrors = ""
 For Each fd In fso.GetFolder(currentDir).SubFolders
     If LCase(fd.Name) <> "_internal" Then
-        Err.Clear
-        fso.CopyFolder fd.Path, fso.BuildPath(up3Dir, fd.Name), True
-        If Err.Number = 0 Then
-            fso.DeleteFolder fd.Path, True
+        dest = fso.BuildPath(rootDir, fd.Name)
+        If Not CopyFolderRetry(fd.Path, dest, True, retryCount) Then
+            mergeErrors = mergeErrors & fd.Name & "(" & Err.Description & ") "
         End If
     End If
 Next
-
-' 删除空目录
-fso.DeleteFolder currentDir, True
-
-' ========== 复制结果自检 ==========
-' 上面的复制用了 On Error Resume Next: 某一项失败时只是保留源目录, 既不报错也不提示,
-' 用户看到的仍然是"更新完成"。而本版本的启动器界面收在 _internal\web\ 下, 它一旦没被
-' 复制过来, 下次启动只会弹一句"找不到页面文件", 用户根本不知道是这次更新没复制全。
-' 所以在启动之前先把最关键的前端页面确认一遍 (兼容顶层 web\ 的旧结构)。
-missing = ""
-If Not fso.FileExists(fso.BuildPath(up3Dir, "_internal\web\app\index.html")) Then
-    If Not fso.FileExists(fso.BuildPath(up3Dir, "web\app\index.html")) Then
-        missing = missing & "  _internal\web\app\index.html" & vbCrLf
-    End If
-End If
-If Not fso.FileExists(exePath) Then
-    missing = missing & "  FaustLauncher.exe" & vbCrLf
+If mergeErrors <> "" Then
+    LogLine "部分数据目录合并失败: " & mergeErrors
+Else
+    LogLine "数据目录合并完成"
 End If
 
-If missing <> "" Then
+' ========== 5) 清理暂存与下载缓存，启动新版本 ==========
+If fso.FolderExists(stageRoot) Then DeleteFolderRetry stageRoot, 10
+CleanupSource
+LogLine "更新完成，启动 " & fso.BuildPath(rootDir, "FaustLauncher.exe")
+LaunchLauncher
+QuitClean 0
+
+' ==================== 子过程与函数 ====================
+
+Sub QuitClean(code)
+    On Error Resume Next
     Set fso = Nothing
     Set WshShell = Nothing
-    WScript.Quit 1
-End If
+    WScript.Quit code
+End Sub
 
-' ========== 正确启动EXE（修复工作目录！） ==========
-If fso.FileExists(exePath) Then
-    ' 关键：先切换工作目录，再运行！
-    WshShell.CurrentDirectory = exeDir
-    WshShell.Run """" & exePath & """", 1, False
-End If
+Sub LogLine(msg)
+    On Error Resume Next
+    Dim f
+    Err.Clear
+    Set f = fso.OpenTextFile(logPath, 8, True, -1)
+    If Err.Number = 0 And Not (f Is Nothing) Then
+        f.WriteLine Now & "  " & msg
+        f.Close
+    End If
+End Sub
 
-Set fso = Nothing
-Set WshShell = Nothing
+Sub AbortUpdate(msg, relaunch)
+    On Error Resume Next
+    LogLine "更新失败: " & msg
+    If fso.FolderExists(stageRoot) Then DeleteFolderRetry stageRoot, 10
+    If allowCleanupBak And fso.FolderExists(bakRoot) Then DeleteFolderRetry bakRoot, 10
+    If relaunch And fso.FileExists(fso.BuildPath(rootDir, "FaustLauncher.exe")) Then
+        LaunchLauncher
+    End If
+    QuitClean 1
+End Sub
+
+Sub LaunchLauncher()
+    On Error Resume Next
+    Dim exe
+    exe = fso.BuildPath(rootDir, "FaustLauncher.exe")
+    If Not fso.FileExists(exe) Then
+        LogLine "未找到可启动的 FaustLauncher.exe"
+        Exit Sub
+    End If
+    Err.Clear
+    WshShell.CurrentDirectory = rootDir
+    WshShell.Run """" & exe & """", 1, False
+    If Err.Number <> 0 Then
+        LogLine "启动 FaustLauncher.exe 失败: " & Err.Description
+    End If
+End Sub
+
+Function WaitForLauncherExit(pidNum, timeoutMs)
+    On Error Resume Next
+    Dim wmi, col, query, waited
+    WaitForLauncherExit = False
+    Set wmi = Nothing
+    Err.Clear
+    Set wmi = GetObject("winmgmts:{impersonationLevel=impersonate}!\\.\root\cimv2")
+    If Err.Number <> 0 Or wmi Is Nothing Then
+        ' 极端环境 WMI 不可用：短暂停后依靠文件操作的锁重试兜底
+        WScript.Sleep 1500
+        WaitForLauncherExit = True
+        Exit Function
+    End If
+    waited = 0
+    Do
+        If pidNum > 0 Then
+            query = "SELECT ProcessId FROM Win32_Process WHERE Name = 'FaustLauncher.exe' AND ProcessId = " & pidNum
+        Else
+            query = "SELECT ProcessId FROM Win32_Process WHERE Name = 'FaustLauncher.exe'"
+        End If
+        Set col = Nothing
+        Err.Clear
+        Set col = wmi.ExecQuery(query)
+        If Err.Number = 0 And Not (col Is Nothing) Then
+            If col.Count = 0 Then
+                WaitForLauncherExit = True
+                Exit Function
+            End If
+        End If
+        If waited >= timeoutMs Then
+            WaitForLauncherExit = False
+            Exit Function
+        End If
+        WScript.Sleep 100
+        waited = waited + 100
+    Loop
+End Function
+
+Sub RollbackCommit()
+    On Error Resume Next
+    Dim idx, fname, fdest, fbak, bakInternal
+    rollbackOk = True
+    For idx = 0 To topCount - 1
+        fname = topFiles(idx)
+        fdest = fso.BuildPath(rootDir, fname)
+        fbak = fso.BuildPath(bakRoot, fname)
+        If fso.FileExists(fbak) Then
+            If fso.FileExists(fdest) Then DeleteFileRetry fdest, 20
+            If Not MoveFileRetry(fbak, fdest, 40) Then
+                rollbackOk = False
+                LogLine "回滚文件失败: " & fname
+            End If
+        ElseIf idx < committedCount Then
+            If fso.FileExists(fdest) Then DeleteFileRetry fdest, 20
+        End If
+    Next
+    bakInternal = fso.BuildPath(bakRoot, "_internal")
+    If internalSwapped Then
+        If fso.FolderExists(mainInternal) Then DeleteFolderRetry mainInternal, 40
+        If fso.FolderExists(bakInternal) Then
+            If Not MoveFolderRetry(bakInternal, mainInternal, 40) Then
+                rollbackOk = False
+                LogLine "回滚 _internal 失败"
+            End If
+        End If
+    ElseIf Not fso.FolderExists(mainInternal) Then
+        If fso.FolderExists(bakInternal) Then
+            If Not MoveFolderRetry(bakInternal, mainInternal, 40) Then
+                rollbackOk = False
+                LogLine "恢复 _internal 失败"
+            End If
+        End If
+    End If
+End Sub
+
+Function MergeUserSkins(oldInternalPath, newInternalPath)
+    On Error Resume Next
+    Dim skinsOld, skinsNew, skin, skinDest
+    MergeUserSkins = True
+    skinsOld = fso.BuildPath(oldInternalPath, "web\app_skins")
+    skinsNew = fso.BuildPath(newInternalPath, "web\app_skins")
+    If Not fso.FolderExists(skinsOld) Then Exit Function
+    If Not fso.FolderExists(skinsNew) Then
+        Err.Clear
+        fso.CreateFolder skinsNew
+        If Err.Number <> 0 Then
+            MergeUserSkins = False
+            Exit Function
+        End If
+    End If
+    Err.Clear
+    For Each skin In fso.GetFolder(skinsOld).SubFolders
+        skinDest = fso.BuildPath(skinsNew, skin.Name)
+        If Not fso.FolderExists(skinDest) Then
+            If Not CopyFolderRetry(skin.Path, skinDest, True, retryCount) Then
+                MergeUserSkins = False
+            End If
+        End If
+    Next
+End Function
+
+Sub CleanupSource()
+    On Error Resume Next
+    Dim subFd, srcFile
+    Err.Clear
+    If fso.FolderExists(fso.BuildPath(currentDir, "_internal")) Then
+        DeleteFolderRetry fso.BuildPath(currentDir, "_internal"), 10
+    End If
+    For Each subFd In fso.GetFolder(currentDir).SubFolders
+        DeleteFolderRetry subFd.Path, 5
+    Next
+    For Each srcFile In fso.GetFolder(currentDir).Files
+        If LCase(srcFile.Name) <> LCase(scriptName) Then
+            DeleteFileRetry srcFile.Path, 5
+        End If
+    Next
+    DeleteFolderRetry currentDir, 2
+End Sub
+
+Function CopyFileRetry(src, dst, over, maxTry)
+    On Error Resume Next
+    Dim n, done
+    done = False
+    For n = 1 To maxTry
+        Err.Clear
+        fso.CopyFile src, dst, over
+        If Err.Number = 0 Then
+            done = True
+            Exit For
+        End If
+        WScript.Sleep 250
+    Next
+    CopyFileRetry = done
+End Function
+
+Function CopyFolderRetry(src, dst, over, maxTry)
+    On Error Resume Next
+    Dim n, done
+    done = False
+    For n = 1 To maxTry
+        Err.Clear
+        fso.CopyFolder src, dst, over
+        If Err.Number = 0 Then
+            done = True
+            Exit For
+        End If
+        WScript.Sleep 250
+    Next
+    CopyFolderRetry = done
+End Function
+
+Function MoveFolderRetry(src, dst, maxTry)
+    On Error Resume Next
+    Dim n, done
+    done = False
+    For n = 1 To maxTry
+        Err.Clear
+        fso.MoveFolder src, dst
+        If Err.Number = 0 Then
+            done = True
+            Exit For
+        End If
+        WScript.Sleep 250
+    Next
+    MoveFolderRetry = done
+End Function
+
+Function MoveFileRetry(src, dst, maxTry)
+    On Error Resume Next
+    Dim n, done
+    done = False
+    For n = 1 To maxTry
+        Err.Clear
+        fso.MoveFile src, dst
+        If Err.Number = 0 Then
+            done = True
+            Exit For
+        End If
+        WScript.Sleep 250
+    Next
+    MoveFileRetry = done
+End Function
+
+Function DeleteFolderRetry(path, maxTry)
+    On Error Resume Next
+    Dim n
+    DeleteFolderRetry = True
+    If Not fso.FolderExists(path) Then Exit Function
+    For n = 1 To maxTry
+        Err.Clear
+        fso.DeleteFolder path, True
+        If Err.Number = 0 Or Not fso.FolderExists(path) Then
+            Exit Function
+        End If
+        WScript.Sleep 250
+    Next
+    DeleteFolderRetry = False
+End Function
+
+Function DeleteFileRetry(path, maxTry)
+    On Error Resume Next
+    Dim n
+    DeleteFileRetry = True
+    If Not fso.FileExists(path) Then Exit Function
+    For n = 1 To maxTry
+        Err.Clear
+        fso.DeleteFile path, True
+        If Err.Number = 0 Or Not fso.FileExists(path) Then
+            Exit Function
+        End If
+        WScript.Sleep 250
+    Next
+    DeleteFileRetry = False
+End Function

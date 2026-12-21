@@ -64,7 +64,7 @@ def download_new_version(dow_root, download_files:list):
     if os.path.exists(updater_vbs_path):
         print(f"正在启动更新器: {updater_vbs_path}")
         subprocess.Popen(
-            ['wscript.exe', updater_vbs_path],
+            ['wscript.exe', updater_vbs_path, str(os.getpid())],
             cwd=new_version_dir,
             close_fds=True
         )
