@@ -168,7 +168,7 @@ class GameLauncher:
         print(f"[Debug] _prepare_translation: 源={os.path.abspath(self._lang_dir)!r} 存在={os.path.exists(self._lang_dir)} 是目录={os.path.isdir(self._lang_dir)}")
         print(f"[Debug] _prepare_translation: 目标={target!r} 存在={os.path.exists(target)} 是目录={os.path.isdir(target)}")
         if not os.path.isdir(self._lang_dir):
-            print(f"[Locale] 汉化包目录不存在: {self._lang_dir} (请先在下载中心下载当前平台汉化包), 跳过汉化文件复制")
+            print(f"[Locale] 汉化包目录不存在: {self._lang_dir}, 跳过汉化文件复制")
             return
         if os.path.exists(target):
             if os.path.isdir(target):
