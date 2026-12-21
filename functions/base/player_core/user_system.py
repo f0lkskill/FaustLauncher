@@ -292,6 +292,116 @@ def _local_steam_id() -> str:
         return ""
 
 
+STEAM_IDENTITY_KEY = "steam_identity"
+"""本地记录的「上次见到的 Steam 身份」，用于发现用户切换了 Steam 账号。"""
+
+
+def _steam_identity_state() -> dict:
+    """读取上次记录的 Steam 身份分区；没有或格式不对时返回空字典。"""
+    value = user_status.get_section(STEAM_IDENTITY_KEY, {})
+    return value if isinstance(value, dict) else {}
+
+
+def _save_steam_identity(steam_id: str, uid: str) -> None:
+    """记录本次确认过的 SteamID64 与对应的启动器账号。
+
+    Args:
+        steam_id: 本机当前 Steam 账号的 SteamID64 文本。
+        uid: 该 Steam 身份对应的启动器用户 ID。
+    """
+    user_status.set_section(STEAM_IDENTITY_KEY, {
+        "steam_id": str(steam_id or "").strip(),
+        "user_id": str(uid or "").strip(),
+        "updated_at": time.strftime("%Y-%m-%dT%H:%M:%S"),
+    })
+
+
+def reconcile_steam_identity(settings_manager=None) -> dict:
+    """检测本机 Steam 账号是否更换，并重新触发 Steam 身份绑定。
+
+    启动器可能被用户在不同 Steam 账号之间反复使用。此前只在「本地身份为空」
+    时才会用 Steam 找回账号，一旦本地已有真实进度就再也不检查 SteamID，
+    换了 Steam 账号也不会重新绑定。
+
+    这里的做法：
+      1. 记住上次确认过的 SteamID64（``user_status.json`` 的
+         ``steam_identity`` 分区）；
+      2. 本次读到的 SteamID64 不同时，向服务器查询该 Steam 身份绑定的账号；
+      3. 绑定了别的账号就切换过去（复用 :func:`login_user` 的合并逻辑）；
+      4. 没有绑定账号就上报新身份，由服务器在未绑定时写入。
+
+    Args:
+        settings_manager: 切换账号后同步昵称用；可省略。
+
+    Returns:
+        dict: ``changed`` 是否检测到更换、``switched`` 是否切换了账号、
+        ``steam_id`` / ``previous`` / ``user_id`` 以及可展示的 ``message``。
+    """
+    steam_id = _local_steam_id()
+    local = load_user()
+    uid = str(_value(local, "user_id", "") or "").strip()
+    stored = _steam_identity_state()
+    previous = str(stored.get("steam_id") or "").strip()
+    result = {
+        "ok": True, "changed": False, "switched": False,
+        "steam_id": steam_id, "previous": previous,
+        "user_id": uid, "message": "",
+    }
+    if not steam_id or not uid:
+        return result
+    if not previous:
+        # 首次记录：只建立基线，不做任何网络请求。
+        _save_steam_identity(steam_id, uid)
+        return result
+    if previous == steam_id:
+        if str(stored.get("user_id") or "").strip() != uid:
+            _save_steam_identity(steam_id, uid)
+        return result
+
+    result["changed"] = True
+    print(f"[User] 检测到 Steam 账号已更换: {previous} -> {steam_id}")
+    try:
+        response = user_api.login_steam(steam_id)
+    except Exception as exc:  # noqa: BLE001 - 网络失败保留旧记录，下次重试
+        result.update(ok=False, message=f"Steam 身份查询失败: {exc}")
+        print(f"[User] {result['message']}")
+        return result
+    data = response.get("data") if response.get("ok") else None
+    found_uid = ""
+    if isinstance(data, dict) and data.get("found"):
+        found_uid = str(data.get("id") or "").strip()
+
+    if found_uid and found_uid != uid:
+        switch = login_user(found_uid, settings_manager)
+        if switch.get("ok"):
+            result.update(switched=True, user_id=found_uid,
+                          message=f"Steam 账号已更换，已切换到绑定账号 {found_uid}")
+            _save_steam_identity(steam_id, found_uid)
+        else:
+            result.update(ok=False,
+                          message="Steam 身份对应的账号切换失败: "
+                                  + str(switch.get("error") or "未知错误"))
+        print(f"[User] {result['message']}")
+        return result
+    if found_uid:
+        _save_steam_identity(steam_id, uid)
+        result["message"] = "Steam 账号已更换，但绑定的仍是当前账号"
+        print(f"[User] {result['message']}")
+        return result
+
+    # 新 Steam 身份尚未绑定任何账号：上报一次，服务器只在未绑定时写入。
+    pushed = user_api.push_steam_id(steam_id)
+    if pushed.get("ok"):
+        _save_steam_identity(steam_id, uid)
+        result["message"] = "Steam 账号已更换，已上报新的 Steam 身份"
+    else:
+        result.update(ok=False,
+                      message="Steam 账号已更换，但绑定失败: "
+                              + str(pushed.get("error") or "云端无响应"))
+    print(f"[User] {result['message']}")
+    return result
+
+
 def _local_identity_unused() -> bool:
     """本地账号是否还是一份没用过的空身份。
 
@@ -759,6 +869,11 @@ def sync_player_snapshot() -> dict:
 def sync_user(settings_manager=None) -> dict:
     """执行完整的账号云同步：身份、皮肤、成就、游玩时长/启动次数、玩家快照、昵称。"""
     drop_legacy_user_cache()
+    # 先核对 Steam 身份：用户可能换了 Steam 账号，需要重新绑定（必要时切换账号）。
+    try:
+        reconcile_steam_identity(settings_manager)
+    except Exception as exc:  # noqa: BLE001 - 核对失败不阻断正常同步
+        print(f"[User] Steam 身份核对失败，已跳过: {type(exc).__name__}: {exc}")
     with _USER_LOCK:
         local = load_user()
         uid = str(_value(local, "user_id", "") or "").strip()

@@ -317,8 +317,12 @@ def launch_app():
     # 本地没有登录态文件时，先用 Steam 身份找回旧账号，避免复制启动器
     # 到别的机器后直接注册一个新空号。
     try:
-        from functions.base.player_core.user_system import ensure_local_identity
+        from functions.base.player_core.user_system import (
+            ensure_local_identity, reconcile_steam_identity)
         ensure_local_identity()
+        # 用户换了 Steam 账号时，上面的找回会因为有本地进度而直接跳过，
+        # 这里按记住的 SteamID 再核对一次并重新触发绑定。
+        reconcile_steam_identity()
     except Exception as exc:  # noqa: BLE001 - 找回失败不影响正常启动
         print(f"[User] Steam 身份找回失败(忽略): {type(exc).__name__}: {exc}")
 
