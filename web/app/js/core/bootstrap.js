@@ -15,6 +15,21 @@
 'use strict';
 
 (function _errOverlay() {
+  // 重复的同一条错误会刷屏/刷后端日志: 5 秒内同类只保留一条
+  let _lastMsg = '';
+  let _lastAt = 0;
+  function sendDiag(tag, msg) {
+    try {
+      const now = Date.now();
+      if (msg === _lastMsg && now - _lastAt < 5000) return;
+      _lastMsg = msg;
+      _lastAt = now;
+      const a = (window.pywebview && window.pywebview.api) || null;
+      if (a && typeof a.report_js_error === 'function') {
+        try { a.report_js_error(tag, msg); } catch (_) {}
+      }
+    } catch (_) {}
+  }
   function show(tag, msg) {
     try {
       let box = document.getElementById('js-err');
@@ -31,13 +46,16 @@
     } catch (_) {}
   }
   window.addEventListener('error', function (e) {
-    show('JS', (e.message || '') + (e.filename ? '\n@ ' + e.filename + ':' + (e.lineno || '') : ''));
+    const msg = (e.message || '') + (e.filename ? '\n@ ' + e.filename + ':' + (e.lineno || '') : '');
+    show('JS', msg);
+    sendDiag('JS', msg);
   });
   window.addEventListener('unhandledrejection', function (e) {
     const r = e && e.reason;
     const msg = (r && r.message) || String(r);
     const st = (r && r.stack) ? '\n' + r.stack.split('\n').slice(0, 6).join('\n') : '';
     show('ASYNC', msg + st);
+    sendDiag('ASYNC', msg + st);
   });
 })();
 

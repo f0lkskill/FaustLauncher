@@ -214,7 +214,8 @@ async function init() {
   startupFinish(startupRoots);
   // splash 收尾 (~460ms) 之后再弹游戏路径窗口: 入场动画才播在用户看得见的时候,
   // 而且这时 PROJECT_ICON 已是 bootstrap 的 data URI (不会有坏图)
-  setTimeout(() => { try { showPathGate(); } catch (e) { console.error('路径窗口失败:', e); } }, 520);
+  // showPathGate 是 async: try/catch 抓不住 rejection, 必须 .catch
+  setTimeout(() => { showPathGate().catch(e => console.error('路径窗口失败:', e)); }, 520);
 }
 
 // pywebview 注入 window.pywebview 存在时序竞态, 等待 pywebviewready
