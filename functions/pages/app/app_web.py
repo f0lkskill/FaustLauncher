@@ -1140,15 +1140,13 @@ def _js_queue():
 def _js_pump(queue_obj) -> None:
     """在唯一一个后台线程里执行排队中的 JS 推送。
 
-    为了防止单个 ``evaluate_js`` 卡死拖死整个推送队列，每个任务都在独立
-    线程里跑；若前一个任务在超时内没结束，泵不再等待，把控制权让给下一个
-    任务（卡死的线程作为守护线程被丢弃）。推送顺序在正常情况下保持，
-    异常时最多让一次推送“串位”，但不会让整条队列冻住，也不会让主界面
-    因 WebView2 卡死而整体卡死。
+    每个任务都在独立线程里跑，泵等它完成最多 ``_JS_TASK_TIMEOUT`` 秒：
+    正常任务完成后立即取下一个（保持严格串行与顺序）；卡死的任务超时后
+    被放弃（其线程作为守护线程留在后台），泵继续处理后续任务，不会让
+    整条推送队列冻住，也不会让主界面因 WebView2 卡死而整体卡死。
     """
 
     import time as _time
-    prev: threading.Thread | None = None
 
     while True:
         task = queue_obj.get()
@@ -1165,20 +1163,16 @@ def _js_pump(queue_obj) -> None:
         runner = threading.Thread(target=_run, name="faust-js-task", daemon=True)
         runner.start()
 
-        if prev is not None:
-            prev.join(_JS_TASK_TIMEOUT)
-            if prev.is_alive():
-                now = _time.time()
-                if now - _JS_LAST_TIMEOUT_TS["value"] > 60.0:
-                    _JS_LAST_TIMEOUT_TS["value"] = now
-                    try:
-                        if sys.__stderr__ is not None:
-                            sys.__stderr__.write(
-                                "[JS] 推送任务超时，已继续执行下一个任务\n")
-                    except Exception:
-                        pass
-
-        prev = runner
+        if not done.wait(_JS_TASK_TIMEOUT):
+            now = _time.time()
+            if now - _JS_LAST_TIMEOUT_TS["value"] > 60.0:
+                _JS_LAST_TIMEOUT_TS["value"] = now
+                try:
+                    if sys.__stderr__ is not None:
+                        sys.__stderr__.write(
+                            "[JS] 推送任务超时，已继续执行下一个任务\n")
+                except Exception:
+                    pass
 
 
 def _defer_js(task) -> None:

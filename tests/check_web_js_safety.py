@@ -55,7 +55,8 @@ def main() -> int:
     check(m is not None, "找不到 _js_pump")
     if m:
         body = m.group(0)
-        check("prev.join(" in body, "_js_pump 未对前任任务加超时 join")
+        check("done.wait(_JS_TASK_TIMEOUT)" in body,
+              "_js_pump 未对单任务等待加 _JS_TASK_TIMEOUT 超时")
         check("_JS_TASK_TIMEOUT" in body, "_js_pump 未使用 _JS_TASK_TIMEOUT")
 
     check("_JS_TASK_TIMEOUT" in web, "缺少 _JS_TASK_TIMEOUT 常量")
