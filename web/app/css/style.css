@@ -1387,10 +1387,10 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
   position: relative;
   display: flex; flex-direction: column;
   width: 480px; max-width: 92vw; max-height: 82vh;
-  /* 全局模态: 深灰黑半透明 + 毛玻璃, 弱饱和去蓝 */
+  /* 全局模态: 不透明深灰黑底。底已经不透光, 再加 backdrop-filter 只会把整张
+     卡片提升成合成层: 子元素文字失去次像素抗锯齿 (粗体最明显, 发虚/发糊),
+     圆角边缘还容易出现莫名的细线；毛玻璃效果由外层遮罩负责。 */
   background: rgba(var(--panel-rgb), 1);
-  backdrop-filter: blur(calc(var(--glass-factor) * 30px)) saturate(90%);
-  -webkit-backdrop-filter: blur(calc(var(--glass-factor) * 30px)) saturate(90%);
   border: 1px solid rgba(var(--tint-rgb), 0.10);
   border-radius: var(--radius);
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
@@ -1408,7 +1408,7 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 .panel-card-wide { width: 620px; }
 .panel-head {
   display: flex; align-items: center; justify-content: space-between;
-  padding: 16px 20px; border-bottom: 1px solid var(--border);
+  padding: 16px 20px;
 }
 .panel-head h3 { font-size: 15.5px; font-weight: 700; letter-spacing: .3px; }
 .panel-close {
@@ -1442,7 +1442,7 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
   padding: 1px 5px; font-size: 12px; letter-spacing: .2px;
 }
 .panel-body.rich ul.force-removed .muted { color: var(--text-3); font-size: 12px; }
-.panel-foot { display: flex; gap: 10px; justify-content: flex-end; padding: 14px 20px; border-top: 1px solid var(--border); }
+.panel-foot { display: flex; gap: 10px; justify-content: flex-end; padding: 14px 20px; }
 .at-row { margin-bottom: 14px; }
 .at-row label { display: block; font-size: 12.5px; color: var(--text-2); margin-bottom: 6px; }
 .at-row input[type=text], .at-row textarea {
@@ -2059,8 +2059,6 @@ img.icon-fade { animation: iconFadeIn .26s ease both; }
   display: flex; flex-direction: column;
   width: 520px; max-width: 92vw; max-height: 82vh;
   background: rgba(var(--panel-rgb), 1);
-  backdrop-filter: blur(calc(var(--glass-factor) * 30px)) saturate(90%);
-  -webkit-backdrop-filter: blur(calc(var(--glass-factor) * 30px)) saturate(90%);
   border: 1px solid rgba(var(--tint-rgb), 0.10);
   border-radius: var(--radius);
   box-shadow: 0 24px 70px rgba(0, 0, 0, 0.6);
@@ -2116,7 +2114,6 @@ img.icon-fade { animation: iconFadeIn .26s ease both; }
 .pc-foot {
   display: flex; justify-content: flex-end; gap: 10px;
   padding: 14px 20px;
-  border-top: 1px solid var(--border);
   margin-top: 16px;
 }
 .pc-foot-note { margin-right: auto; font-size: 12px; color: var(--text-3); }
@@ -2579,9 +2576,9 @@ button, a, input, select, textarea,
   position: relative; overflow: hidden;
   display: flex; flex-direction: column;
   width: 620px; max-width: 94vw; max-height: 86vh;
+  /* 不透明渐变卡片同 .panel-card: 去掉无效的 backdrop-filter, 避免合成层
+     导致文字发虚以及边缘细线。 */
   background: linear-gradient(180deg, rgba(var(--panel-rgb), 1) 0%, rgba(var(--panel-rgb-2), 1) 100%);
-  backdrop-filter: blur(calc(var(--glass-factor) * 34px)) saturate(115%);
-  -webkit-backdrop-filter: blur(calc(var(--glass-factor) * 34px)) saturate(115%);
   border: 1px solid rgba(var(--tint-rgb), .085);
   border-radius: 18px;
   box-shadow: 0 32px 90px rgba(0, 0, 0, .68), inset 0 1px 0 rgba(var(--tint-rgb), .045);
@@ -2600,7 +2597,9 @@ button, a, input, select, textarea,
 }
 @keyframes verOverlayIn { from { opacity: 0; } to { opacity: 1; } }
 @keyframes verFadeOut { from { opacity: 1; } to { opacity: 0; } }
-.ver-card > * { animation: verRowIn .46s cubic-bezier(.22, .9, .24, 1) both; }
+/* 用 backwards 而不是 both: 动画结束后不再保留 transform 的动画效果,
+   否则每一行都会长期停留在合成层里, 正文被灰度抗锯齿处理而发虚。 */
+.ver-card > * { animation: verRowIn .46s cubic-bezier(.22, .9, .24, 1) backwards; }
 .ver-head { animation-delay: .05s; }
 .ver-rule { animation-delay: .1s; }
 .ver-submeta { animation-delay: .13s; }
@@ -2611,7 +2610,7 @@ button, a, input, select, textarea,
 .ver-accent { transform-origin: center; animation: verAccentIn .5s ease-out .12s both; }
 @keyframes verAccentIn { from { opacity: 0; transform: scaleX(0); } to { opacity: .8; transform: scaleX(1); } }
 /* 下载进度区稍后出现时同样带入场过渡 */
-.ver-progress.ver-in { animation: verRowIn .34s cubic-bezier(.22, .9, .24, 1) both; }
+.ver-progress.ver-in { animation: verRowIn .34s cubic-bezier(.22, .9, .24, 1) backwards; }
 /* 关闭毛玻璃(no-hw)时不做模糊, 只保留位移/淡入 */
 body.no-hw .ver-card { animation: verCardInLite .38s cubic-bezier(.22, .9, .24, 1); }
 @keyframes verCardInLite {
@@ -2651,7 +2650,6 @@ body.no-hw .ver-card { animation: verCardInLite .38s cubic-bezier(.22, .9, .24, 
 .ver-from::after { content: '→'; margin-left: 10px; opacity: .7; }
 .ver-to {
   font-size: 19px; font-weight: 700; color: var(--text);
-  text-shadow: 0 0 18px rgba(var(--accent-rgb), .34);
 }
 .ver-x {
   flex-shrink: 0; width: 30px; height: 30px; margin-left: auto;
@@ -2788,8 +2786,6 @@ body.no-hw .ver-card { animation: verCardInLite .38s cubic-bezier(.22, .9, .24, 
   height: min(580px, 88vh); max-height: 88vh; min-height: min(440px, 88vh);
   overflow: hidden;
   background: linear-gradient(180deg, rgba(var(--panel-rgb), 1) 0%, rgba(var(--panel-rgb-2), 1) 100%);
-  backdrop-filter: blur(calc(var(--glass-factor) * 34px)) saturate(115%);
-  -webkit-backdrop-filter: blur(calc(var(--glass-factor) * 34px)) saturate(115%);
   border: 1px solid rgba(var(--tint-rgb), .085);
   border-radius: 12px;
   box-shadow: 0 10px 30px rgba(0, 0, 0, .5);
