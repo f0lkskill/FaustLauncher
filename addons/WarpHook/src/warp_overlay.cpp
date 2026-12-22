@@ -446,7 +446,7 @@ void render_rows(WARP_OVERLAY *ov, WARP_OVERLAY_PANEL *p) {
     }
 }
 
-/* WarpHook 自己的设置分页，固定排在所有插件分页之后。 */
+/* WarpHook 自己的设置分页，固定排在所有插件分页之后且始终存在。 */
 void render_settings_tab() {
     ImGui::Text("版本：%s", WARP_HOOK_VERSION_TEXT);
     ImGui::Text("协议：v%d", WARP_VERSION);
@@ -463,11 +463,6 @@ void render_settings_tab() {
     }
     ImGui::TextDisabled("关闭后启动游戏只显示图标，不弹出提示卡片。");
     ImGui::Separator();
-    if (ImGui::Button("重置窗口位置")) {
-        g_offset.x = 40;
-        g_offset.y = 40;
-        g_offset_ready = true;
-    }
     ImGui::TextDisabled("F7：显示/隐藏工具箱；按住标题栏可拖动。");
 }
 
@@ -512,6 +507,7 @@ void draw_panels() {
     draw_title_bar();
     ImGui::SetCursorPos(ImVec2(8.0f, (float)kTitleH + 6.0f));
     if (ImGui::BeginTabBar("##084tabs")) {
+        bool any_plugin_tab = false;
         for (int i = 0; i < n; ++i) {
             WARP_OVERLAY_PANEL *p = &ov->panels[i];
             if (!p->id || !p->visible) continue;
@@ -522,8 +518,12 @@ void draw_panels() {
                 render_rows(ov, p);
                 ImGui::EndTabItem();
             }
+            any_plugin_tab = true;
         }
-        if (ImGui::BeginTabItem("WarpHook 设置")) {
+        /* 没有插件分页时内置设置是唯一分页，显式选中它。 */
+        ImGuiTabItemFlags settings_flags =
+            any_plugin_tab ? 0 : ImGuiTabItemFlags_SetSelected;
+        if (ImGui::BeginTabItem("WarpHook 设置", nullptr, settings_flags)) {
             render_settings_tab();
             ImGui::EndTabItem();
         }
@@ -682,7 +682,6 @@ void sync_window(bool welcome) {
         int px = 40, py = 40;
         w = 440;
         h = 600;
-        bool found = false;
         for (int i = 0; i < n; ++i) {
             WARP_OVERLAY_PANEL *p = &ov->panels[i];
             if (!p->id || !p->visible) continue;
@@ -690,10 +689,9 @@ void sync_window(bool welcome) {
             py = p->y;
             w = p->w;
             h = p->h;
-            found = true;
             break;
         }
-        if (!found) return;
+        /* 没有任何插件分页时仍显示内置 WarpHook 设置页，使用默认尺寸。 */
         if (w < 280) w = 280;
         if (h < 200) h = 200;
         if (!g_offset_ready) {
@@ -719,12 +717,8 @@ bool game_foreground() {
 bool has_panels() {
     WARP_OVERLAY *ov = overlay_area();
     if (!ov) return false;
-    int n = ov->panel_count;
-    if (n > WARP_OVERLAY_MAX_PANELS) n = WARP_OVERLAY_MAX_PANELS;
-    for (int i = 0; i < n; ++i) {
-        if (ov->panels[i].id && ov->panels[i].visible) return true;
-    }
-    return false;
+    /* 内置 WarpHook 设置分页始终存在，声明区可用即可呼出工具箱。 */
+    return true;
 }
 
 bool init_overlay() {

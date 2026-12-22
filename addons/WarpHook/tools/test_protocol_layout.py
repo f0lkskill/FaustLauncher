@@ -28,16 +28,21 @@ for name, expr in re.findall(r'^#define\s+(WARP_\w+)\s+([^\n]+)', c_source, re.M
             pass
 for suffix in ('VERSION', 'EXPORT_COUNT', 'EXPORTS_OFFSET', 'EV_CTRL_OFFSET', 'EVENTS_OFFSET', 'READ_OFFSET', 'OBJECTS_OFFSET', 'CMD_BUF_OFFSET', 'THREAD_EXPORT_OFFSET'):
     assert values['HOST_' + suffix] == c_values['WARP_' + suffix], suffix
-assert values['HOST_VERSION'] == 26
+assert values['HOST_VERSION'] == 30
 assert values['HOST_HOOK_SIZE'] == 344
 assert values['HOST_MAX_TEXTS'] == 384
 assert values['HOST_TEXTS_PRIMARY'] == 192
-assert values['HOST_EXPORT_COUNT'] == 24
-assert values['HOST_THREAD_EXPORT_OFFSET'] == 377616
+assert values['HOST_EXPORT_COUNT'] == 32
+assert values['HOST_THREAD_EXPORT_OFFSET'] == 378128
 assert values['HOST_OVERLAY_OFFSET'] == c_values['WARP_OVERLAY_OFFSET']
-assert values['HOST_OVERLAY_OFFSET'] == 377680
-assert values['HOST_OVERLAY_SIZE'] == 22824
-assert values['HOST_MAP_BYTES'] == 400504
+assert values['HOST_OVERLAY_OFFSET'] == 378192
+assert values['HOST_OVERLAY_VERSION'] == c_values['WARP_OVERLAY_VERSION'] == 2
+assert values['HOST_OVERLAY_OWNER_LEN'] == c_values['WARP_OVERLAY_OWNER_LEN'] == 48
+assert values['HOST_OVERLAY_PANEL_OWNER_SIZE'] == 56
+assert values['HOST_OVERLAY_SIZE'] == 23272
+assert values['HOST_MAP_BYTES'] == 401464
+assert re.search(r'^#define WARP_MAP_BYTES\s+\(WARP_OVERLAY_OFFSET \+ sizeof\(WARP_OVERLAY\)\)', c_source, re.M)
+assert 'WARP_MAP_BYTES == 401464' in c_source
 assert values['HOST_OVERLAY_MAX_PANELS'] == 8
 assert values['HOST_OVERLAY_MAX_ROWS'] == 128
 import json  # noqa: E402
@@ -74,6 +79,6 @@ scale_start = hook_source.index('v24d：按读链读出 float')
 scale_end = hook_source.index('act_ = warp_on_event', scale_start)
 assert 'g_hdr->vars[' not in hook_source[scale_start:scale_end]
 hits_start = py_source.index('    def hits(')
-hits_end = py_source.index('    def overlay_apply(', hits_start)
+hits_end = py_source.index('\n    def ', hits_start + 1)
 assert 'self.block()' not in py_source[hits_start:hits_end]
-print('PASS C/Python protocol v26: layout, safe field write, per-hook path stats, overlay area')
+print('PASS C/Python protocol v30: layout, safe field write, per-hook path stats, overlay owner area')

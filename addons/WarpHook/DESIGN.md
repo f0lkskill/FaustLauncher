@@ -90,6 +90,10 @@ if (GetModuleHandleW(L"GameAssembly.dll")) {
   之后每次触发由 DLL 自己选一句。
 - v29 起不再有 `standalone` 模式：DLL 不检测启动器心跳，也不把宿主切到只读。
   `WARP_HEADER.heartbeat` 仅作诊断；重新连上的启动器可以直接写入新钩子表。
+- v30 外绘声明区 `WARP_OVERLAY` 尾部追加 `WARP_OVERLAY_PANEL_OWNER owners[8]`，
+  记录每个面板槽的插件归属（`owner`）与插件内原始 `local_id`；Python 侧按 owner
+  合并写入并把共享区 `panel.id` 写成全局槽号，DLL 渲染与事件回传无需改变，
+  Python 读取事件时按归属过滤并还原 `local_id`。
 - DLL 在头部写 `host_pid`（游戏进程 PID），Python 用它与当前游戏 PID 比较来判断宿主是否还活着。
 
 ## 5. 配置协议（`addon_info.json` 的 `warp` 段）

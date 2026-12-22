@@ -14,6 +14,8 @@ import os, sys, time
 # transaction, including read-chain preparation and result decoding, not only
 # sequence publication. RLock permits call/read -> _command nesting.
 _COMMAND_LOCK = threading.RLock()
+# 外绘声明区由多个插件线程共享，读改写合并与事件确认必须串行化。
+_OVERLAY_LOCK = threading.RLock()
 
 
 def _command_transaction(fn):
@@ -52,7 +54,9 @@ from .base import (
 )
 
 HOST_MAGIC = 0x54534857           # "WHST"
-HOST_VERSION = 29                  # v29：移除 standalone/心跳判定；host_pid 写入原 reserved0 槽。
+HOST_VERSION = 30                  # v30：外绘声明区追加 owner/local_id 归属表，
+                                   # 支持多插件增量注册与按面板路由事件。
+                                   # v29：移除 standalone/心跳判定；host_pid 写入原 reserved0 槽。
                                    # v28：通用实例字段按类名+字段名解析。
                                    # v23：文案池 256→384 槽，主/辅段各 192 槽。
                                    # v22：钩子支持 self 字段条件改写和 arg2/3/4
@@ -322,11 +326,13 @@ HOST_CMD_BUF_OFFSET = HOST_REWRITE_OFFSET + HOST_REWRITE_COUNT * HOST_REWRITE_SI
 HOST_THREAD_EXPORT_OFFSET = HOST_CMD_BUF_OFFSET + HOST_CMD_BUF_COUNT * HOST_CMD_BUF_SIZE
 
 # v26：游戏内外绘声明区（单覆盖窗口内多个 ImGui 子面板）。
-HOST_OVERLAY_VERSION = 1
+# v30：面板槽追加 owner/local_id 归属记录，Python 侧负责按插件合并。
+HOST_OVERLAY_VERSION = 2
 HOST_OVERLAY_MAX_PANELS = 8
 HOST_OVERLAY_MAX_ROWS = 128
 HOST_OVERLAY_TITLE_LEN = 64
 HOST_OVERLAY_TEXT_LEN = 160
+HOST_OVERLAY_OWNER_LEN = 48
 HOST_OVERLAY_ROW_TEXT = 0
 HOST_OVERLAY_ROW_SEP = 1
 HOST_OVERLAY_ROW_CHECK = 2
@@ -334,10 +340,12 @@ HOST_OVERLAY_ROW_BUTTON = 3
 HOST_OVERLAY_ROW_LABEL = 4
 HOST_OVERLAY_ROW_SIZE = 12 + HOST_OVERLAY_TEXT_LEN
 HOST_OVERLAY_PANEL_SIZE = 32 + HOST_OVERLAY_TITLE_LEN
+HOST_OVERLAY_PANEL_OWNER_SIZE = 8 + HOST_OVERLAY_OWNER_LEN
 HOST_OVERLAY_OFFSET = HOST_THREAD_EXPORT_OFFSET + HOST_NAME_MAX
 HOST_OVERLAY_SIZE = (10 * 4
                      + HOST_OVERLAY_MAX_PANELS * HOST_OVERLAY_PANEL_SIZE
-                     + HOST_OVERLAY_MAX_ROWS * HOST_OVERLAY_ROW_SIZE)
+                     + HOST_OVERLAY_MAX_ROWS * HOST_OVERLAY_ROW_SIZE
+                     + HOST_OVERLAY_MAX_PANELS * HOST_OVERLAY_PANEL_OWNER_SIZE)
 HOST_MAP_BYTES = HOST_OVERLAY_OFFSET + HOST_OVERLAY_SIZE
 
 # ---- 多作者分段（v0.9.2）------------------------------------------------
@@ -587,6 +595,16 @@ class HostOverlayPanel(ctypes.Structure):
     ]
 
 
+class HostOverlayPanelOwner(ctypes.Structure):
+    """外绘面板槽的插件归属：插件名与插件内原始 panel id。"""
+
+    _fields_ = [
+        ("used", ctypes.c_int32),
+        ("local_id", ctypes.c_int32),
+        ("owner", ctypes.c_char * HOST_OVERLAY_OWNER_LEN),
+    ]
+
+
 class HostOverlay(ctypes.Structure):
     """外绘声明区整体结构。"""
 
@@ -603,12 +621,183 @@ class HostOverlay(ctypes.Structure):
         ("event_value", ctypes.c_int32),
         ("panels", HostOverlayPanel * HOST_OVERLAY_MAX_PANELS),
         ("rows", HostOverlayRow * HOST_OVERLAY_MAX_ROWS),
+        ("owners", HostOverlayPanelOwner * HOST_OVERLAY_MAX_PANELS),
     ]
 
 
+if ctypes.sizeof(HostOverlayPanelOwner) != HOST_OVERLAY_PANEL_OWNER_SIZE:
+    raise RuntimeError(
+        f"HostOverlayPanelOwner 尺寸 {ctypes.sizeof(HostOverlayPanelOwner)} "
+        f"与协议不符（应为 {HOST_OVERLAY_PANEL_OWNER_SIZE}）")
 if ctypes.sizeof(HostOverlay) != HOST_OVERLAY_SIZE:
     raise RuntimeError(
         f"HostOverlay 尺寸 {ctypes.sizeof(HostOverlay)} 与协议不符（应为 {HOST_OVERLAY_SIZE}）")
+
+
+_OVERLAY_KIND_MAP = {
+    "text": HOST_OVERLAY_ROW_TEXT,
+    "sep": HOST_OVERLAY_ROW_SEP,
+    "check": HOST_OVERLAY_ROW_CHECK,
+    "button": HOST_OVERLAY_ROW_BUTTON,
+    "label": HOST_OVERLAY_ROW_LABEL,
+}
+
+
+def _overlay_text(raw):
+    """把 ctypes 字符数组/字节串解码为 Python 字符串。
+
+    Args:
+        raw: 共享内存字段读出的 bytes 或普通字符串。
+
+    Returns:
+        str: 截断到首个 NUL 的 UTF-8 文本；非法字节以替换符保留。
+    """
+    if isinstance(raw, (bytes, bytearray)):
+        return bytes(raw).split(b"\0", 1)[0].decode("utf-8", "replace")
+    return str(raw or "")
+
+
+def _normalize_overlay_panel(panel, index=0):
+    """把插件传入的面板描述整理成统一字段，供合并与写入共用。
+
+    Args:
+        panel: 单个面板 dict，可含 ``id/title/visible/x/y/w/h/rows``。
+        index: 缺省 id 时使用的从 0 开始的序号。
+
+    Returns:
+        dict: 规范化后的面板描述，rows 内 kind 已转换为整数常量。
+    """
+    panel = dict(panel or {})
+    pid = int(panel.get("id") or (index + 1))
+    rows = []
+    for row in list(panel.get("rows") or []):
+        kind = row.get("kind", HOST_OVERLAY_ROW_TEXT)
+        if isinstance(kind, str):
+            kind = _OVERLAY_KIND_MAP.get(kind, HOST_OVERLAY_ROW_TEXT)
+        rows.append({
+            "kind": int(kind),
+            "id": int(row.get("id", 0)),
+            "ival": int(row.get("ival", 0)),
+            "text": str(row.get("text") or ""),
+        })
+    return {
+        "id": pid,
+        "visible": bool(panel.get("visible", True)),
+        "x": int(panel.get("x", 40)),
+        "y": int(panel.get("y", 40)),
+        "w": int(panel.get("w", 360)),
+        "h": int(panel.get("h", 480)),
+        "title": str(panel.get("title") or "面板"),
+        "rows": rows,
+    }
+
+
+def _read_overlay_panels(ov):
+    """读取声明区内的全部分页，并按 owners[] 还原插件归属。
+
+    Args:
+        ov: 指向共享内存外绘声明区的 :class:`HostOverlay` 视图。
+
+    Returns:
+        list[dict]: 每项含 ``owner/id/visible/x/y/w/h/title/rows``；
+        没有归属记录的旧面板 owner 为空串，id 保留原始 panel id。
+    """
+    out = []
+    count = max(0, min(int(ov.panel_count), HOST_OVERLAY_MAX_PANELS))
+    for slot in range(count):
+        op = ov.panels[slot]
+        gid = int(op.id)
+        if not gid:
+            continue
+        meta = ov.owners[slot]
+        if int(meta.used):
+            owner = _overlay_text(meta.owner)
+            local_id = int(meta.local_id)
+        else:
+            owner = ""
+            local_id = gid
+        rows = []
+        first = int(op.row_first)
+        nrows = max(0, min(int(op.row_count), HOST_OVERLAY_MAX_ROWS))
+        for j in range(nrows):
+            idx = first + j
+            if idx < 0 or idx >= HOST_OVERLAY_MAX_ROWS:
+                break
+            orow = ov.rows[idx]
+            rows.append({
+                "kind": int(orow.kind),
+                "id": int(orow.id),
+                "ival": int(orow.ival),
+                "text": _overlay_text(orow.text),
+            })
+        out.append({
+            "owner": owner,
+            "id": local_id,
+            "visible": bool(int(op.visible)),
+            "x": int(op.x),
+            "y": int(op.y),
+            "w": int(op.w),
+            "h": int(op.h),
+            "title": _overlay_text(op.title),
+            "rows": rows,
+        })
+    return out
+
+
+def _write_overlay_panels(ov, panels):
+    """把合并后的面板列表写回声明区，并生成全局唯一 panel id。
+
+    Args:
+        ov: 指向共享内存外绘声明区的 :class:`HostOverlay` 视图。
+        panels: 已按最终分页顺序排好的面板描述列表。
+
+    Returns:
+        int: 实际写入的分页数。
+    """
+    total = 0
+    count = 0
+    for idx, item in enumerate(list(panels or [])[:HOST_OVERLAY_MAX_PANELS]):
+        op = ov.panels[idx]
+        meta = ov.owners[idx]
+        local_id = int(item.get("id") or (idx + 1))
+        op.id = idx + 1
+        op.visible = 1 if item.get("visible", True) else 0
+        op.x = int(item.get("x", 40))
+        op.y = int(item.get("y", 40))
+        op.w = int(item.get("w", 360))
+        op.h = int(item.get("h", 480))
+        op.title = str(item.get("title") or "面板").encode("utf-8")[
+            :HOST_OVERLAY_TITLE_LEN - 1]
+        op.row_first = total
+        written = 0
+        for row in list(item.get("rows") or []):
+            if total >= HOST_OVERLAY_MAX_ROWS:
+                break
+            orow = ov.rows[total]
+            kind = row.get("kind", HOST_OVERLAY_ROW_TEXT)
+            if isinstance(kind, str):
+                kind = _OVERLAY_KIND_MAP.get(kind, HOST_OVERLAY_ROW_TEXT)
+            orow.kind = int(kind)
+            orow.id = int(row.get("id", 0))
+            orow.ival = int(row.get("ival", 0))
+            orow.text = str(row.get("text") or "").encode("utf-8")[
+                :HOST_OVERLAY_TEXT_LEN - 1]
+            total += 1
+            written += 1
+        op.row_count = written
+        owner = str(item.get("owner") or "")
+        meta.used = 1 if owner else 0
+        meta.local_id = local_id
+        meta.owner = owner.encode("utf-8")[:HOST_OVERLAY_OWNER_LEN - 1]
+        count += 1
+    for idx in range(count, HOST_OVERLAY_MAX_PANELS):
+        ov.panels[idx].id = 0
+        ov.owners[idx].used = 0
+        ov.owners[idx].local_id = 0
+        ov.owners[idx].owner = b""
+    ov.panel_count = count
+    ov.version = HOST_OVERLAY_VERSION
+    return count
 
 
 class HostRead(ctypes.Structure):
@@ -1767,77 +1956,272 @@ class Host:
             return 0
         return self._own_hits(block.cfg, owner, method, blocked)
 
-    def overlay_apply(self, panels):
-        """把完整面板描述写入外绘声明区并通知宿主重建。
+    def _overlay_block(self):
+        """取得可用的共享映射，并拦住协议版本不匹配的旧 DLL。
 
-        panels: list[dict]，每项 ``{id,title,x,y,w,h,visible,rows:[...]}``；
-        row: ``{kind,id,text,ival}``，kind 可用 int 或 text/sep/check/button/label。
+        Returns:
+            SharedMap | None: 映射可用且协议版本一致时返回映射，否则返回 None。
         """
         block = getattr(self, "_block", None)
         if (block is None or not getattr(block, "_view", None)
                 or not getattr(block, "_handle", None)):
             block = self.block()
+        if block is None or getattr(self, "_protocol_mismatch", False):
+            return None
+        return block
+
+    def _overlay_owner(self, owner=None):
+        """解析外绘操作使用的插件归属名。
+
+        Args:
+            owner: 显式传入的 owner；为 None 时按当前线程/调用栈识别。
+
+        Returns:
+            str: 非空的插件归属名。
+        """
+        if owner is None:
+            return str(self._current_owner())
+        return str(owner)
+
+    def _overlay_merge(self, ov, existing, owner_name, panels):
+        """把当前插件的面板合并进现有声明区，保留其他插件的面板。
+
+        Args:
+            ov: 外绘声明区视图。
+            existing: 合并前从声明区读出的全部面板。
+            owner_name: 当前插件归属名。
+            panels: 当前插件新的完整面板列表（已规范化）。
+        """
+        others = [p for p in existing if p.get("owner") != owner_name]
+        old_positions = [i for i, p in enumerate(existing)
+                         if p.get("owner") == owner_name]
+        insert_at = old_positions[0] if old_positions else len(others)
+        if insert_at > len(others):
+            insert_at = len(others)
+        for item in panels:
+            item["owner"] = owner_name
+        merged = others[:insert_at] + list(panels) + others[insert_at:]
+        if len(merged) > HOST_OVERLAY_MAX_PANELS:
+            dropped = len(merged) - HOST_OVERLAY_MAX_PANELS
+            merged = merged[:HOST_OVERLAY_MAX_PANELS]
+            self.debug(f"外绘面板超过 {HOST_OVERLAY_MAX_PANELS} 个，"
+                       f"已丢弃 {dropped} 个", f"[{owner_name}]")
+        _write_overlay_panels(ov, merged)
+        ov.request_seq = int(ov.request_seq) + 1
+
+    def _overlay_modify(self, block, owner_name, transform):
+        """在锁内读改写当前插件的面板集合，并保留其他插件面板。
+
+        Args:
+            block: 可用的共享映射。
+            owner_name: 当前插件归属名。
+            transform: 接收当前插件面板列表并返回新列表；返回 None 表示放弃写入。
+
+        Returns:
+            bool: 实际写入返回 True；映射失败或放弃写入返回 False。
+        """
+        with _OVERLAY_LOCK:
+            ov = HostOverlay.from_address(block.address + HOST_OVERLAY_OFFSET)
+            existing = _read_overlay_panels(ov)
+            owner_panels = [dict(p) for p in existing
+                            if p.get("owner") == owner_name]
+            new_panels = transform(owner_panels)
+            if new_panels is None:
+                return False
+            self._overlay_merge(ov, existing, owner_name,
+                                [_normalize_overlay_panel(p, i)
+                                 for i, p in enumerate(new_panels)])
+            return True
+
+    def overlay_apply(self, panels, owner=None):
+        """用本插件的新面板集合替换声明区里属于本插件的分页。
+
+        其他插件的分页（及其行内容、控件状态）保持不动。
+
+        Args:
+            panels: list[dict]，每项 ``{id,title,x,y,w,h,visible,rows:[...]}``；
+                row: ``{kind,id,text,ival}``，kind 可用 int 或
+                text/sep/check/button/label。
+            owner: 可选插件归属名；默认按当前线程/调用栈识别。
+
+        Returns:
+            bool: 共享映射可用且协议匹配时返回 True。
+        """
+        block = self._overlay_block()
         if block is None:
             return False
-        ov = HostOverlay.from_address(block.address + HOST_OVERLAY_OFFSET)
-        ov.version = HOST_OVERLAY_VERSION
-        kind_map = {"text": HOST_OVERLAY_ROW_TEXT, "sep": HOST_OVERLAY_ROW_SEP,
-                    "check": HOST_OVERLAY_ROW_CHECK,
-                    "button": HOST_OVERLAY_ROW_BUTTON,
-                    "label": HOST_OVERLAY_ROW_LABEL}
-        total = 0
-        count = 0
-        for p in list(panels or [])[:HOST_OVERLAY_MAX_PANELS]:
-            op = ov.panels[count]
-            op.id = int(p.get("id") or (count + 1))
-            op.visible = 1 if p.get("visible", True) else 0
-            op.x = int(p.get("x", 40))
-            op.y = int(p.get("y", 40))
-            op.w = int(p.get("w", 360))
-            op.h = int(p.get("h", 480))
-            op.title = str(p.get("title") or "面板").encode("utf-8")[
-                :HOST_OVERLAY_TITLE_LEN - 1]
-            op.row_first = total
-            written = 0
-            for r in list(p.get("rows") or []):
-                if total >= HOST_OVERLAY_MAX_ROWS:
+        owner_name = self._overlay_owner(owner)
+        normalized = [_normalize_overlay_panel(p, i)
+                      for i, p in enumerate(list(panels or []))]
+        return self._overlay_modify(block, owner_name,
+                                    lambda _current: normalized)
+
+    def overlay_register(self, panel, owner=None):
+        """增量注册或替换本插件的一个分页，保留本插件其他分页。
+
+        Args:
+            panel: 单个面板 dict，格式同 :meth:`overlay_apply` 的每项。
+            owner: 可选插件归属名；默认按当前线程/调用栈识别。
+
+        Returns:
+            bool: 写入成功返回 True。
+        """
+        block = self._overlay_block()
+        if block is None:
+            return False
+        owner_name = self._overlay_owner(owner)
+        item = _normalize_overlay_panel(panel, 0)
+
+        def transform(owner_panels):
+            out = []
+            replaced = False
+            for old in owner_panels:
+                if int(old.get("id") or 0) == int(item["id"]):
+                    out.append(dict(item))
+                    replaced = True
+                else:
+                    out.append(old)
+            if not replaced:
+                out.append(dict(item))
+            return out
+
+        return self._overlay_modify(block, owner_name, transform)
+
+    def overlay_update(self, panel_id, rows=None, owner=None, **changes):
+        """更新本插件某个分页的行或几何字段，保留其他分页与插件。
+
+        Args:
+            panel_id: 插件内原始 panel id。
+            rows: 可选的新行列表；为 None 时保持原行不变。
+            owner: 可选插件归属名；默认按当前线程/调用栈识别。
+            **changes: 可选的 ``title/x/y/w/h/visible`` 字段更新。
+
+        Returns:
+            bool: 找到并更新成功返回 True。
+        """
+        block = self._overlay_block()
+        if block is None:
+            return False
+        owner_name = self._overlay_owner(owner)
+
+        def transform(owner_panels):
+            out = []
+            found = False
+            for old in owner_panels:
+                if int(old.get("id") or 0) != int(panel_id):
+                    out.append(old)
+                    continue
+                merged = dict(old)
+                for key in ("title", "visible", "x", "y", "w", "h"):
+                    if key in changes:
+                        merged[key] = changes[key]
+                if rows is not None:
+                    merged["rows"] = rows
+                out.append(_normalize_overlay_panel(merged, 0))
+                found = True
+            if not found:
+                return None
+            return out
+
+        return self._overlay_modify(block, owner_name, transform)
+
+    def overlay_unregister(self, panel_id, owner=None):
+        """移除本插件的一个分页，保留本插件其他分页与其他插件分页。
+
+        Args:
+            panel_id: 插件内原始 panel id。
+            owner: 可选插件归属名；默认按当前线程/调用栈识别。
+
+        Returns:
+            bool: 找到并移除成功返回 True。
+        """
+        block = self._overlay_block()
+        if block is None:
+            return False
+        owner_name = self._overlay_owner(owner)
+
+        def transform(owner_panels):
+            out = [p for p in owner_panels
+                   if int(p.get("id") or 0) != int(panel_id)]
+            if len(out) == len(owner_panels):
+                return None
+            return out
+
+        return self._overlay_modify(block, owner_name, transform)
+
+    def overlay_find_panels(self, owner=None):
+        """读取当前声明区的分页列表，可按插件归属过滤。
+
+        Args:
+            owner: 可选插件归属名；为 None 时返回全部插件分页。
+
+        Returns:
+            list[dict]: 每项含 ``owner/id/visible/x/y/w/h/title/rows``；
+            映射不可用时返回空列表。
+        """
+        block = self._overlay_block()
+        if block is None:
+            return []
+        with _OVERLAY_LOCK:
+            ov = HostOverlay.from_address(block.address + HOST_OVERLAY_OFFSET)
+            items = _read_overlay_panels(ov)
+        if owner is not None:
+            owner_name = str(owner)
+            items = [p for p in items if p.get("owner") == owner_name]
+        return items
+
+    def overlay_clear(self, owner=None):
+        """清空本插件登记的声明分页，不影响其他插件的分页。
+
+        Args:
+            owner: 可选插件归属名；默认按当前线程/调用栈识别。
+
+        Returns:
+            bool: 写入成功返回 True。
+        """
+        return self.overlay_apply([], owner=owner)
+
+    def overlay_poll_event(self, owner=None):
+        """读取宿主回传给本插件的外绘控件事件。
+
+        先核对事件面板的归属：属于其他插件或已不存在的面板时返回 None
+        且不写 event_ack，让对应插件仍能取走事件。
+
+        Args:
+            owner: 可选插件归属名；默认按当前线程/调用栈识别。
+
+        Returns:
+            dict | None: 新事件 ``{panel,row,kind,value,seq}``，其中 panel
+            已还原为插件内原始 id；没有本插件的新事件返回 None。
+        """
+        block = self._overlay_block()
+        if block is None:
+            return None
+        owner_name = self._overlay_owner(owner)
+        with _OVERLAY_LOCK:
+            ov = HostOverlay.from_address(block.address + HOST_OVERLAY_OFFSET)
+            seq = int(ov.event_seq)
+            if seq == int(ov.event_ack):
+                return None
+            gid = int(ov.event_panel)
+            target = None
+            if gid:
+                count = max(0, min(int(ov.panel_count),
+                                   HOST_OVERLAY_MAX_PANELS))
+                for slot in range(count):
+                    if int(ov.panels[slot].id) != gid:
+                        continue
+                    meta = ov.owners[slot]
+                    if int(meta.used):
+                        target = (_overlay_text(meta.owner),
+                                  int(meta.local_id))
                     break
-                orow = ov.rows[total]
-                kind = r.get("kind", HOST_OVERLAY_ROW_TEXT)
-                if isinstance(kind, str):
-                    kind = kind_map.get(kind, HOST_OVERLAY_ROW_TEXT)
-                orow.kind = int(kind)
-                orow.id = int(r.get("id", 0))
-                orow.ival = int(r.get("ival", 0))
-                orow.text = str(r.get("text") or "").encode("utf-8")[
-                    :HOST_OVERLAY_TEXT_LEN - 1]
-                total += 1
-                written += 1
-            op.row_count = written
-            count += 1
-        ov.panel_count = count
-        ov.request_seq = int(ov.request_seq) + 1
-        return True
-
-    def overlay_clear(self):
-        """清空所有外绘面板。"""
-        return self.overlay_apply([])
-
-    def overlay_poll_event(self):
-        """读取宿主回传的最近一次控件交互；没有新事件返回 None。"""
-        block = getattr(self, "_block", None)
-        if (block is None or not getattr(block, "_view", None)
-                or not getattr(block, "_handle", None)):
-            return None
-        ov = HostOverlay.from_address(block.address + HOST_OVERLAY_OFFSET)
-        seq = int(ov.event_seq)
-        if seq == int(ov.event_ack):
-            return None
-        event = {"panel": int(ov.event_panel), "row": int(ov.event_row),
-                 "kind": int(ov.event_kind), "value": int(ov.event_value),
-                 "seq": seq}
-        ov.event_ack = seq
-        return event
+            if target is None or target[0] != owner_name:
+                return None
+            ov.event_ack = seq
+            return {"panel": target[1], "row": int(ov.event_row),
+                    "kind": int(ov.event_kind), "value": int(ov.event_value),
+                    "seq": seq}
 
     def hook_status(self, owner=None):
         """只读已打开的映射，返回本 owner 每条入口的真实安装与拦截计数。

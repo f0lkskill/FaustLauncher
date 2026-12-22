@@ -59,7 +59,9 @@
 /* 数值转字符串（构建戳用）：warp_log("proto v" WARP_STR(WARP_VERSION)) */
 #define WARP_STR_(x)      #x
 #define WARP_STR(x)       WARP_STR_(x)
-#define WARP_VERSION      29                /* v29：移除 standalone/心跳判定；
+#define WARP_VERSION      30                /* v30：外绘声明区尾部追加面板归属表，
+                                             * 支持多插件增量注册与按面板路由事件。
+                                             * v29：移除 standalone/心跳判定；
                                              * host_pid 写入原 reserved0 槽。
                                              * v28：通用实例字段按类名+字段名解析。
                                              * v27：UI 本地化热重载。
@@ -327,12 +329,18 @@
 /* v26：游戏内外绘声明区（追加在 MAP 尾部，前面偏移不变）。
  * WarpHook 只负责渲染，不主动创建面板；Python 写入 panels/rows 并把
  * request_seq 自增，DLL 读到新序号后重建单覆盖窗口内的多个 ImGui 子面板。
- * 控件交互由 DLL 递增 event_seq 回传，Python 读取后写 event_ack。 */
-#define WARP_OVERLAY_VERSION     1
+ * 控件交互由 DLL 递增 event_seq 回传，Python 读取后写 event_ack。
+ *
+ * v30：在结构尾部追加 owners[]，与 panels[] 一一对应记录归属插件和
+ * 插件内原始 panel id。panels[].id 改由 Python 写成全局唯一槽号，DLL
+ * 渲染与事件回传逻辑无需改动；Python 读取事件时再按 owners[] 还原。
+ * 旧字段偏移与尺寸保持不变，新 Python 遇到旧 DLL 会按协议版本拒绝写入。 */
+#define WARP_OVERLAY_VERSION     2
+#define WARP_OVERLAY_OWNER_LEN   48
 
 /* 外绘标题显示的宿主版本，必须与 addon_info.json 的 version 一致；
  * test_protocol_layout.py 会做回归校验。 */
-#define WARP_HOOK_VERSION_TEXT   "1.0.23"
+#define WARP_HOOK_VERSION_TEXT   "1.0.27"
 #define WARP_OVERLAY_MAX_PANELS  8
 #define WARP_OVERLAY_MAX_ROWS    128
 #define WARP_OVERLAY_TITLE_LEN   64
@@ -359,6 +367,12 @@ typedef struct _WARP_OVERLAY_PANEL {
     char title[WARP_OVERLAY_TITLE_LEN];     /* 32 */
 } WARP_OVERLAY_PANEL;                       /* 96 */
 
+typedef struct _WARP_OVERLAY_PANEL_OWNER {
+    int  used;                              /* 0  1=该槽有归属记录 */
+    int  local_id;                          /* 4  插件内原始 panel id */
+    char owner[WARP_OVERLAY_OWNER_LEN];     /* 8  插件名（UTF-8，尾部 0 结尾） */
+} WARP_OVERLAY_PANEL_OWNER;                 /* 56 */
+
 typedef struct _WARP_OVERLAY {
     int  version;                           /* 0  */
     int  request_seq;                       /* 4  Python 每次改动自增 */
@@ -366,12 +380,13 @@ typedef struct _WARP_OVERLAY {
     int  panel_count;                       /* 12 */
     int  event_seq;                         /* 16 DLL 交互自增 */
     int  event_ack;                         /* 20 Python 回写 */
-    int  event_panel;                       /* 24 */
+    int  event_panel;                       /* 24 全局 panel 槽号（panels[].id） */
     int  event_row;                         /* 28 */
     int  event_kind;                        /* 32 0=复选 1=按钮 */
     int  event_value;                       /* 36 */
     WARP_OVERLAY_PANEL panels[WARP_OVERLAY_MAX_PANELS];
     WARP_OVERLAY_ROW   rows[WARP_OVERLAY_MAX_ROWS];
+    WARP_OVERLAY_PANEL_OWNER owners[WARP_OVERLAY_MAX_PANELS]; /* v30 追加 */
 } WARP_OVERLAY;
 
 #define WARP_OVERLAY_OFFSET (WARP_THREAD_EXPORT_OFFSET + WARP_NAME_MAX)
@@ -382,13 +397,15 @@ typedef struct _WARP_OVERLAY {
 #if defined(__cplusplus)
 static_assert(sizeof(WARP_OVERLAY_ROW) == 172, "WARP_OVERLAY_ROW 尺寸与 Python 协议不一致");
 static_assert(sizeof(WARP_OVERLAY_PANEL) == 96, "WARP_OVERLAY_PANEL 尺寸与 Python 协议不一致");
-static_assert(sizeof(WARP_OVERLAY) == 22824, "WARP_OVERLAY 尺寸与 Python 协议不一致");
-static_assert(WARP_MAP_BYTES == 401016, "WARP_MAP_BYTES 与 Python 协议不一致");
+static_assert(sizeof(WARP_OVERLAY_PANEL_OWNER) == 56, "WARP_OVERLAY_PANEL_OWNER 尺寸与 Python 协议不一致");
+static_assert(sizeof(WARP_OVERLAY) == 23272, "WARP_OVERLAY 尺寸与 Python 协议不一致");
+static_assert(WARP_MAP_BYTES == 401464, "WARP_MAP_BYTES 与 Python 协议不一致");
 #elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(WARP_OVERLAY_ROW) == 172, "WARP_OVERLAY_ROW 尺寸与 Python 协议不一致");
 _Static_assert(sizeof(WARP_OVERLAY_PANEL) == 96, "WARP_OVERLAY_PANEL 尺寸与 Python 协议不一致");
-_Static_assert(sizeof(WARP_OVERLAY) == 22824, "WARP_OVERLAY 尺寸与 Python 协议不一致");
-_Static_assert(WARP_MAP_BYTES == 401016, "WARP_MAP_BYTES 与 Python 协议不一致");
+_Static_assert(sizeof(WARP_OVERLAY_PANEL_OWNER) == 56, "WARP_OVERLAY_PANEL_OWNER 尺寸与 Python 协议不一致");
+_Static_assert(sizeof(WARP_OVERLAY) == 23272, "WARP_OVERLAY 尺寸与 Python 协议不一致");
+_Static_assert(WARP_MAP_BYTES == 401464, "WARP_MAP_BYTES 与 Python 协议不一致");
 #endif
 
 /* 一条钩子的改写规则：rewrites[钩子下标] */

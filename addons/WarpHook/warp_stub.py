@@ -176,6 +176,62 @@ class Host(Protocol):
         """本插件当前登记的钩子副本。"""
         ...
 
+    def bind_owner(self, owner: str) -> None:
+        """把当前线程标记为指定插件，供后台线程区分归属。"""
+        ...
+
+    def overlay_apply(
+        self,
+        panels: Sequence[Dict[str, Any]],
+        owner: Optional[str] = None,
+    ) -> bool:
+        """按 owner 合并写入本插件的全部分页，保留其他插件的分页。"""
+        ...
+
+    def overlay_register(
+        self,
+        panel: Dict[str, Any],
+        owner: Optional[str] = None,
+    ) -> bool:
+        """增量注册或替换本插件的一个分页，保留本插件其他分页。"""
+        ...
+
+    def overlay_update(
+        self,
+        panel_id: int,
+        rows: Optional[Sequence[Dict[str, Any]]] = None,
+        owner: Optional[str] = None,
+        **changes: Any,
+    ) -> bool:
+        """更新本插件某个分页的行或几何字段。"""
+        ...
+
+    def overlay_unregister(
+        self,
+        panel_id: int,
+        owner: Optional[str] = None,
+    ) -> bool:
+        """移除本插件的一个分页。"""
+        ...
+
+    def overlay_find_panels(
+        self,
+        owner: Optional[str] = None,
+    ) -> List[Dict[str, Any]]:
+        """读取声明区的分页列表，可按 owner 过滤。"""
+        ...
+
+    def overlay_clear(self, owner: Optional[str] = None) -> bool:
+        """只清理本插件的分页，不影响其他插件。"""
+        ...
+
+    def overlay_poll_event(
+        self,
+        owner: Optional[str] = None,
+    ) -> Optional[Dict[str, Any]]:
+        """读取并确认归属本插件的控件事件；panel 为插件内原始 id。"""
+        ...
+
     def hits(self, method: Optional[str] = None, blocked: bool = False,
              owner: Optional[str] = None) -> int:
         """本插件钩子被调用的次数；``blocked=True`` 只数「真的拦下来」的次数。"""

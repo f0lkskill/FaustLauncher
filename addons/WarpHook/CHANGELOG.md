@@ -1,3 +1,13 @@
+## 1.0.27 - 外绘多插件增量注册与按归属路由事件（2026-12-22）
+
+- 共享内存协议升级到 v30：在 `WARP_OVERLAY` 尾部追加 `owners[8]`（每槽记录 `used`、插件内原始 `local_id` 与 48 字节 `owner`），前面所有偏移与 C++ 渲染逻辑保持不变。
+- `Host.overlay_apply(panels, owner=None)` 改为按 owner 合并：只替换本插件的面板并重排行数据，其他插件的面板与控件状态完整保留；共享区 `panel.id` 写入全局唯一槽号，事件回传后还原为插件内原始 panel id。
+- `Host.overlay_clear(owner=None)` 只清理本插件面板；`Host.overlay_poll_event(owner=None)` 先核对事件面板归属，非本插件事件返回 `None` 且不写 `event_ack`，避免多插件互抢确认。
+- 新增增量接口 `overlay_register(panel, owner=None)`、`overlay_update(panel_id, rows=None, owner=None, **changes)`、`overlay_unregister(panel_id, owner=None)` 与只读 `overlay_find_panels(owner=None)`。
+- 内置「WarpHook 设置」分页不再依赖插件是否注册外绘面板：没有插件分页时按 F7 也会显示默认尺寸的工具箱并自动选中设置页；删除设置页里的「重置窗口位置」按钮（仍可按住标题栏拖动）。
+- 外绘声明区读改写与事件确认加进程内互斥锁；`Host` 在旧 DLL 协议不匹配时拒绝外绘写入并保留原有提示。
+- 协议版本 v29 → v30，外绘区版本 1 → 2；需重启游戏加载 `WarpHost_1.0.27.dll`。版本 1.0.27，DLL 文件名 `WarpHost_1.0.27.dll`。
+
 ## 1.0.26 - Arena 内存区域可读性缓存（2026-12-15）
 
 - 页可读性缓存升级为内存区域缓存：命中一次 `VirtualQuery` 后缓存其返回的整个可读区域（`BaseAddress + RegionSize`），区域内任意地址直接命中，不再只缓存单个 4KB 页。
