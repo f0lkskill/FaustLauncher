@@ -41,6 +41,9 @@ const char *g_export_names[WARP_EXPORT_COUNT] = {
     "il2cpp_class_get_fields",
     "il2cpp_object_get_class",
     "il2cpp_class_get_name",
+    /* 嵌套类按短名扫描全图时用；新版游戏混淆导出后也必须走映射表。 */
+    "il2cpp_image_get_class_count",
+    "il2cpp_image_get_class",
 };
 
 /* ------------------------------------------------------------------ */

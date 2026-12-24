@@ -100,12 +100,11 @@ int warp_bind_exports(void)
     g_ic.object_get_class           = (fn_object_get_class)find_export(ga, 30);
     g_ic.class_get_name             = (fn_class_get_name)find_export(ga, 31);
 
-    /* 短名兜底（可选，按导出名直接取，不进共享内存布局）。
-     * 取不到时 warp_find_nested_class 自动退化为不支持嵌套类。 */
-    g_image_get_class_count = (fn_image_get_class_count)
-        GetProcAddress(ga, "il2cpp_image_get_class_count");
-    g_image_get_class = (fn_image_get_class)
-        GetProcAddress(ga, "il2cpp_image_get_class");
+    /* 短名兜底（可选）：和其余导出一样走共享内存映射名，新版游戏导出名
+     * 已混淆，直接按标准名 GetProcAddress 会全部落空。取不到时
+     * warp_find_nested_class 自动退化为不支持嵌套类。 */
+    g_image_get_class_count = (fn_image_get_class_count)find_export(ga, 32);
+    g_image_get_class = (fn_image_get_class)find_export(ga, 33);
 
     for (i = 0; i < WARP_EXPORT_COUNT; i++) {
         void *p = find_export(ga, i);

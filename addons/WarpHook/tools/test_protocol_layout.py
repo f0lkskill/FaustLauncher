@@ -32,17 +32,17 @@ assert values['HOST_VERSION'] == 30
 assert values['HOST_HOOK_SIZE'] == 344
 assert values['HOST_MAX_TEXTS'] == 384
 assert values['HOST_TEXTS_PRIMARY'] == 192
-assert values['HOST_EXPORT_COUNT'] == 32
-assert values['HOST_THREAD_EXPORT_OFFSET'] == 378128
+assert values['HOST_EXPORT_COUNT'] == 34
+assert values['HOST_THREAD_EXPORT_OFFSET'] == 378256
 assert values['HOST_OVERLAY_OFFSET'] == c_values['WARP_OVERLAY_OFFSET']
-assert values['HOST_OVERLAY_OFFSET'] == 378192
+assert values['HOST_OVERLAY_OFFSET'] == 378320
 assert values['HOST_OVERLAY_VERSION'] == c_values['WARP_OVERLAY_VERSION'] == 2
 assert values['HOST_OVERLAY_OWNER_LEN'] == c_values['WARP_OVERLAY_OWNER_LEN'] == 48
 assert values['HOST_OVERLAY_PANEL_OWNER_SIZE'] == 56
 assert values['HOST_OVERLAY_SIZE'] == 23272
-assert values['HOST_MAP_BYTES'] == 401464
+assert values['HOST_MAP_BYTES'] == 401592
 assert re.search(r'^#define WARP_MAP_BYTES\s+\(WARP_OVERLAY_OFFSET \+ sizeof\(WARP_OVERLAY\)\)', c_source, re.M)
-assert 'WARP_MAP_BYTES == 401464' in c_source
+assert 'WARP_MAP_BYTES == 401592' in c_source
 assert values['HOST_OVERLAY_MAX_PANELS'] == 8
 assert values['HOST_OVERLAY_MAX_ROWS'] == 128
 import json  # noqa: E402

@@ -1,4 +1,10 @@
-## 1.0.28 - 适配 2026-12-24 游戏更新后的字段偏移（2026-12-24）
+## 1.0.29 - 修复混淆导出下嵌套类短名解析失效（2026-12-24）
+
+- 游戏 1.122.0 将 il2cpp 导出名混淆后，`warp_il2cpp.c` 里嵌套类短名扫描仍用标准名 `GetProcAddress` 取 `il2cpp_image_get_class_count` / `il2cpp_image_get_class`，导致这两个函数指针为空、`SinManager.AutoTargetManager` 等嵌套类解析失败。
+- 将这两个导出加入宿主导出映射表（32 → 34 槽，`HOST_EXPORT_ORDER` 与 `g_export_names` 同步追加，MAP 字节数 401464 → 401592），绑定改为 `find_export`，与其余 il2cpp 接口一样使用混淆导出名。
+- 修复后 `WarpPlugin_MethodPointer("SinManager.AutoTargetManager", "SelectByWinRate", 0)` 可恢复，修复智能 P 键等依赖嵌套类挂钩的插件。
+- 协议/ABI 版本保持 1；版本 1.0.29，DLL 文件为 `WarpHost_1.0.29.dll`。
+
 
 - 按 2026-12-24 游戏更新后的 metadata dump 更新 `warphook/fields.py` 中 `BattleUnitModel` 的 30 个字段偏移：`_buffDetail` 0x100 → 0x110、`_state` 0x168 → 0x178，以及速度、阵型、恐慌条件、伤害/回血状态等后续字段同步后移。
 - 修复因 `BattleUnitModel._state` 偏移过期导致读取到错误对象（旧 0x168 在新版为 `_discardedSinPrevTurnList`），进而使血量、Buff 等数值变成巨大垃圾值的问题。

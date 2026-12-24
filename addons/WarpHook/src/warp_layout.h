@@ -120,7 +120,7 @@
 /* 全 WarpHook 唯一的日志文件：Python 侧（warphook/base.py）与宿主 DLL
  * （warp_state.c）写同一个 addons/WarpHook/warp.log，靠行首 [host]/[event] 分类型。 */
 #define WARP_LOG_FILE     "warp.log"
-#define WARP_EXPORT_COUNT 32
+#define WARP_EXPORT_COUNT 34
 #define WARP_NAME_MAX     64
 
 #define WARP_POLL_MS      250
@@ -340,7 +340,7 @@
 
 /* 外绘标题显示的宿主版本，必须与 addon_info.json 的 version 一致；
  * test_protocol_layout.py 会做回归校验。 */
-#define WARP_HOOK_VERSION_TEXT   "1.0.28"
+#define WARP_HOOK_VERSION_TEXT   "1.0.29"
 #define WARP_OVERLAY_MAX_PANELS  8
 #define WARP_OVERLAY_MAX_ROWS    128
 #define WARP_OVERLAY_TITLE_LEN   64
@@ -399,13 +399,13 @@ static_assert(sizeof(WARP_OVERLAY_ROW) == 172, "WARP_OVERLAY_ROW 尺寸与 Pytho
 static_assert(sizeof(WARP_OVERLAY_PANEL) == 96, "WARP_OVERLAY_PANEL 尺寸与 Python 协议不一致");
 static_assert(sizeof(WARP_OVERLAY_PANEL_OWNER) == 56, "WARP_OVERLAY_PANEL_OWNER 尺寸与 Python 协议不一致");
 static_assert(sizeof(WARP_OVERLAY) == 23272, "WARP_OVERLAY 尺寸与 Python 协议不一致");
-static_assert(WARP_MAP_BYTES == 401464, "WARP_MAP_BYTES 与 Python 协议不一致");
+static_assert(WARP_MAP_BYTES == 401592, "WARP_MAP_BYTES 与 Python 协议不一致");
 #elif defined(__STDC_VERSION__) && __STDC_VERSION__ >= 201112L
 _Static_assert(sizeof(WARP_OVERLAY_ROW) == 172, "WARP_OVERLAY_ROW 尺寸与 Python 协议不一致");
 _Static_assert(sizeof(WARP_OVERLAY_PANEL) == 96, "WARP_OVERLAY_PANEL 尺寸与 Python 协议不一致");
 _Static_assert(sizeof(WARP_OVERLAY_PANEL_OWNER) == 56, "WARP_OVERLAY_PANEL_OWNER 尺寸与 Python 协议不一致");
 _Static_assert(sizeof(WARP_OVERLAY) == 23272, "WARP_OVERLAY 尺寸与 Python 协议不一致");
-_Static_assert(WARP_MAP_BYTES == 401464, "WARP_MAP_BYTES 与 Python 协议不一致");
+_Static_assert(WARP_MAP_BYTES == 401592, "WARP_MAP_BYTES 与 Python 协议不一致");
 #endif
 
 /* 一条钩子的改写规则：rewrites[钩子下标] */

@@ -96,7 +96,7 @@ HOST_TEXT_LEN = 512
 HOST_KLASS_LEN = 48
 HOST_METHOD_LEN = 48
 HOST_LOG_LEN = 48
-HOST_EXPORT_COUNT = 32
+HOST_EXPORT_COUNT = 34
 HOST_NAME_MAX = 64
 HOST_VAR_COUNT = 8
 HOST_CMD_TEXT_LEN = 256
@@ -481,6 +481,9 @@ HOST_EXPORT_ORDER = [
     "il2cpp_class_get_fields",
     "il2cpp_object_get_class",
     "il2cpp_class_get_name",
+    # v34：嵌套类短名解析（图像枚举），同样必须走混淆导出映射
+    "il2cpp_image_get_class_count",
+    "il2cpp_image_get_class",
 ]
 
 class HostHeader(ctypes.Structure):
