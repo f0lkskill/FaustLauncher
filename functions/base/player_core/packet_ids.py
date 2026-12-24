@@ -145,16 +145,39 @@ def _save(data: dict) -> None:
     user_status.set_section(_section(), section)
 
 
-def ensure_packet_ids(force: bool = False) -> dict:
+def _version_matches(section, game_version=None, synchronous_data_version=None) -> bool:
+    """判断本地 packetId 记录是否与当前协议版本一致。
+
+    游戏更新后旧记录虽然可能还没到 TTL，但 packetId 已随构建随机化，
+    继续沿用会被官方以 ``state=104`` 拒绝，因此版本/同步版本不一致时强制刷新。
+    """
+    if not isinstance(section, dict):
+        return False
+    if game_version is not None:
+        cached = str(section.get("game_version") or "").strip()
+        if cached != str(game_version).strip():
+            return False
+    if synchronous_data_version is not None:
+        cached = section.get("synchronous_data_version")
+        if type(cached) is not int or cached != int(synchronous_data_version):
+            return False
+    return True
+
+
+def ensure_packet_ids(force: bool = False, game_version=None,
+                      synchronous_data_version=None) -> dict:
     """确保 ``user_status.json`` 里有可用的 packetId 记录。
 
-    - 已有记录且未满一天：直接返回；
-    - 没有记录或已过期：从服务器重新拉取并写回；拉取失败时若有旧记录则沿用，
-      旧记录也没有才抛 :class:`PacketIdsError`。
+    - 已有记录、未满一天且版本匹配：直接返回；
+    - 没有记录、已过期或协议版本不匹配：从服务器重新拉取并写回；拉取失败时
+      若有旧记录则沿用，旧记录也没有才抛 :class:`PacketIdsError`。
     """
     current = _cached_section()
     operation = _operation()
-    if not force and _fresh(current) and _entry_pair(current, operation):
+    if (not force and _fresh(current)
+            and _entry_pair(current, operation)
+            and _version_matches(current, game_version,
+                                 synchronous_data_version)):
         return current
     try:
         data = fetch_packet_ids()
@@ -169,10 +192,13 @@ def ensure_packet_ids(force: bool = False) -> dict:
     return _cached_section()
 
 
-def get_operation_pair(operation: str | None = None, force: bool = False):
+def get_operation_pair(operation: str | None = None, force: bool = False,
+                       game_version=None, synchronous_data_version=None):
     """返回某操作的 ``(request_id, response_id)``。"""
     operation = operation or _operation()
-    section = ensure_packet_ids(force=force)
+    section = ensure_packet_ids(
+        force=force, game_version=game_version,
+        synchronous_data_version=synchronous_data_version)
     pair = _entry_pair(section, operation)
     if pair is None:
         raise PacketIdsError("packet_id_missing")

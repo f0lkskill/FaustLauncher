@@ -491,14 +491,18 @@ def _authenticated_request(session, path, parameters,
     return decoded, status, None
 
 
-def _load_user_data_packet_ids():
+def _load_user_data_packet_ids(session=None):
     """从服务器获取全量资料接口的请求/响应 packetId（记录缓存在 user_status）。"""
     from functions.base.player_core import packet_ids
 
     operation = _required_text(
         _official_config(), "load_user_data_operation")
     try:
-        return packet_ids.get_operation_pair(operation)
+        return packet_ids.get_operation_pair(
+            operation,
+            game_version=(session.game_version if session is not None else None),
+            synchronous_data_version=(
+                session.synchronous_data_version if session is not None else None))
     except packet_ids.PacketIdsError as exc:
         raise OfficialProtocolError(
             f"packet_id_resolve_failed:{exc}") from None
@@ -526,7 +530,7 @@ def _summarize_updated(updated):
 
 def _load_user_data(session):
     """在已登录会话上单次读取全量玩家资料，并立即清除会话凭据。"""
-    request_id, response_id = _load_user_data_packet_ids()
+    request_id, response_id = _load_user_data_packet_ids(session)
     load_path = _required_text(_official_config(), "load_user_data_path")
     try:
         decoded, status, error = _authenticated_request(
