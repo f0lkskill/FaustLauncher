@@ -128,11 +128,11 @@ class BattleHookTests(unittest.TestCase):
             "_instanceID": 0x70,
             "_originID": 0x74,
             "_actionList": 0xB0,
-            "_buffDetail": 0x100,
-            "_formationPos": 0x110,
-            "_state": 0x168,
-            "_changeStat": 0x180,
-            "_thisTurnIntSpeedOnCmdPhase": 0x1A4,
+            "_buffDetail": 0x110,
+            "_formationPos": 0x120,
+            "_state": 0x178,
+            "_changeStat": 0x190,
+            "_thisTurnIntSpeedOnCmdPhase": 0x1B4,
         }
 
         for name, offset in expected.items():

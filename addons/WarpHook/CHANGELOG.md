@@ -1,3 +1,10 @@
+## 1.0.28 - 适配 2026-12-24 游戏更新后的字段偏移（2026-12-24）
+
+- 按 2026-12-24 游戏更新后的 metadata dump 更新 `warphook/fields.py` 中 `BattleUnitModel` 的 30 个字段偏移：`_buffDetail` 0x100 → 0x110、`_state` 0x168 → 0x178，以及速度、阵型、恐慌条件、伤害/回血状态等后续字段同步后移。
+- 修复因 `BattleUnitModel._state` 偏移过期导致读取到错误对象（旧 0x168 在新版为 `_discardedSinPrevTurnList`），进而使血量、Buff 等数值变成巨大垃圾值的问题。
+- 对比确认 `CharacterState`、`GlobalGameManager`、`BuffDetail`、`BuffModel`、`BuffInfo`、`BuffStaticData` 等字段偏移未变；`ObscuredInt` 布局仍为 key/hidden/fake，解密算法不需要调整。
+- 仅更新 Python 字段表与版本号，协议/ABI 不变；版本 1.0.28，DLL 文件名 `WarpHost_1.0.28.dll`。
+
 ## 1.0.27 - 外绘多插件增量注册与按归属路由事件（2026-12-22）
 
 - 共享内存协议升级到 v30：在 `WARP_OVERLAY` 尾部追加 `owners[8]`（每槽记录 `used`、插件内原始 `local_id` 与 48 字节 `owner`），前面所有偏移与 C++ 渲染逻辑保持不变。
