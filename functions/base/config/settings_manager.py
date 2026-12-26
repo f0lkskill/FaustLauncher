@@ -9,6 +9,7 @@ description/page 的对象。设置页、Web API、启动流程和插件统一�
 """
 
 import os
+from copy import deepcopy
 from threading import RLock
 from functions.base.common.json_io import read_json, write_json
 from functions.base.startup.launcher_mode import STEAM_BINDING_KEY
@@ -37,7 +38,7 @@ class SettingsManager:
         Args:
             config_path: 设置文件路径，默认 ``config/settings.json``。
         """
-        self.config_path = config_path
+        self.config_path = os.fspath(config_path)
         self._lock = RLock()
         self.settings = {}
         self.load_settings()
@@ -83,10 +84,18 @@ class SettingsManager:
         """将这次修改一起保存；写入失败时恢复原来的内存设置。"""
         with self._lock:
             previous = {key: self.settings[key].copy() for key in changes if key in self.settings}
-            if all(self.set_setting(key, value) for key, value in changes.items()) and self.save_settings():
-                return True
-            self.settings.update(previous)
-            return False
+            committed = False
+            try:
+                if not all(self.set_setting(key, value) for key, value in changes.items()):
+                    return False
+                if all(self.settings[k] == previous[k] for k in changes):
+                    committed = True
+                else:
+                    committed = self.save_settings()
+                return committed
+            finally:
+                if not committed:
+                    self.settings.update(previous)
 
     def _write_settings(self):
         """把内存设置原子写回文件，成功返回 True。
@@ -101,7 +110,7 @@ class SettingsManager:
             print("警告: 配置内容无效，拒绝保存，避免覆盖有效配置文件")
             return False
         try:
-            os.makedirs(os.path.dirname(self.config_path), exist_ok=True)
+            os.makedirs(os.path.dirname(self.config_path) or ".", exist_ok=True)
 
             if os.path.exists(self.config_path):
                 try:
@@ -111,17 +120,8 @@ class SettingsManager:
                 except Exception:
                     pass
 
-            dir_name = os.path.dirname(self.config_path) or '.'
-            tmp_path = os.path.join(dir_name, f'.settings_{os.getpid()}.tmp')
-            try:
-                write_json(tmp_path, self.settings, indent=4, fsync=True)
-                os.replace(tmp_path, self.config_path)
-            finally:
-                if os.path.exists(tmp_path):
-                    try:
-                        os.remove(tmp_path)
-                    except OSError:
-                        pass
+            # json_io 已在同目录写临时文件并原子替换，保留原文件编码。
+            write_json(self.config_path, self.settings, indent=4, fsync=True)
             return True
         except Exception as e:
             print(f"保存设置失败: {e}")
@@ -140,9 +140,11 @@ class SettingsManager:
         # 总入口兜底：下线的设置项无论文件里写的是什么，都按“未开启”返回。
         if key in _RETIRED_SETTINGS:
             return _RETIRED_SETTINGS[key]
-        if key in self.settings:
-            return self.settings[key].get('value', self.settings[key].get('default', ''))
-        return None
+        with self._lock:
+            field = self.settings.get(key)
+            if isinstance(field, dict):
+                return field.get('value', field.get('default', ''))
+            return None
     
     def set_setting(self, key, value):
         with self._lock:
@@ -201,8 +203,9 @@ class SettingsManager:
             影响管理器内部的设置表。
         """
         # 设置页拿这份数据渲染；过滤掉下线项，旧配置文件也不会把它显示出来。
-        return {key: info for key, info in self.settings.items()
-                if key not in _RETIRED_SETTINGS}
+        with self._lock:
+            return {key: deepcopy(info) for key, info in self.settings.items()
+                    if key not in _RETIRED_SETTINGS}
     
     def get_setting_info(self, key):
         """返回设置项的定义（name/type/default/...），已下线键视为不存在。"""
@@ -214,6 +217,7 @@ class SettingsManager:
 
 # 全局唯一管理器实例
 _settings_manager = None
+_manager_lock = RLock()
 
 def get_settings_manager():
     """返回进程内唯一的设置管理器，首次调用时按默认路径载入配置。
@@ -222,6 +226,7 @@ def get_settings_manager():
         SettingsManager: 全局单例。
     """
     global _settings_manager
-    if _settings_manager is None:
-        _settings_manager = SettingsManager()
-    return _settings_manager
+    with _manager_lock:
+        if _settings_manager is None:
+            _settings_manager = SettingsManager()
+        return _settings_manager

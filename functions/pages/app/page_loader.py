@@ -12,21 +12,20 @@ from functions.base.ui.style_utils import RoundedFrame, RoundedButton
 
 downloading = False
 
-_cancel_requested = False
+_pipeline_lock = threading.Lock()
+_cancel_requested = threading.Event()
 
 def request_cancel():
     """请求cancel相关处理。"""
-    global _cancel_requested
-    _cancel_requested = True
+    _cancel_requested.set()
 
 def clear_cancel():
     """清空cancel。"""
-    global _cancel_requested
-    _cancel_requested = False
+    _cancel_requested.clear()
 
 def is_cancel_requested():
     """判断cancelrequested。"""
-    return _cancel_requested
+    return _cancel_requested.is_set()
 
 class _PipelineAborted(Exception):
     """内部PipelineAborted类。"""
@@ -1177,6 +1176,7 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
     import shutil
     import traceback
     from threading import Thread
+    from tempfile import TemporaryDirectory
     from time import sleep
     
     try:
@@ -1198,17 +1198,18 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
             return False
     except Exception as _e:
         print(f"[Startup] 游戏路径校验失败: {_e}")
+        return False
 
     global downloading
-    if downloading:
-        return
+    if not _pipeline_lock.acquire(blocking=False):
+        return False
     downloading = True
     aborted = False
     error_text = ''
     
     try:
         from functions.web_update.translation_source import (
-            get_translation_dir, get_translation_dir_name, is_ourplay_source,
+            is_ourplay_source,
             get_builtin_translation_dir, get_builtin_dir_name,
         )
         pipe_kind = 'launch' if (need_run_game or obj is not None) else 'translate'
@@ -1245,113 +1246,68 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
             _need_translate = True
 
         lang_path = get_builtin_translation_dir()
-        download_path = 'lang'
+        os.makedirs('lang', exist_ok=True)
         is_ourplay = is_ourplay_source()
         main_root = obj.root if obj else None
 
         if _need_translate:
-        
             print(f"开始下载汉化包 (平台: {'OurPlay' if is_ourplay else '零协会'})...")
-            sys.path.append('functions')
-        
+
             _push_step('download')
-            gui = download_translation(main_root, download_path)
+            # Never merge a previous failed attempt or remove unrelated files under lang/.
+            with TemporaryDirectory(prefix=".translation-", dir="lang", ignore_cleanup_errors=True) as download_path:
+                gui = download_translation(main_root, download_path)
 
-            while gui.is_downloading:
-                if is_cancel_requested():
-                    try:
+                finished = getattr(gui, "finished", None)
+                def waiting_for_translation():
+                    return not finished.is_set() if finished is not None else gui.is_downloading
+
+                while waiting_for_translation():
+                    if is_cancel_requested():
                         gui.is_downloading = False
-                    except Exception:
-                        pass
+                        if finished is not None:
+                            finished.wait()
+                        raise _PipelineAborted()
+                    if finished is not None:
+                        finished.wait(0.08)
+                    else:
+                        sleep(0.08)
+                if is_cancel_requested():
                     raise _PipelineAborted()
-                sleep(1)
 
-            if getattr(gui, 'download_success', True) is False:
-                raise RuntimeError("汉化包下载失败, 请检查网络或切换下载源后重试")
+                if getattr(gui, 'download_success', True) is False:
+                    raise RuntimeError("汉化包下载失败, 请检查网络或切换下载源后重试")
 
-            print("汉化包下载完成")
-
-            print("开始核对汉化版本...")
-
-            src_lang = os.path.join(download_path, 'LimbusCompany_Data', 'Lang', get_builtin_dir_name())
-
-            if os.path.exists(src_lang) or (is_ourplay and os.path.isdir(lang_path)):
-                print("检测到新的汉化版本，准备更新汉化文件...")
                 if is_ourplay:
-                    if os.path.isdir(lang_path) and os.path.isfile(os.path.join(lang_path, 'info', 'version.json')):
-                        print(f"OurPlay 汉化包已安装到 {lang_path}")
-                    else:
-                        print("OurPlay 汉化包安装失败, 请查看上方日志")
-                        downloading = False
-                        return
+                    if not os.path.isfile(os.path.join(lang_path, 'info', 'version.json')):
+                        raise RuntimeError("OurPlay 汉化包安装失败，请查看日志。")
                 else:
-                    if os.path.exists(src_lang):
-                        print("正在合并汉化文件到游戏目录...")
-                        if os.path.isdir(lang_path):
-                            try:
-                                shutil.rmtree(lang_path, ignore_errors=True)
-                            except Exception as e:
-                                print(f"删除目录 {lang_path} 时出错: {e}")
-                                traceback.print_exc()
-                        elif os.path.exists(lang_path):
-                            os.remove(lang_path)
-                        try:
-                            from functions.base.game.game_launcher import safe_merge_dirs
-                            safe_merge_dirs(
-                                src_lang,
-                                lang_path
-                            )
-                        except Exception as e:
-                            print(f"复制汉化文件时出错: {e}")
-                            traceback.print_exc()
-                        try:
-                            transfer_bubble(lang_path)
-                        except Exception as e:
-                            print(f"重新应用有色气泡失败: {e}")
-                    else:
-                        print(f"错误: 未找到 lang 下的 {get_builtin_dir_name()} 文件夹")
-            else:
-                print(f"没有新解压的汉化包 ({src_lang}), 跳过合并 (本地已是最新版本)")
-
-            if not is_ourplay and not os.path.exists('assets/Font/Context/ChineseFont.ttf'):
-                if os.path.isdir('lang/Font') and os.listdir('lang/Font'):
-                    print("正在更新字体资源...")
-                    shutil.copytree('lang/Font', 'assets/Font', dirs_exist_ok=True)
-                    shutil.rmtree('lang/Font', ignore_errors=True)
-                else:
-                    print("未找到字体资源 (lang/Font 或 assets/Font), 跳过字体文件更新策略。")
-
-            if os.path.exists(os.path.join(download_path, 'LimbusCompany_Data')):
-                print("正在清理下载缓存...")
-                try:
-                    shutil.rmtree(os.path.join(download_path, 'LimbusCompany_Data'), ignore_errors=True)
-                except Exception as e:
-                    print(f"清理中间产物 {download_path}/LimbusCompany_Data 时出错: {e}")
-                    traceback.print_exc()
-                if os.path.exists(os.path.join(download_path, 'LimbusCompany_Data')):
-                    print(f"警告: {download_path}/LimbusCompany_Data 清理不完整, 建议关闭游戏后手动删除")
+                    src_lang = os.path.join(download_path, 'LimbusCompany_Data', 'Lang', get_builtin_dir_name())
+                    if os.path.isdir(src_lang):
+                        from functions.base.common.deploy import replace_tree
+                        replace_tree(src_lang, lang_path)
+                    elif not os.path.isdir(lang_path):
+                        raise RuntimeError("未找到汉化文件，请重新检查汉化下载源。")
+                    fonts = os.path.join(download_path, 'Font')
+                    if os.path.isdir(fonts) and not os.path.exists('assets/Font/Context/ChineseFont.ttf'):
+                        shutil.copytree(fonts, 'assets/Font', dirs_exist_ok=True)
 
             print("汉化下载及处理全部完成！")
 
         _push_step('resource')
 
-        sleep(1.5)
-
+        if is_cancel_requested():
+            raise _PipelineAborted()
         gui_res = DownloadGUI(main_root, 'resources/', False, download_func=download_and_extract_gui)
-        dt = Thread(target=check_resource_update, args=(gui_res,)).start()
-
-        while gui_res.is_downloading:
+        worker = Thread(target=check_resource_update, args=(gui_res,), name="faust-resources")
+        worker.start()
+        while worker.is_alive():
             if is_cancel_requested():
-                try:
-                    gui_res.is_downloading = False
-                except Exception:
-                    pass
-                raise _PipelineAborted()
-            sleep(1)
-        
-        del dt
-
+                gui_res.is_downloading = False
+            worker.join(0.08)
         gui_res.root.destroy()
+        if is_cancel_requested():
+            raise _PipelineAborted()
 
         try:
             if os.path.isdir(lang_path):
@@ -1370,10 +1326,7 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
             if is_cancel_requested():
                 raise _PipelineAborted()
 
-        _push_step('launch')
-
         if not need_run_game:
-            downloading = False
             try:
                 from functions.web_update import zeroasso_download as _zd
                 _push = getattr(_zd, '_web_progress', None)
@@ -1381,8 +1334,10 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
                     _push('pipeline_done', {})
             except Exception:
                 pass
-            return
-        
+            return True
+
+        _push_step('launch')
+
         def _launch_progress(text, icon=None):
             """内部启动进度。"""
             try:
@@ -1407,17 +1362,19 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
             launcher = GameLauncher()
         if is_cancel_requested():
             raise _PipelineAborted()
-        launcher.launch()
+        if launcher.launch() is False:
+            raise RuntimeError("未能启动游戏，请检查 Steam 和游戏路径。")
+        return True
         
     except _PipelineAborted:
         print("[Startup] 已被用户中止")
         aborted = True
-        return
+        return False
     except Exception as e:
         print(f"下载过程中出错: {e}")
         traceback.print_exception(*sys.exc_info())
         error_text = str(e) or e.__class__.__name__
-        return
+        return False
     finally:
         downloading = False
         if aborted:
@@ -1437,3 +1394,4 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
             except Exception:
                 pass
         clear_cancel()
+        _pipeline_lock.release()

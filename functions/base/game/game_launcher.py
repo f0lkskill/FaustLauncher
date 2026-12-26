@@ -143,10 +143,13 @@ class GameLauncher:
             ("启动游戏进程",      "LaunchGame",      "🚀", self._launch_game_process),
         ]
 
+        launched = False
         for name, label, icon, step in steps:
             self._progress(f"正在{name}...", icon)
             try:
-                step()
+                result = step()
+                if label == "LaunchGame":
+                    launched = result is not False
             except Exception as e:
                 print(f"[{label}] 失败: {e}")
                 traceback.print_exc()
@@ -157,6 +160,7 @@ class GameLauncher:
                         pass
 
         print("启动游戏流水线作业结束。")
+        return launched
 
     def _prepare_translation(self):
         """内部准备翻译。"""
@@ -170,14 +174,11 @@ class GameLauncher:
         if not os.path.isdir(self._lang_dir):
             print(f"[Locale] 汉化包目录不存在: {self._lang_dir}, 跳过汉化文件复制")
             return
-        if os.path.exists(target):
-            if os.path.isdir(target):
-                shutil.rmtree(target, ignore_errors=True)
-            else:
-                print(f"[Debug] _prepare_translation: 目标路径不是目录，正在删除文件")
-                os.remove(target)
-        print(f"[Debug] _prepare_translation: 开始 copytree {self._lang_dir!r} -> {target!r}")
-        shutil.copytree(self._lang_dir, target, dirs_exist_ok=True)
+        from functions.base.common.deploy import replace_tree
+        lang_root = os.path.abspath(os.path.join(self._game_path, "LimbusCompany_Data", "Lang"))
+        if os.path.dirname(os.path.abspath(target)) != lang_root:
+            raise ValueError("汉化目录无效。")
+        replace_tree(self._lang_dir, target)
 
     @staticmethod
     def _list_changes_files(dir_path, primary_last=False):
@@ -801,8 +802,10 @@ class GameLauncher:
     def _launch_game_process(self):
         """内部启动游戏进程。"""
         from functions.base.game.load_mod import launch_game_process
-        launch_game_process()
+        if launch_game_process() is False:
+            return False
         self._start_achievement_hook()
+        return True
 
     def _start_achievement_hook(self):
         """内部启动成就钩子。"""

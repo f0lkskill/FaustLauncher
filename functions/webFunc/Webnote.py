@@ -311,7 +311,7 @@ def resolve_via_doh(host):
     for endpoint in DOH_ENDPOINTS:
         try:
             r = requests.get(endpoint, params={"name": host, "type": "A"},
-                             headers=_DOH_HEADERS, verify=False, timeout=DOH_TIMEOUT)
+                             headers=_DOH_HEADERS, timeout=DOH_TIMEOUT)
             data = r.json()
             ips = []
             for ans in (data.get("Answer") or []):
@@ -339,7 +339,8 @@ def _fetch_by_ip(url, host, ips, timeout):
         pool = None
         try:
             pool = urllib3.HTTPSConnectionPool(
-                ip, port=port, server_hostname=host, cert_reqs=ssl.CERT_NONE,
+                ip, port=port, server_hostname=host, assert_hostname=host,
+                cert_reqs=ssl.CERT_REQUIRED, ca_certs=requests.certs.where(),
                 timeout=urllib3.Timeout(connect=timeout[0], read=timeout[1]), retries=False)
             resp = pool.urlopen("GET", path, headers=dict(_HEADERS, **{"Host": host}),
                                 preload_content=True, redirect=False)
@@ -404,7 +405,7 @@ def _fetch_note(keys, verbose=True):
                 try:
                     with (_prefer_ipv4() if use_ipv4 else nullcontext()):
                         r = requests.get(
-                            url, headers=_HEADERS, verify=False,
+                            url, headers=_HEADERS,
                             timeout=(min(conn_to, remain), min(READ_TIMEOUT, remain)),
                         )
                     cost = time.time() - t0
