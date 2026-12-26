@@ -755,6 +755,24 @@ class Protocol(Isolated):
         self.assertIn("game", response["data"])
         self.assertNotIn("device_token", stdout)
 
+    def test_legacy_log_and_protocol_use_utf8_on_non_utf8_console(self):
+        result = subprocess.run(
+            [
+                sys.executable,
+                "-u",
+                "-c",
+                "from functions.launcher.__main__ import main; main(); print('中文 🎮')",
+            ],
+            cwd=ROOT,
+            env=dict(os.environ, PYTHONIOENCODING="gbk", APPDATA=str(self.root)),
+            input=b'{"v":1,"id":2,"action":"snapshot"}\n',
+            timeout=12,
+            capture_output=True,
+            check=True,
+        )
+        self.assertEqual(json.loads(result.stdout.decode("utf8"))["id"], 2)
+        self.assertIn("中文 🎮", result.stderr.decode("utf8"))
+
     def test_invalid_input_and_bounded_frames(self):
         output = StringIO()
         server = Server(output, self.root)

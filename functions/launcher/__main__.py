@@ -150,6 +150,9 @@ def main():
     # cannot accidentally inject unframed text into the protocol stream.
     output = os.fdopen(os.dup(sys.stdout.fileno()), "w", encoding="utf-8", newline="\n")
     os.dup2(sys.stderr.fileno(), sys.stdout.fileno())
+    # Frozen Windows builds can use the local code page for redirected logs.
+    # Use one encoding for both pipes, including messages from legacy modules.
+    sys.stderr.reconfigure(encoding="utf-8", errors="backslashreplace")
     sys.stdout = sys.stderr
     sys.stdin.reconfigure(encoding="utf-8")
     with output:
