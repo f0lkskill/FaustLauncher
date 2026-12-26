@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import errno
 import json
 import os
 import sys
@@ -23,6 +24,7 @@ class Server:
         self._write_lock = Lock()
         self._state_lock = Lock()
         self.output = output
+        self.disconnected = False
         self.current = None
         self.worker = None
         self.service = Service(root, self.event)
@@ -35,8 +37,23 @@ class Server:
             {"v": VERSION, **message}, ensure_ascii=False, allow_nan=False, separators=(",", ":")
         )
         with self._write_lock:
-            self.output.write(line + "\n")
-            self.output.flush()
+            if self.disconnected:
+                return
+            try:
+                self.output.write(line + "\n")
+                self.output.flush()
+            except OSError as exc:
+                # Windows can return EINVAL when a pipe reader exits during a large write.
+                if exc.errno not in {errno.EPIPE, errno.EINVAL} and getattr(exc, "winerror", 0) not in {
+                    109,
+                    232,
+                }:
+                    raise
+                self.disconnected = True
+                try:
+                    self.output.close()
+                except OSError:
+                    pass
 
     def event(self, event, data):
         with self._state_lock:

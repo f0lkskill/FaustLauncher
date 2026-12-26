@@ -941,6 +941,23 @@ class Protocol(Isolated):
         self.assertTrue(runtime._download_done.is_set())
         self.assertEqual(runtime._result, "failed")
 
+    def test_reader_closing_during_a_large_response_is_a_clean_shutdown(self):
+        import errno
+        from unittest.mock import Mock
+
+        sink = Mock()
+        sink.write.side_effect = OSError(errno.EINVAL, "closed reader")
+        server = Server(sink, self.root)
+        server.send(id=1, data="data" * 20000)
+        server.send(id=2, event="icon", data={})
+        self.assertTrue(server.disconnected)
+        sink.write.assert_called_once()
+        sink.close.assert_called_once()
+        other = Mock()
+        other.write.side_effect = OSError(errno.ENOSPC, "disk full")
+        with self.assertRaises(OSError):
+            Server(other, self.root).send(id=1, data={})
+
     def test_unknown_command(self):
         with self.assertRaises(ValueError):
             self.api.dispatch("not_a_command", {})
