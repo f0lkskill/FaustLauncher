@@ -12,6 +12,7 @@ import codecs
 import json
 import os
 import threading
+import tempfile
 
 __all__ = [
     "read_text", "read_json", "read_json_meta", "try_read_json",
@@ -149,21 +150,21 @@ def write_text(path, text, meta=None, fsync=False):
         codec, bom = "utf-8", b""
         payload = text.encode(codec)
 
-    tmp = path + ".tmp"
+    # 同一文件并发写入时不能共用 .tmp，也不能在替换失败后截断原文件。
+    directory = os.path.dirname(os.path.abspath(path))
+    fd, tmp = tempfile.mkstemp(prefix=".faust-", suffix=".tmp", dir=directory)
     try:
-        with open(tmp, "wb") as f:
+        with os.fdopen(fd, "wb") as f:
             f.write(payload)
             if fsync:
                 f.flush()
                 os.fsync(f.fileno())
         os.replace(tmp, path)
-    except OSError:
+    finally:
         try:
             os.remove(tmp)
-        except OSError:
+        except FileNotFoundError:
             pass
-        with open(path, "wb") as f:
-            f.write(payload)
 
     _remember(path, {"encoding": codec, "bom": bom,
                      "newline": meta.get("newline", ""), "compact": meta.get("compact", False)})

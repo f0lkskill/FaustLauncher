@@ -1,112 +1,95 @@
-"""web_update 子模块：<update_resource>（具体职责见函数文档）。"""
+"""Incremental optional resources. Importing this module must not access the network or disk."""
 
-from functions.webFunc import Note
+from __future__ import annotations
+
+import json
+from pathlib import Path
+from tempfile import TemporaryDirectory
+
+from functions.base.common.deploy import replace_tree
+from functions.base.common.json_io import try_read_json, write_json
 from functions.base.config.web_config import get_webnote
-from functions.web_update.zeroasso_download import download_and_extract_gui, DownloadGUI
-from json import loads,dumps
-from threading import Thread
 
-note = Note("res_info", get_webnote('res_info')[0])
-note.fetch_note_info()
 
-note_content = note.note_content
-data:dict = loads(note_content) if note_content.strip() else {}
+def _catalog():
+    address, _ = get_webnote("res_info")
+    if not address:
+        return {}
+    from functions.webFunc import Note
 
-download_gui:DownloadGUI = None # type: ignore
+    note = Note("res_info", address)
+    note.fetch_note_info()
+    data = json.loads(note.note_content or "{}")
+    if not isinstance(data, dict):
+        raise ValueError("资源清单格式错误。")
+    return data
 
-try:
-    import os
-    if not os.path.exists("resources/resource_info.json"):
-        with open("resources/resource_info.json",'w',encoding='utf-8') as f:
-            f.write(dumps({}, ensure_ascii=False, indent=4))
-except:pass
 
-local_data_str = open("resources/resource_info.json",'r',encoding='utf-8').read()
-if local_data_str.strip() == "":
-    local_data:dict = {}
-else:
-    local_data:dict = loads(local_data_str)
+def _safe_resource(name):
+    return (
+        isinstance(name, str)
+        and name not in ("", ".", "..", "resource_info.json")
+        and name == name.rstrip(". ")
+        and not any(c in name for c in "\0:/\\")
+    )
 
-def _is_empty_dir(path):
-    """内部判断empty目录。"""
-    import os
+
+def update_resource(dow_root, download_files, res, auto_close=True):
+    """Download into a fresh staging directory. A failed attempt leaves the installed copy alone."""
+    from functions.web_update.zeroasso_download import download_and_extract_gui
+
+    if not _safe_resource(res):
+        raise ValueError("无效的资源名称。")
+    root = Path("resources")
+    root.mkdir(exist_ok=True)
     try:
-        return os.path.isdir(path) and not any(os.scandir(path))
-    except Exception:
+        for _ in range(3):
+            if not dow_root.is_downloading:
+                return False
+            with TemporaryDirectory(prefix=".download-", dir=root) as tmp:
+                ok = download_and_extract_gui(dow_root, tmp, download_files, False)
+                if ok and dow_root.is_downloading and any(Path(tmp).iterdir()):
+                    replace_tree(tmp, root / res)
+                    return True
         return False
+    finally:
+        if auto_close:
+            dow_root.is_downloading = False
 
-def update_resource(dow_root:DownloadGUI, download_files:list, res:str, auto_close:bool = True):
-    """更新resource。"""
-    global download_gui
-    
-    import shutil,os
-    from time import sleep
-    os.makedirs(f"resources/{res}", exist_ok=True)
-    success = False
-    for attempt in range(1, 4):
-        try:
-            shutil.rmtree(f"resources/{res}")
-        except:pass
-        os.makedirs(f"resources/{res}", exist_ok=True)
-        download_gui = dow_root
-        download_thread = Thread(target=download_and_extract_gui, args=(download_gui,f"resources/{res}", download_files, False))
-        download_thread.start()
-        while download_thread.is_alive():
-            sleep(1)
-        if not _is_empty_dir(f"resources/{res}"):
-            success = True
-            break
-        print(f"云端资源 {res} 下载后为空文件夹 (第 {attempt} 次), 重新尝试...")
-    if success:
-        local_data[res]['version_info'] = data[res]['version_info']
-    else:
-        print(f"云端资源 {res} 多次下载后仍为空文件夹, 保持旧版本, 下次启动将再次检查")
-    if auto_close:
-        download_gui.is_downloading = False
 
 def check_resource_update(dow_root):
-    """检查resource更新。"""
-    global download_gui
-    
-    thread_count = 0
-    download_files = []
-    up_list = []
-
-    for res in data:
-        if local_data.get(res) is None:
-            local_data[res] = data[res].copy()
-            local_data[res]['version_info'] = "None"
-            del local_data[res]['url']
-
-    for res in data:
-        up_list.append(res)
-        
-    for res in up_list:
-        if data[res]['version_info'] != local_data[res]['version_info']:
-            print(f"需要更新云端资源 {res}，url: {data[res]['url']}")
-            download_files = [{
-                "url": data[res]['url'],
-                "name": local_data[res]['name'],
-                "temp_filename": f"{res}.zip"
-            }]
-            thread_count += 1
-            auto_close = res == up_list[-1]
-            update_resource(dow_root, download_files, res, auto_close)
-        else:
-            print(f"资源 {res} 已为最新，无需更新。")
-    
-    if download_gui is not None:
-        download_gui.is_downloading = False
-
-    with open("resources/resource_info.json",'w',encoding='utf-8') as f:
-        f.write(dumps(local_data, ensure_ascii=False, indent=4))
-
-    if thread_count == 0:
-        print("所有资源均已最新。无需更新。")
+    """Commit versions only after a successful install. Optional resources never block offline play."""
+    try:
+        data = _catalog()
+        if not data:
+            return
+        manifest = Path("resources/resource_info.json")
+        local = try_read_json(manifest, {})
+        if not isinstance(local, dict):
+            local = {}
+        for name, info in data.items():
+            if not dow_root.is_downloading:
+                break
+            if not _safe_resource(name) or not isinstance(info, dict):
+                continue
+            if not info.get("url") or "version_info" not in info:
+                continue
+            installed = local.get(name)
+            folder = manifest.parent / name
+            if (
+                isinstance(installed, dict)
+                and installed.get("version_info") == info["version_info"]
+                and folder.is_dir()
+                and any(folder.iterdir())
+            ):
+                continue
+            spec = [
+                {"url": info["url"], "name": info.get("name", name), "temp_filename": f"{name}.zip"}
+            ]
+            if update_resource(dow_root, spec, name, auto_close=False):
+                local[name] = {k: v for k, v in info.items() if k != "url"}
+                write_json(manifest, local, fsync=True)
+    except Exception as exc:
+        print(f"[Resource] 资源更新失败，保留本地版本。{exc}")
+    finally:
         dow_root.is_downloading = False
-
-if __name__ == "__main__":
-    import tkinter
-    root = tkinter.Tk()
-    check_resource_update(root)
-    root.mainloop()

@@ -54,6 +54,7 @@ class DownloadGUI:
         self.config_path = config_path
         self.is_downloading = True
         self.download_success = None
+        self.finished = threading.Event()
         self._bg_photo = None
 
         self.current_file_var = tk.StringVar(value="初始化下载组件...")
@@ -283,6 +284,7 @@ class DownloadGUI:
     def start_download(self, download_func=None):
         """启动下载。"""
         self.is_downloading = True
+        self.finished.clear()
         thread = threading.Thread(target=self.run_download, args=(download_func,))
         thread.daemon = True
         thread.start()
@@ -303,4 +305,5 @@ class DownloadGUI:
             self.current_file_var.set(f"下载过程中出现错误: {e}")
         finally:
             self.is_downloading = False
+            self.finished.set()
             self.root.after(1000, self.root.destroy)

@@ -89,6 +89,8 @@ class HeadlessDownloadGUI:
         """
         self.config_path = config_path
         self.is_downloading = True
+        self.finished = threading.Event()
+        self.download_success = False
         self.task = task
         self.download_task = download_task
         self._push_progress = None
@@ -133,23 +135,22 @@ class HeadlessDownloadGUI:
             download_func (_type_, optional): _下载回调方法_. Defaults to None.
         """
         self.is_downloading = True
+        self.download_success = False
+        self.finished.clear()
         threading.Thread(target=self.run_download, args=(download_func,),
                          daemon=True).start()
 
     def run_download(self, download_func=None):
         """执行下载。"""
         try:
-            success = download_func(self, self.config_path)  # type: ignore
-            if success:
-                self.root.after(500, self.root.destroy)
-            else:
-                self.current_file_var.set("下载失败, 请检查错误信息")
-                self.root.after(1000, self.root.destroy)
+            self.download_success = bool(download_func(self, self.config_path))
+            if not self.download_success:
+                self.current_file_var.set("下载失败，请检查错误信息")
         except Exception as e:
             self.current_file_var.set(f"下载过程中出现错误: {e}")
         finally:
-            self.is_downloading = False
-            self.root.after(500, self.root.destroy)
+            self.root.destroy()
+            self.finished.set()
             if self._on_done:
                 try:
                     self._on_done()

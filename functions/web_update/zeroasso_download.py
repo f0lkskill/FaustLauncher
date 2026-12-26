@@ -17,11 +17,12 @@ if getattr(sys, 'frozen', False):
     _PROJECT_ROOT = os.path.dirname(os.path.abspath(sys.executable))
 else:
     _PROJECT_ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
-import json
 import time
 import threading
 import requests
 import subprocess
+from pathlib import Path
+from tempfile import TemporaryDirectory
 from functions.pages.download.download_gui import DownloadGUI
 from functions.web_update.github_utils import GitHubReleaseFetcher
 from functions.web_update.download_utils import check_need_up_translate
@@ -30,31 +31,29 @@ from functions.base.config.settings_manager import get_settings_manager
 from functions.base.config.web_config import get_webnote
 
 SEVEN_ZIP_PATH = r"resources\7-zip\7z.exe"
-settings_manager = get_settings_manager()
 
 def get_github_release_url() -> tuple[str, str] | None:
-    """从 GitHub Releases 找最新的汉化包下载地址（走 gh-proxy）。"""
+    """从 GitHub Releases 查找最新的官方汉化包。"""
     try:
         fetcher = GitHubReleaseFetcher(
             repo_owner="LocalizeLimbusCompany",
             repo_name="LocalizeLimbusCompany",
-            use_proxy=True,
-            proxy_url="https://gh-proxy.org/"
+            use_proxy=False
         )
         
         latest_release = fetcher.get_latest_release()
         if not latest_release:
-            return None, None # type: ignore
+            return None
             
         windows_assets = latest_release.get_assets_by_extension(".7z")
         for asset in windows_assets:
             if "LimbusLocalize" in asset.name:
                 return asset.download_url, latest_release.name
                 
-        return None, None # type: ignore
+        return None
     except Exception as e:
         print(f"获取GitHub Release失败: {e}")
-        return None, None # type: ignore
+        return None
 
 def _invalidate_direct_link(source_url):
     """原始链接对应的直链失效时，清掉缓存迫使下一轮重新解析。"""
@@ -222,41 +221,38 @@ def download_file(url, local_filename):
         return False
 
 def extract_with_7zip(archive_path, extract_path):
-    """用随包附带的 7z.exe 把压缩包解到目标目录，成功返回 True。"""
-    try:
-        if not os.path.exists(SEVEN_ZIP_PATH):
-            print(f"错误: 7-Zip可执行文件不存在: {SEVEN_ZIP_PATH}")
-            return False
-        
-        print(f"使用本地7-Zip解压: {SEVEN_ZIP_PATH}")
-        
-        os.makedirs(extract_path, exist_ok=True)
-        
-        file_size = os.path.getsize(archive_path)
-        if file_size < 1000:
-            print(f"警告: 压缩文件可能不完整，大小: {file_size} bytes")
-            return False
-        
-        result = subprocess.run([
-            SEVEN_ZIP_PATH, 
-            'x',
-            archive_path,
-            f'-o{extract_path}',
-            '-y',
-            '-r'
-        ], capture_output=True, text=True, errors='replace', creationflags=subprocess.CREATE_NO_WINDOW)
-        
-        if result.returncode == 0:
-            print("7-Zip解压成功!")
-            return True
-        else:
-            print(f"7-Zip解压失败，返回码: {result.returncode}")
-            print(f"错误输出: {result.stderr}")
-            return False
-            
-    except Exception as e:
-        print(f"7-Zip解压失败: {e}")
+    """Prefer the original 7-Zip installation, then Windows' built-in archive reader."""
+    archive = Path(archive_path).resolve()
+    folder = Path(extract_path).resolve()
+    if not archive.is_file():
         return False
+    candidates = [Path(SEVEN_ZIP_PATH)]
+    if os.name == "nt":
+        candidates.extend(Path(os.environ[key]) / "7-Zip" / "7z.exe"
+                          for key in ("ProgramFiles", "ProgramFiles(x86)") if key in os.environ)
+    seven = next((exe for exe in candidates if exe.is_file()), None)
+    if seven is not None:
+        command = [str(seven.resolve()), "x", str(archive), f"-o{folder}", "-y", "-r"]
+    elif os.name == "nt" and "SystemRoot" in os.environ:
+        tar = Path(os.environ["SystemRoot"]) / "System32" / "tar.exe"
+        if not tar.is_file():
+            return False
+        command = [str(tar), "-xf", str(archive), "-C", str(folder)]
+    else:
+        return False
+    try:
+        folder.mkdir(parents=True, exist_ok=True)
+        result = subprocess.run(command, stdin=subprocess.DEVNULL, stdout=subprocess.DEVNULL,
+                                stderr=subprocess.PIPE, text=True, errors="replace", check=False,
+                                creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0))
+        if result.returncode:
+            print(f"解压失败 ({result.returncode}) {result.stderr[:400]}")
+            return False
+        return True
+    except OSError as exc:
+        print(f"无法解压文件 {exc}")
+        return False
+
 
 def extract_with_zipfile_backup(archive_path, extract_path):
     """extractwithzipfilebackup相关处理。"""
@@ -441,26 +437,11 @@ def download_file_with_gui(url, local_filename, gui, file_name):
             return False
 
         downloaded_size = state["done"] or os.path.getsize(local_filename)
-        final_animation_start = time.time()
-        while state["animated"] < 99.9:
-            now = time.time()
-            animation_elapsed = now - final_animation_start
-
-            if state["animated"] < state["target"]:
-                state["animated"] += (state["target"] - state["animated"]) * animation_speed * 2
-            else:
-                state["animated"] += (100 - state["animated"]) * animation_speed * 1.5
-
-            if state["animated"] > 99.9:
-                state["animated"] = 100
-
-            gui.update_progress(state["animated"], downloaded_size, total_size, 0)
-            time.sleep(0.01)
-
-            if animation_elapsed > 2.0:
-                state["animated"] = 100
-                break
-
+        if not gui.is_downloading:
+            return False
+        # Progress animation belongs to the UI. A completed transfer must not
+        # keep its worker asleep, especially when processing several resources.
+        gui.update_progress(100, downloaded_size, total_size, 0)
         return True
 
     except requests.exceptions.RequestException as e:
@@ -472,8 +453,10 @@ def download_file_with_gui(url, local_filename, gui, file_name):
 
 def _fetch_download_path(note_name: str, pwd: str, get_path) -> tuple[str, str] | None:
     """内部拉取下载路径。"""
-    from webFunc import Note
+    from functions.webFunc import Note
     from json import loads
+    if not note_name:
+        return None
     note = Note("translation", note_name, pwd)
     note.fetch_note_info()
 
@@ -550,73 +533,64 @@ def _find_refer_root() -> str:
             return p
     return ""
 
+def _zero_release(gui):
+    """Use the same four source indices as config/settings.json for both clients."""
+    way = get_settings_manager().get_setting("translate_download_way")
+    if way == 3:
+        for attempt in range(3):
+            if not gui.is_downloading:
+                return None
+            release = get_github_release_url()
+            if release and release[0]:
+                return release
+            if attempt < 2:
+                gui.current_file_var.set("获取 GitHub 版本失败，正在重试…")
+                time.sleep(0.35 * (attempt + 1))
+        return None
+    fetch = {0: get_download_path_ByLanzouyun, 1: get_download_path_ByGhProxy,
+             2: get_download_path_ByNote}.get(way)
+    if not fetch:
+        raise ValueError("请重新选择汉化下载源。")
+    return fetch()
+
+
+def _transfer(gui, url, path, label):
+    return bool(gui.is_downloading and url
+                and download_file_with_gui(url, str(path), gui, label)
+                and gui.is_downloading and verify_download(str(path)))
+
+
 def _ensure_refer_root(gui) -> str:
-    """内部确保refer根。"""
+    """Keep the previous reference intact until a complete replacement exists."""
+    from functions.base.common.deploy import replace_tree
     refer = _find_refer_root()
     if refer:
         return refer
-
-    gui.current_file_var.set("未找到参考汉化包, 自动下载零协会汉化包作为文件映射参考...")
-    print("[OurPlay] 未找到参考包, 自动下载零协会汉化包作为文件映射参考...")
-    temp_file = ""
-    try:
-        download_url = ""
-        download_way = settings_manager.get_setting('translate_download_way')
-        try:
-            if download_way == 2:
-                download_url, _name = get_github_release_url() # type: ignore
-            elif download_way == 1:
-                result = get_download_path_ByGhProxy()
-                if result:
-                    download_url, _v = result
-            elif download_way == 0:
-                result = get_download_path_ByLanzouyun()
-                if result:
-                    download_url, _v = result
-        except Exception as e:
-            print(f"获取零协会下载地址失败: {e}")
-        if not download_url:
-            gui.current_file_var.set("自动获取参考包失败: 无法获取零协会下载地址")
-            return ""
-
-        temp_file = os.path.join('lang', 'LimbusLocalize_latest.7z')
-        os.makedirs('lang', exist_ok=True)
-        if not download_file_with_gui(download_url, temp_file, gui, '零协会汉化包(参考)'):
-            return ""
-        if not verify_download(temp_file):
-            return ""
-        if not extract_7z_file(temp_file, 'lang'):
-            return ""
-
-        src = os.path.join('lang', 'LimbusCompany_Data', 'Lang', 'LLC_zh-CN')
-        target = os.path.abspath(os.path.join('lang', 'LLC_zh-CN'))
-        if not os.path.isdir(src):
-            gui.current_file_var.set("自动获取参考包失败: 解压产物结构异常")
-            return ""
-        from functions.base.game.game_launcher import safe_merge_dirs
-        if os.path.isdir(target):
-            import shutil as _sh
-            _sh.rmtree(target, ignore_errors=True)
-        safe_merge_dirs(src, target)
-        leftover = os.path.join('lang', 'LimbusCompany_Data')
-        if os.path.exists(leftover):
-            import shutil as _sh2
-            _sh2.rmtree(leftover, ignore_errors=True)
-        print(f"[OurPlay] 参考包就绪: {target}")
-        return target
-    except Exception as e:
-        print(f"自动获取参考包失败: {e}")
+    gui.current_file_var.set("正在获取零协会参考包…")
+    release = _zero_release(gui)
+    if not release:
         return ""
-    finally:
-        if temp_file and os.path.exists(temp_file):
-            cleanup_temp_files(temp_file)
+    root = Path("lang").absolute()
+    root.mkdir(exist_ok=True)
+    with TemporaryDirectory(prefix=".reference-", dir=root) as work:
+        archive = Path(work) / "reference.7z"
+        if not _transfer(gui, release[0], archive, "零协会参考包"):
+            return ""
+        if not extract_7z_file(str(archive), work) or not gui.is_downloading:
+            return ""
+        source = Path(work) / "LimbusCompany_Data" / "Lang" / "LLC_zh-CN"
+        if not source.is_dir():
+            return ""
+        replace_tree(source, root / "LLC_zh-CN")
+    return str(root / "LLC_zh-CN")
+
 
 def _install_ourplay(gui, temp_file, game_path, version, is_god):
     """内部安装ourplay。"""
     import json
     from functions.web_update.ourplay_download import prepare_ourplay_dir
     from functions.web_update.translation_source import get_builtin_translation_dir
-    from functions.base.game.game_launcher import safe_merge_dirs
+    from functions.base.common.deploy import replace_tree
     import shutil as _shutil
 
     gui.current_file_var.set("正在处理汉化包结构...")
@@ -635,12 +609,8 @@ def _install_ourplay(gui, temp_file, game_path, version, is_god):
         print(f"_install_ourplay: 汉化包处理失败: {e}")
         return False
 
-    try:
-        target = get_builtin_translation_dir()
-        if os.path.exists(target):
-            _shutil.rmtree(target, ignore_errors=True)
-        os.makedirs(target, exist_ok=True)
-        safe_merge_dirs(ourplay_root, target)
+    def prepare(target):
+        # Finish the downloaded tree before replacing a usable installation.
         removed_fonts = 0
         for font_dir in ("Font", "Font/Context", "Font/Title"):
             font_path = os.path.join(target, font_dir)
@@ -654,231 +624,106 @@ def _install_ourplay(gui, temp_file, game_path, version, is_god):
                             pass
         if removed_fonts:
             print(f"[OurPlay] 已移除汉化包中混入的字体文件: {removed_fonts} 个")
-        try:
-            info_dir = os.path.join(target, 'info')
-            os.makedirs(info_dir, exist_ok=True)
-            with open(os.path.join(info_dir, 'version.json'), 'w', encoding='utf-8') as f:
-                json.dump({"version": str(version),
-                           "platform": "ourplay_god" if is_god else "ourplay_normal"},
-                          f, ensure_ascii=False, indent=2)
-        except Exception as e:
-            print(f"写入版本信息失败: {e}")
-            gui.current_file_var.set("汉化包已安装但版本信息写入失败, 下次将重新下载")
+        info_dir = os.path.join(target, 'info')
+        os.makedirs(info_dir, exist_ok=True)
+        with open(os.path.join(info_dir, 'version.json'), 'w', encoding='utf-8') as f:
+            json.dump({"version": str(version),
+                       "platform": "ourplay_god" if is_god else "ourplay_normal"},
+                      f, ensure_ascii=False, indent=2)
+
+    try:
+        if not gui.is_downloading:
             return False
+        replace_tree(ourplay_root, get_builtin_translation_dir(), prepare=prepare)
         return True
+    except (OSError, ValueError) as exc:
+        gui.current_file_var.set(f"汉化包安装失败，已保留原版本。{exc}")
+        return False
     finally:
         if temp_extract:
             _shutil.rmtree(temp_extract, ignore_errors=True)
 
-def download_and_extract_gui(gui:DownloadGUI, config_path: str = "", download_files = None, auto_close:bool = True) -> bool:
-    """下载andextract界面相关处理。"""
+def _translation(gui, folder, work):
     from functions.web_update.translation_source import (
-        get_translate_source, is_ourplay_source, is_god_source,
-        check_need_up_translate as need_up,
+        is_ourplay_source, is_god_source, get_builtin_dir_name,
     )
-    game_path = config_path
-    
-    if not game_path:
-        gui.current_file_var.set("错误: 未配置游戏路径")
-        return False
-    
-    if not os.path.exists(game_path):
-        gui.current_file_var.set(f"错误: 路径不存在: {game_path}")
-        return False
-
-    source = get_translate_source()
-    is_ourplay = is_ourplay_source()
-    is_god = is_god_source()
-
-    gui.current_file_var.set("正在链接浮务器...")
-    download_url = ""
-    timeout_counter = 0
-    need_update_translate = True
-    is_custom = False
-
-    if download_files:
-        is_custom = True
-    elif is_ourplay:
-        download_files = [
-            {
-                'name': 'OurPlay 汉化包',
-                'url': '',
-                'temp_filename': 'ourplay_translation.zip'
-            },
-            {
-                'name': 'TTF 字体文件',
-                'url': 'https://lz.qaiu.top/parser?url=https://folkskill.lanzouc.com/irAGt3iha71c',
-                'temp_filename': 'LLCCN-Font.7z'
-            }
-        ]
+    ourplay, god = is_ourplay_source(), is_god_source()
+    label = "OurPlay 汉化包" if ourplay else "零协会汉化包"
+    gui.current_file_var.set(f"正在检查{label}…")
+    if ourplay:
+        from functions.web_update.ourplay_download import get_ourplay_download_info
+        info = get_ourplay_download_info(official=not god)
+        release = (info[0], info[3]) if info else None
     else:
-        download_files = [
-            {
-                'name': '零协会汉化包',
-                'url': '',
-                'temp_filename': 'LimbusLocalize_latest.7z'
-            },
-            {
-                'name': 'TTF 字体文件',
-                'url': 'https://lz.qaiu.top/parser?url=https://folkskill.lanzouc.com/irAGt3iha71c',
-                'temp_filename': 'LLCCN-Font.7z'
-            }
-        ]
-    
-    temp_dir = 'lang/'
-    os.makedirs(temp_dir, exist_ok=True)
-    
-    success_count = 0
-    download_way = settings_manager.get_setting('translate_download_way')
-    
-    for file_info in download_files:
-        if not gui.is_downloading:
-            break
-
-        if os.path.exists("assets/Font/Context/ChineseFont.ttf") and \
-           file_info['name'] == 'TTF 字体文件':
-            print("字体文件已存在, 无需下载.")
-            success_count += 1
-            continue
-
-        if is_ourplay:
-            if file_info['name'] == 'OurPlay 汉化包':
-                try:
-                    from functions.web_update.ourplay_download import get_ourplay_download_info
-                    gui.current_file_var.set("正在获取 OurPlay 汉化包下载信息...")
-                    info = get_ourplay_download_info(official=not is_god)
-                    if not info:
-                        gui.current_file_var.set("获取 OurPlay 下载信息失败")
-                        return False
-                    download_url, md5, size, version = info
-                    file_info['url'] = download_url
-                    print(f"获取到 OurPlay 下载链接, 版本号: {version}")
-                    if not need_up(version):
-                        print("当前已是最新汉化版本，无需更新。")
-                        need_update_translate = False
-                    else:
-                        print("检测到新版本，准备更新...")
-                except Exception as e:
-                    print(f"获取 OurPlay 下载信息失败: {e}")
-                    gui.current_file_var.set(f"获取 OurPlay 下载信息失败: {e}")
-                    return False
-
-            if not need_update_translate and file_info['name'] == 'OurPlay 汉化包':
-                success_count += 1
-                continue
-
-            temp_file = os.path.join(temp_dir, file_info['temp_filename'])
-            try:
-                if not download_file_with_gui(file_info['url'], temp_file, gui, file_info['name']):
-                    continue
-                if not verify_download(temp_file):
-                    continue
-                if file_info['name'] == 'OurPlay 汉化包':
-                    if _install_ourplay(gui, temp_file, game_path, version, is_god):
-                        success_count += 1
-                elif file_info['name'] == 'TTF 字体文件':
-                    if not _install_fonts(temp_file):
-                        continue
-                    success_count += 1
-                else:
-                    if not extract_7z_file(temp_file, game_path):
-                        continue
-                    success_count += 1
-            except Exception as e:
-                print(e)
-            finally:
-                cleanup_temp_files(temp_file)
-        else:
-            if file_info['name'] == '零协会汉化包':
-
-                if download_way == 2:
-                    print("使用 GitHub Release 方式下载汉化文件...")
-
-                    while not download_url:
-                        if timeout_counter >= 10:
-                            gui.current_file_var.set("获取GitHub Release信息失败，已达最大重试次数")
-                            return False
-                        
-                        download_url, name = get_github_release_url() # type: ignore
-
-                        if not download_url:
-                            timeout_counter += 1
-                            gui.current_file_var.set(f"获取GitHub Release信息失败，准备重试...\n(剩余次数 {10 - timeout_counter})")
-                            time.sleep(1)
-                        else:
-                            print (f"获取到下载链接: {download_url}\n 零协汉化版本号: {name}")
-                            version = name
-                            file_info['url'] = download_url
-                            if not check_need_up_translate(name):
-                                print("当前已是最新汉化版本，无需更新。")
-                                need_update_translate = False
-                            else:
-                                print("检测到新版本，准备更新...")
-
-                else:
-                    if download_way == 2:
-                        print("使用 upfile 转存源下载")
-                        result = get_download_path_ByNote()  
-                    elif download_way == 1:
-                        print('使用 gh-proxy 代理加速下载')
-                        result = get_download_path_ByGhProxy()
-                    elif download_way == 0:
-                        print('使用 lanzouyun 转存源下载')
-                        result = get_download_path_ByLanzouyun()
-
-                    if result: # type: ignore
-                        download_url, version = result
-                        print (f"获取到下载链接: {download_url}\n 零协汉化版本号: {version}")
-                        file_info['url'] = download_url
-                    else:
-                        gui.current_file_var.set("获取下载地址失败")
-                        return False
-
-                    if not check_need_up_translate(version):
-                        print("当前已是最新汉化版本，无需更新。")
-                        need_update_translate = False
-                    else:
-                        print("检测到新版本，准备更新...")
-
-            if not need_update_translate and \
-                file_info['name'] == '零协会汉化包':
-                success_count += 1
-                continue
-
-            temp_file = os.path.join(temp_dir, file_info['temp_filename'])
-            
-            try:
-                if not download_file_with_gui(file_info['url'], temp_file, gui, file_info['name']):
-                    continue
-                
-                if not verify_download(temp_file):
-                    continue
-                
-                if file_info['name'] == 'TTF 字体文件':
-                    if not _install_fonts(temp_file):
-                        continue
-                else:
-                    if not extract_7z_file(temp_file, game_path):
-                        continue
-                
-                success_count += 1
-                
-            except Exception as e:
-                print(e)
-            finally:
-                cleanup_temp_files(temp_file)
-    
-    if auto_close:
-        gui.is_downloading = False
-        gui.root.after(1000, gui.root.destroy)
-    
-    if success_count > 0 and not is_custom:
-        create_config_file(game_path)
+        release = _zero_release(gui)
+    if not release or not release[0]:
+        gui.current_file_var.set(f"获取{label}下载地址失败")
+        return False
+    url, version = release
+    if not check_need_up_translate(version):
+        gui.current_file_var.set("已是最新汉化版本")
         return True
-    else:
-        if success_count > 0:
-            return True
+    archive = work / ("ourplay_translation.zip" if ourplay else "LimbusLocalize_latest.7z")
+    if not _transfer(gui, url, archive, label):
         return False
+    if ourplay:
+        return _install_ourplay(gui, str(archive), str(folder), version, god)
+    if not extract_7z_file(str(archive), str(folder)) or not gui.is_downloading:
+        return False
+    source = folder / "LimbusCompany_Data" / "Lang" / get_builtin_dir_name()
+    if not source.is_dir() or not any(source.iterdir()):
+        gui.current_file_var.set("未找到有效的汉化包目录")
+        return False
+    return True
+
+
+def _optional_fonts(gui, work):
+    if (Path(_PROJECT_ROOT) / "assets/Font/Context/ChineseFont.ttf").is_file():
+        return
+    url = "https://lz.qaiu.top/parser?url=https://folkskill.lanzouc.com/irAGt3iha71c"
+    archive = work / "LLCCN-Font.7z"
+    try:
+        if _transfer(gui, url, archive, "TTF 字体文件") and _install_fonts(str(archive)):
+            return
+    except Exception as exc:
+        print(f"字体包安装失败 {exc}")
+    if gui.is_downloading:
+        gui.current_file_var.set("字体未更新，保留当前字体")
+
+
+def download_and_extract_gui(gui: DownloadGUI, config_path: str = "", download_files=None,
+                             auto_close: bool = True) -> bool:
+    """An optional font can never make a failed translation task succeed."""
+    try:
+        if not config_path or not Path(config_path).is_dir() or not gui.is_downloading:
+            return False
+        folder = Path(config_path)
+        with TemporaryDirectory(prefix="faust-download-") as temp:
+            work = Path(temp)
+            if download_files is not None:
+                if not download_files:
+                    return False
+                for spec in download_files:
+                    archive = work / Path(spec["temp_filename"]).name
+                    if not _transfer(gui, spec["url"], archive, spec["name"]):
+                        return False
+                    if not extract_7z_file(str(archive), str(folder)):
+                        return False
+                return bool(gui.is_downloading)
+            if not _translation(gui, folder, work) or not gui.is_downloading:
+                return False
+            _optional_fonts(gui, work)
+            if not gui.is_downloading:
+                return False
+            create_config_file(str(folder))
+            return True
+    except Exception as exc:
+        gui.current_file_var.set(f"下载失败，{exc}")
+        return False
+    finally:
+        if auto_close:
+            gui.is_downloading = False
+
 
 def main_gui(parent, config_path: str = ""):
     """主入口界面相关处理。"""
@@ -904,18 +749,18 @@ def download_and_extract_mod(gui, target_dir, download_files):
         try:
             for file_info in download_files:
                 if not gui.is_downloading:
-                    break
+                    return False
                 url = file_info.get('url', '')
                 name = file_info.get('name', 'unknown')
                 temp_filename = file_info.get('temp_filename', f"{name}.7z")
                 if not url:
-                    continue
-                temp_file = os.path.join(temp_root, temp_filename)
+                    return False
+                temp_file = os.path.join(temp_root, os.path.basename(temp_filename))
                 gui.current_file_var.set(f"正在下载 {name}...")
                 print(f"[DownloadCenter] 开始下载: {url}")
                 ok = download_file_with_gui(url, temp_file, gui, name)
                 print(f"[DownloadCenter] 下载结果: ok={ok}, exists={os.path.exists(temp_file)}")
-                if ok is False:
+                if not ok or not gui.is_downloading or not os.path.isfile(temp_file):
                     # 让下载抽屉能把这一行标成失败，而不是一直挂在"等待中"
                     gui.current_file_var.set(f"{name} 下载失败")
                     return False
@@ -933,7 +778,7 @@ def download_and_extract_mod(gui, target_dir, download_files):
                                 os.remove(p)
                             except Exception:
                                 pass
-            return True
+            return bool(download_files) and gui.is_downloading
         except Exception as e:
             print(f"[DownloadCenter] 下载/解压失败: {e}")
             _tb.print_exc()

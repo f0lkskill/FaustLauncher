@@ -18,7 +18,7 @@ if _PROJECT_ROOT not in sys.path:
 
 from functions.base.common.path_utils import get_web_root
 from functions.base.common.translation_patches import apply_patch as _recursive_apply, compute_diff as _compute_diff
-from functions.base.common.json_io import read_json as _read_json, read_text as _read_text
+from functions.base.common.json_io import read_json as _read_json, read_text as _read_text, write_json
 from functions.base.ui.skin_theme import window_background
 from functions.base.ui.window_chrome import (
     WindowChromeBridge,
@@ -465,10 +465,12 @@ class TranslationEngine:
             data = {m: {"disabled": bool(s.get("disabled", False)),
                         "color": s.get("color")} for m, s in self._state.items()}
             data["active"] = self._active
-            with open(os.path.join(self.lang_dir, LAYER_STATE_FILE), "w", encoding="utf-8") as f:
-                json.dump(data, f, ensure_ascii=False, indent=4)
-        except Exception as e:
-            print(f"[CustomLocale] 保存修改记录状态失败: {e}")
+            write_json(os.path.join(self.lang_dir, LAYER_STATE_FILE), data, indent=4, fsync=True)
+            return True
+        except (OSError, ValueError, TypeError) as e:
+            self._last_persist_error = f"保存修改记录状态失败: {e}"
+            print(f"[CustomLocale] {self._last_persist_error}")
+            return False
 
     def _layer_color(self, marker: str) -> str:
         """内部layer颜色相关处理。"""
@@ -491,9 +493,13 @@ class TranslationEngine:
 
     def _ensure_layer_colors(self):
         """内部确保layercolors。"""
+        previous = _deep_copy(self._state)
         for marker in self._layers:
             self._assign_layer_color(marker)
-        self._save_state()
+        if self._active not in self._layers:
+            self._active = ""
+        if previous != self._state:
+            self._save_state()
 
     def _load_layers(self):
         """内部加载layers。"""
@@ -554,24 +560,11 @@ class TranslationEngine:
             bool: 是否成功写回；写盘失败时返回 False。
         """
         path = self._layer_path(marker)
-        os.makedirs(os.path.dirname(path), exist_ok=True)
-        data = self._layers.get(marker, {})
-        tmp_path = path + ".tmp"
         try:
-            # 先完整序列化再碰磁盘：即使数据里有不能 JSON 化的对象，
-            # 原文件也不会被截断成空文件。
-            text = json.dumps(data, ensure_ascii=False, indent=4)
-            with open(tmp_path, "w", encoding="utf-8") as f:
-                f.write(text)
-                f.flush()
-                os.fsync(f.fileno())
-            os.replace(tmp_path, path)
+            os.makedirs(os.path.dirname(path), exist_ok=True)
+            write_json(path, self._layers.get(marker, {}), indent=4, fsync=True)
             return True
-        except Exception as e:  # noqa: BLE001 - 写盘失败要反馈给调用方
-            try:
-                os.remove(tmp_path)
-            except OSError:
-                pass
+        except (OSError, ValueError, TypeError) as e:
             self._last_persist_error = f"写回 {os.path.basename(path)} 失败: {e}"
             print(f"[CustomLocale] {self._last_persist_error}")
             return False
@@ -619,12 +612,23 @@ class TranslationEngine:
             return {"ok": False, "msg": f"重名警告: changes_{marker}.json 已存在"}
         if os.path.exists(self._layer_path(marker)):
             return {"ok": False, "msg": f"重名警告: changes_{marker}.json 已存在"}
+        previous = self._active
         self._layers[marker] = {}
         self._layer_files[marker] = self._layer_path(marker)
         self._assign_layer_color(marker)
         self._active = marker
-        self._save_state()
-        self._persist_layer(marker)
+        created = self._persist_layer(marker)
+        if not created or not self._save_state():
+            self._active = previous
+            self._layers.pop(marker)
+            self._layer_files.pop(marker)
+            self._state.pop(marker, None)
+            if created:
+                try:
+                    os.remove(self._layer_path(marker))
+                except OSError as exc:
+                    return {"ok": False, "msg": f"{self._last_persist_error}，请检查新建的空图层: {exc}"}
+            return {"ok": False, "msg": self._last_persist_error}
         return {"ok": True, "msg": f"已创建 changes_{marker}.json，并设为编辑目标"}
 
     def rename_layer(self, old_marker: str, new_marker: str):
@@ -652,7 +656,12 @@ class TranslationEngine:
                 self._state[new_marker] = self._state.pop(old_marker)
             if self._active == old_marker:
                 self._active = new_marker
-            self._save_state()
+            if not self._save_state():
+                if os.path.exists(new_path):
+                    os.rename(new_path, old_path)
+                self._load_state()
+                self._load_layers()
+                return {"ok": False, "msg": self._last_persist_error}
             return {"ok": True, "msg": f"已重命名为 changes_{new_marker}.json"}
         except Exception as e:
             return {"ok": False, "msg": f"重命名失败: {e}"}
@@ -663,27 +672,39 @@ class TranslationEngine:
             return {"ok": False, "msg": "默认 changes.json 不允许删除"}
         if marker not in self._layers:
             return {"ok": False, "msg": f"修改记录文件不存在: {marker}"}
+        previous = self._active
+        state = self._state.pop(marker, None)
+        if self._active == marker:
+            self._active = ""
+        if not self._save_state():
+            self._active = previous
+            if state is not None:
+                self._state[marker] = state
+            return {"ok": False, "msg": self._last_persist_error}
         try:
             path = self._layer_path(marker)
             if os.path.exists(path):
                 os.remove(path)
-            self._layers.pop(marker, None)
-            self._layer_files.pop(marker, None)
-            self._state.pop(marker, None)
-            if self._active == marker:
-                self._active = ""
+        except OSError as exc:
+            self._active = previous
+            if state is not None:
+                self._state[marker] = state
             self._save_state()
-            return {"ok": True, "msg": f"已删除 changes_{marker}.json"}
-        except Exception as e:
-            return {"ok": False, "msg": f"删除失败: {e}"}
+            return {"ok": False, "msg": f"删除失败: {exc}"}
+        self._layers.pop(marker)
+        self._layer_files.pop(marker, None)
+        return {"ok": True, "msg": f"已删除 changes_{marker}.json"}
 
     def set_layer_disabled(self, marker: str, disabled: bool):
         """设置layerdisabled。"""
         if marker not in self._layers:
             return {"ok": False, "msg": f"修改记录不存在: {marker}"}
         s = self._state.setdefault(marker, {})
+        previous = s.copy()
         s["disabled"] = bool(disabled)
-        self._save_state()
+        if not self._save_state():
+            self._state[marker] = previous
+            return {"ok": False, "msg": self._last_persist_error}
         self._remerge_current()
         if self.modified_data is not None:
             self.saved_view = _deep_copy(self.modified_data)
@@ -693,8 +714,11 @@ class TranslationEngine:
         """设置activelayer。"""
         if marker not in self._layers:
             return {"ok": False, "msg": f"修改记录文件不存在: {marker}"}
+        previous = self._active
         self._active = marker
-        self._save_state()
+        if not self._save_state():
+            self._active = previous
+            return {"ok": False, "msg": self._last_persist_error}
         return {"ok": True}
 
     def _merge_relative(self, relative: str, skip_layer: str = None):
@@ -995,7 +1019,9 @@ class TranslationEngine:
                 patches.pop(self.current_relative, None)
             else:
                 patches[self.current_relative] = new_patch
-            self._persist_layer(marker)
+            if not self._persist_layer(marker):
+                self._load_layers()
+                return {"ok": False, "msg": self._last_persist_error}
             removed.append(self._layer_name(marker))
         self._remerge_current()
         self.saved_view = _deep_copy(self.modified_data)
@@ -1046,7 +1072,10 @@ class TranslationEngine:
                     patches.pop(relative, None)
             # 即使内存里的补丁没变也要落盘：磁盘文件可能被外部清空或损坏，
             # 保存按钮必须保证编辑目标与内存一致。
-            self._persist_layer(layer)
+            if not self._persist_layer(layer):
+                # Do not remove overrides from other layers when the destination is unwritable.
+                self._load_layers()
+                break
         return count[0]
 
     def _compute_and_save(self, relative: str, marker: str):
@@ -1061,9 +1090,8 @@ class TranslationEngine:
         """
         self._last_persist_error = None
         n = self._save_edited_values(relative, marker, self.saved_view, self.modified_data)
-        # 即使没有新的 diff，也强制重写一次编辑目标：磁盘文件可能被外部
-        # 清空成 0 字节，只有内存里还留着补丁。
-        if self._last_persist_error or not self._persist_layer(marker):
+        # 有改动时目标层已经写入，无改动时仍可通过保存修复被清空的文件。
+        if self._last_persist_error or (not n and not self._persist_layer(marker)):
             return {"ok": False, "count": n,
                     "msg": f"保存失败: {self._last_persist_error or '写盘失败'}"}
         self._remerge_current()
