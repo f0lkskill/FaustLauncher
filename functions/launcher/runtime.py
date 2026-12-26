@@ -26,7 +26,8 @@ def checked(result, fallback="操作失败。"):
 
 
 class Runtime:
-    def __init__(self, emit, manager):
+    def __init__(self, emit, manager, icons):
+        self.icons = icons
         self.emit = emit
         self.manager = manager
         self._api = None
@@ -79,6 +80,7 @@ class Runtime:
         return api
 
     def close(self):
+        self.icons.close()
         if self._api and self._api.core.addon_manager:
             self._api.core.addon_manager.unload_all_addons()
 
@@ -175,8 +177,13 @@ class Runtime:
                 continue
             if not isinstance(url, str) or urlsplit(url).scheme not in {"https", "http"}:
                 continue
+            try:
+                row = profile(kind, name, item)
+            except (ValueError, TypeError):
+                continue
+            self.icons.describe(row, item.get("icon_url"))
             catalog[name] = url
-            rows.append(profile(kind, name, item))
+            rows.append(row)
         self._catalog[kind] = catalog
         return rows
 

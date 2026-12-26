@@ -29,11 +29,29 @@ def profile(kind, key, data):
     if not isinstance(settings, dict):
         raise ValueError("资源设置格式错误")
     permanent = kind == "addon" and bool(data.get("permanent"))
+    tags = list(dict.fromkeys(names(data.get("tags"))))
+    count = data.get("download_count")
+    authors = data.get("authors") or data.get("author")
+    links = (
+        [
+            {
+                "name": str(name),
+                "url": url if isinstance(url, str) and url.startswith("https://") else "",
+            }
+            for name, url in authors.items()
+        ]
+        if isinstance(authors, dict)
+        else []
+    )
     return {
         "kind": kind,
         "key": key,
         "name": str(data.get("name") or key),
-        "author": author_names(data.get("authors") or data.get("author")),
+        "author": author_names(authors),
+        "authors": links,
+        "download_count": min(2**63 - 1, max(0, count)) if type(count) is int else 0,
+        "tags": tags,
+        "is_new": data.get("is_new") is True or "新发布" in tags,
         "version": str(data.get("version") or ""),
         "description": str(data.get("desc") or data.get("description") or "").strip()[:4000],
         "enabled": permanent or bool(settings.get("enable", kind == "addon")),

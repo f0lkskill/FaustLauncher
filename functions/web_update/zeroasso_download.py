@@ -551,7 +551,11 @@ def _zero_release(gui):
              2: get_download_path_ByNote}.get(way)
     if not fetch:
         raise ValueError("请重新选择汉化下载源。")
-    return fetch()
+    result = fetch()
+    if not result and not get_webnote("translation")[0] and gui.is_downloading:
+        gui.current_file_var.set("未配置汉化镜像，正在检查官方版本…")
+        return get_github_release_url()
+    return result
 
 
 def _transfer(gui, url, path, label):

@@ -83,6 +83,12 @@ class Server:
             or not isinstance(args, dict)
         ):
             raise ValueError("请求格式不正确。")
+        if action == "icons":
+            self.service.icons.request(
+                args.get("refs"), lambda data: self.send(id=serial, event="icon", data=data)
+            )
+            self.send(id=serial, event="icons_queued", data={})
+            return
         # Only this reader issues commands. Worker callbacks can synchronously
         # publish progress from cancel(), so never hold _state_lock across it.
         with self._state_lock:

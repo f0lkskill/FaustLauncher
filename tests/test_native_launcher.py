@@ -684,6 +684,102 @@ class Pipeline(Isolated):
         self.assertIn("检查完成", result["message"])
 
 
+class Catalog(Isolated):
+    def test_page_metadata_and_author_links(self):
+        from functions.launcher.library import profile
+
+        row = profile(
+            "addon",
+            "Demo",
+            {
+                "name": "Demo",
+                "authors": {"A": "https://example.com/", "B": "bad"},
+                "is_new": True,
+                "tags": ["汉化", "汉化"],
+                "download_count": 127,
+            },
+        )
+        self.assertTrue(row["is_new"])
+        self.assertEqual(row["tags"], ["汉化"])
+        self.assertEqual(row["download_count"], 127)
+        self.assertEqual(
+            row["authors"], [{"name": "A", "url": "https://example.com/"}, {"name": "B", "url": ""}]
+        )
+        self.assertTrue(profile("mod", "tag", {"tags": ["新发布"]})["is_new"])
+        self.assertEqual(profile("mod", "bad", {"download_count": -1})["download_count"], 0)
+
+    def test_read_all_catalog_pages_once_and_reject_incomplete_data(self):
+        from functions.web_update.web_trigger import WebTrigger
+
+        trigger = WebTrigger()
+        pages = [{"total_page": 2}, [{"name": "A"}], {"items": [{"name": "B"}]}]
+        with patch.object(trigger, "_get_note_info", return_value=pages) as get:
+            self.assertEqual(trigger.fetch_all_addon_info(True), [[{"name": "A"}], [{"name": "B"}]])
+            get.assert_called_once_with(trigger.addon_info, allow_refresh=True)
+        for invalid in ({}, [{"total_page": 2}, []], [{"total_page": 1}, None]):
+            with (
+                self.subTest(invalid=invalid),
+                patch.object(trigger, "_get_note_info", return_value=invalid),
+                self.assertRaises(ValueError),
+            ):
+                trigger.fetch_all_mod_info()
+
+    def test_background_icons_match_urls_and_survive_a_second_request(self):
+        from io import BytesIO
+
+        from PIL import Image
+
+        from functions.base.common import icon_fetch
+
+        store = self.api.icons
+        image = BytesIO()
+        Image.new("RGBA", (40, 40), (205, 148, 32, 255)).save(image, format="PNG")
+        offline = threading.Event()
+        responses = []
+        row = {"name": "示例"}
+        store.describe(row, "https://example.com/image.png")
+
+        def publish(data):
+            responses.append(data)
+            offline.set()
+
+        with patch.object(icon_fetch, "download_image", return_value=image.getvalue()) as downloader:
+            store.request([row["icon_ref"], "https://invalid.invalid/other"], publish)
+            self.assertTrue(offline.wait(3))
+            store.describe(row, "https://example.com/image.png")
+            self.assertEqual(responses[0]["path"], row["icon"])
+            self.assertTrue(Path(row["icon"]).is_file())
+            self.assertEqual(downloader.call_count, 1)
+            changed = {"name": "示例"}
+            store.describe(changed, "https://example.com/new.png")
+            self.assertNotIn("icon", changed)
+            self.assertNotEqual(row["icon_ref"], changed["icon_ref"])
+            invalid = {"name": "Bad"}
+            store.describe(invalid, "file:///demo")
+            self.assertNotIn("icon_ref", invalid)
+            with self.assertRaises(ValueError):
+                store.request(["too many"] * 13, publish)
+
+    def test_invalid_icon_is_not_cached(self):
+        from functions.base.common import icon_fetch
+
+        with patch.object(icon_fetch, "download_image", return_value=b"<html>missing</html>"):
+            self.assertFalse(self.api.icons.fetch("https://example.com/retry.png", "test"))
+        self.assertFalse((self.root / "cache/icons").exists())
+
+    def test_official_release_when_mirror_is_unconfigured(self):
+        from functions.web_update import zeroasso_download as zd
+
+        self.manager.set_setting("translate_download_way", 0)
+        with (
+            patch.object(zd, "get_webnote", return_value=("", "")),
+            patch.object(zd, "get_github_release_url", return_value=("fixture", "12")),
+        ):
+            from functions.pages.download.headless_gui import HeadlessDownloadGUI
+
+            self.assertEqual(zd._zero_release(HeadlessDownloadGUI(auto_start=False)), ("fixture", "12"))
+
+
 class Imports(Isolated):
     def setUp(self):
         super().setUp()

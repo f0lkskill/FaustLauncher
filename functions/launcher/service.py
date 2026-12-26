@@ -10,6 +10,7 @@ from pathlib import Path
 from functions.base.config.settings_manager import get_settings_manager
 
 from . import presentation, workbench
+from .icons import IconStore
 from .library import KINDS, Library
 from .preferences import Preferences, desktop_options, game_folder, save_options
 from .runtime import Runtime, checked
@@ -29,7 +30,8 @@ class Service:
         self.manager = manager or get_settings_manager()
         self.preferences = Preferences(self.manager)
         self.library = Library(self.root)
-        self.runtime = Runtime(emit, self.manager)
+        self.icons = IconStore(self.root)
+        self.runtime = Runtime(emit, self.manager, self.icons)
         self._notices = None
         self._editor = None
 
