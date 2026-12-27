@@ -536,7 +536,7 @@ class SharedMap:
         cfg: 映射后按 ``struct_cls`` 解释出来的结构体实例。
     """
 
-    __slots__ = ('name', 'size', 'struct_cls', '_handle', '_view', 'cfg')
+    __slots__ = ('name', 'size', 'struct_cls', '_handle', '_view', '_cfg')
 
     def __init__(self, name, size, struct_cls, handle, view, cfg):
         self.name = name
@@ -544,7 +544,19 @@ class SharedMap:
         self.struct_cls = struct_cls
         self._handle = handle
         self._view = view
-        self.cfg = cfg
+        self._cfg = cfg
+
+    @property
+    def alive(self):
+        """映射是否仍然有效：卸载流程关闭句柄后不能再解引用 ``cfg``。"""
+        return bool(self._cfg is not None and self._view and self._handle)
+
+    @property
+    def cfg(self):
+        """映射结构体；已关闭时抛可捕获异常，避免访问已解除映射的地址触发进程级 AV。"""
+        if not self.alive:
+            raise RuntimeError(f"共享内存映射已关闭：{self.name}")
+        return self._cfg
 
     @property
     def address(self):
@@ -614,6 +626,7 @@ class SharedMap:
                 error = ctypes.get_last_error()
                 raise OSError(error, f"CloseHandle failed for {self.name}")
             self._handle = None
+        self._cfg = None
 
 
 # 跨模块代次保存句柄，确保新代卸载可关闭旧代映射。
@@ -894,7 +907,7 @@ def ensure_exports(block, names, offset, name_max=64):
     Returns:
         实际写入的非空项数；映射不可用时返回 0。
     """
-    if block is None:
+    if block is None or not getattr(block, 'alive', True):
         return 0
     aliases = resolve_exports()
     if not aliases:
