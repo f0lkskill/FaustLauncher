@@ -971,20 +971,25 @@ def _goodbye_to_console():
     except Exception:
         banner = 'GoodBye'
 
-    # 控制台可能不存在（打包为无控制台 exe）或句柄已失效，失败不能影响日志落盘。
-    try:
-        out = sys.__stdout__ or sys.stdout
-        if out is not None:
-            out.write('\n\n' + banner + '\n')
-            out.flush()
-    except Exception:
-        pass
-
+    # 先写日志文件：异常或后续进程终止都不能让横幅从日志里丢失。
     try:
         from functions.base.logging_tools import log_manager
         for line in banner.split('\n'):
             log_manager.write_line(line)
         log_manager.flush()
+    except Exception:
+        pass
+
+    # 控制台那份只写原始流（打包为无控制台 exe 时 sys.__stdout__ 为 None，
+    # 退回被加固过的底层输出流），绝不走 console_log 包装，避免重复镜像日志。
+    try:
+        out = sys.__stdout__
+        if out is None:
+            stream = sys.stdout
+            out = getattr(stream, "_raw", stream)
+        if out is not None:
+            out.write('\n\n' + banner + '\n')
+            out.flush()
     except Exception:
         pass
 

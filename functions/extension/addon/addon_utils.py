@@ -1003,7 +1003,9 @@ class AddonManager:
 
         不删磁盘文件；重载流程会紧接着重新扫描并载入。
         """
-        for name, mod in list(self.loaded_modules.items()):
+        # 按载入顺序的逆序卸载：依赖方先收尾，WarpHook 这类底层提供方最后
+        # 关闭共享内存，避免依赖插件 on_unload 访问已解除映射的视图。
+        for name, mod in reversed(list(self.loaded_modules.items())):
             try:
                 on_unload = getattr(mod, 'on_unload', None)
                 if callable(on_unload):

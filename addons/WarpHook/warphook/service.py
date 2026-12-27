@@ -139,6 +139,7 @@ class Runtime:
         self.key_fields = tuple(key_fields or ('hooked', 'last_error'))
 
         self._block = None
+        self._closed = False
         self._manager = env.ADDON_ARG.get('AddonManager')      # type: ignore[name-defined]
 
     # ---------- 日志 ----------
@@ -177,8 +178,14 @@ class Runtime:
         首次映射时顺手把 il2cpp 导出名表补进去 —— 共享内存可能是上一个进程留下
         的，DLL 读不到表就取不到 il2cpp 接口。
         """
+        if self._closed:
+            return None
         if self._block is not None:
-            return self._block
+            if self._block.alive:
+                return self._block
+            # 映射被 WarpHook 卸载流程关闭：丢弃已失效的视图后惰性重开，
+            # 与 Host.block 保持一致，避免解引用已解除映射的地址触发进程级 AV。
+            self._block = None
         try:
             self._block = shm_open(
                 self.map_name, self.map_size, self.struct_cls,
@@ -314,7 +321,8 @@ class Runtime:
         return self.status()
 
     def close(self):
-        """丢掉映射视图；不碰 DLL、不碰线程。"""
+        """标记为已关闭并丢掉映射视图；不碰 DLL、不碰线程。"""
+        self._closed = True
         self._block = None
 
     def inject_now(self, wait=False, stop_event=None):
@@ -820,6 +828,15 @@ class Service:
             if message == "共享内存不可用":
                 self.debug('清除共享宿主配置失败：共享内存不可用；保留服务登记')
                 return False
+        elif not self.shared and host is not None:
+            # 自建 DLL 的 Runtime 没有共享 Host 的 _closed 生命周期；服务停止后
+            # 同样标记关闭，避免后续 push/status 复用已失效的映射。
+            try:
+                close = getattr(host, "close", None)
+                if callable(close):
+                    close()
+            except Exception:  # noqa: BLE001
+                self.debug(f'关闭插件映射失败\n{traceback.format_exc()}')
 
         self._closed = True
         registry = _service_registry()
