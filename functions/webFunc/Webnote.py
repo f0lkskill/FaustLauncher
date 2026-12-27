@@ -830,6 +830,45 @@ class Note:
         self.empty_note = "内容为空" in self.last_fetch_error
         return {"note_content": "", "note_id": self.note_name}
 
+    def read_cached_note_info(self):
+        """只读本地缓存（进程内 memo 优先，其次磁盘缓存），绝不发起网络请求。
+
+        Returns:
+            dict: ``{'note_content': str, 'note_id': str}``；缓存不存在时内容为空。
+        """
+        if self.has_get and self.note_content:
+            self.used_cache = True
+            return {"note_content": self.note_content, "note_id": self.note_name}
+
+        keys = self._candidate_keys()
+        hit = memo_get(keys, 10 ** 12)
+        if hit:
+            text, used, _age = hit
+            if text:
+                self._use_key(used)
+                self.note_content = text
+                self.has_get = True
+                self.used_cache = True
+                return {"note_content": self.note_content, "note_id": self.note_name}
+
+        best = None
+        for k in keys:
+            cached, age = cache_read(k)
+            if cached and (best is None or (age is not None and age < best[2])):
+                best = (cached, k, age if age is not None else 1e18)
+        if best:
+            self._use_key(best[1])
+            self.note_content = best[0]
+            self.has_get = True
+            self.used_cache = True
+            return {"note_content": self.note_content, "note_id": self.note_name}
+
+        self.note_content = ""
+        self.has_get = False
+        self.used_cache = False
+        self.last_fetch_error = "本地缓存不存在"
+        return {"note_content": "", "note_id": self.note_name}
+
     def update_note_content(self, new_content):
         """写回新内容；云端失败时在内存/memo 里仍然生效，并打印警告。"""
         result = write_note(self.note_name, new_content)

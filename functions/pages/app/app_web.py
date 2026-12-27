@@ -4854,7 +4854,9 @@ if %errorlevel% equ 0 (
             from functions.webFunc.Webnote import Note
             from json import loads
             note = Note("version_info", get_webnote('version_info')[0])
-            note.fetch_note_info()
+            # 首页更新内容只读缓存：启动更新检查时已拉取并写入 memo/磁盘，
+            # 打开主页不应再次完整请求 version_info。
+            note.read_cached_note_info()
             if note.note_content.strip():
                 info = loads(note.note_content)
                 versions = info.get('versions', {})
@@ -5020,10 +5022,10 @@ if %errorlevel% equ 0 (
             return False
 
     def get_version_modal(self):
-        """获取版本modal（手动打开时强制刷新云端，避免展示过期下载地址）。"""
+        """获取版本modal（手动打开时只读缓存，不重新请求云端）。"""
         try:
             from functions.pages.notice.version_notify import manual_payload
-            payload = manual_payload(refresh=True)
+            payload = manual_payload()
             self._version_payload = dict(payload)
             return payload
         except Exception as e:

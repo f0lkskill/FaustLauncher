@@ -118,8 +118,13 @@ def _render_markdown_html(description):
         import html as _html
         return "<p>" + _html.escape(text) + "</p>"
 
-def collect_version_info(allow_refresh=False):
-    """从云端笔记读版本信息并与本地版本比较，返回结构化结果。"""
+def collect_version_info(allow_refresh=False, cache_only=False):
+    """读版本信息并与本地版本比较，返回结构化结果。
+
+    Args:
+        allow_refresh: True 时跳过 memo 强制走网络；失败仍会回退磁盘缓存。
+        cache_only: True 时只读本地 memo/磁盘缓存，绝不发起网络请求。
+    """
     from functions.base.config.settings_manager import get_settings_manager
     current = str(get_settings_manager().get_setting("version_info") or "")
     result = {"current": current, "latest": "", "has_update": False, "entry": {}, "error": None}
@@ -129,7 +134,10 @@ def collect_version_info(allow_refresh=False):
         from json import loads
 
         note = Note("version_info", get_webnote("version_info")[0])
-        note.fetch_note_info(allow_refresh=bool(allow_refresh))
+        if cache_only:
+            note.read_cached_note_info()
+        else:
+            note.fetch_note_info(allow_refresh=bool(allow_refresh))
         if not note.note_content.strip():
             result["error"] = "未配置版本信息 (云端不可用)"
             return result
@@ -381,16 +389,11 @@ def _download_and_install(version_name, url, push):
     os._exit(0)
 
 def manual_payload(refresh=False):
-    """用户手动点“版本信息”时用的 payload：默认返回缓存并取消强制更新标记。"""
-    if refresh:
-        info = collect_version_info(allow_refresh=True)
-        if info.get("latest") and not info.get("error"):
-            entry = dict(info.get("entry") or {})
-            entry["version_name"] = info.get("latest") or ""
-            title = "发现新版本" if info.get("has_update") else "已是最新版本"
-            return build_payload(info.get("current"), entry, title,
-                                 has_new_version=info.get("has_update"), forced=False)
+    """用户手动点“版本信息”时用的 payload：始终只读缓存并取消强制更新标记。
 
+    首页点击版本信息不应重新请求云端：更新检查已在启动时完成并写入缓存，
+    这里只读取进程内缓存或本地磁盘缓存。``refresh`` 仅为兼容旧调用保留。
+    """
     payload = cached_version_payload()
     if payload:
         payload["forced"] = False
@@ -399,7 +402,17 @@ def manual_payload(refresh=False):
     info = cached_version_info()
     if not info:
         print("[Update] 内存里还没有版本信息 (启动检查未完成), 用本地缓存兜底")
-        info = collect_version_info(allow_refresh=False)
+        info = collect_version_info(cache_only=True)
+    if info.get("error") and not info.get("latest"):
+        return {
+            "error": info.get("error") or "本地没有缓存的版本信息",
+            "current": str(info.get("current") or ""),
+            "latest": "",
+            "has_update": False,
+            "can_update": False,
+            "forced": False,
+            "auto_start": False,
+        }
     entry = dict(info.get("entry") or {})
     entry["version_name"] = info.get("latest") or ""
     title = "发现新版本" if info.get("has_update") else "已是最新版本"
