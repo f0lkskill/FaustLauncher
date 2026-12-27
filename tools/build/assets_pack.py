@@ -218,7 +218,7 @@ def _download(url: str, dest: str) -> int:
 
 def cmd_fetch(args) -> int:
     src = args.source or pack_url(args.repo, args.tag)
-    tmp_dir = tempfile.mkdtemp(prefix="faust-assets-")
+    tmp_dir = tempfile.mkdtemp(prefix="faust_assets_")
     try:
         if os.path.isfile(src):
             zip_path = src

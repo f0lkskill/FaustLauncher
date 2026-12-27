@@ -6,6 +6,7 @@ Set fso = CreateObject("Scripting.FileSystemObject")
 Set WshShell = CreateObject("WScript.Shell")
 
 Dim scriptName, currentDir, up1Dir, up2Dir, rootDir
+Dim cacheDir, elevatedArg, isElevated, legacyStage, legacyBak
 Dim srcInternal, mainInternal, stageRoot, bakRoot, logPath
 Dim topFiles(), topCount, committedCount
 Dim internalSwapped, allowCleanupBak, rollbackOk
@@ -35,9 +36,25 @@ End If
 
 srcInternal = fso.BuildPath(currentDir, "_internal")
 mainInternal = fso.BuildPath(rootDir, "_internal")
-stageRoot = fso.BuildPath(rootDir, "_update_tmp")
-bakRoot = fso.BuildPath(rootDir, "_update_bak")
-logPath = fso.BuildPath(rootDir, "cache\updater.log")
+cacheDir = fso.BuildPath(rootDir, "cache")
+stageRoot = fso.BuildPath(cacheDir, "update_tmp")
+bakRoot = fso.BuildPath(cacheDir, "update_bak")
+logPath = fso.BuildPath(cacheDir, "updater.log")
+
+If Not fso.FolderExists(cacheDir) Then
+    Err.Clear
+    fso.CreateFolder cacheDir
+End If
+legacyStage = fso.BuildPath(rootDir, "_update_tmp")
+legacyBak = fso.BuildPath(rootDir, "_update_bak")
+If fso.FolderExists(legacyBak) Then
+    If Not fso.FolderExists(bakRoot) Then
+        MoveFolderRetry legacyBak, bakRoot, 10
+    Else
+        DeleteFolderRetry legacyBak, 10
+    End If
+End If
+If fso.FolderExists(legacyStage) Then DeleteFolderRetry legacyStage, 10
 
 allowCleanupBak = True
 rollbackOk = True
@@ -50,9 +67,14 @@ LogLine "==== updater 启动 ===="
 ' FaustLauncher.exe 消失，旧代码不带参数则等待所有 FaustLauncher.exe 退出。
 Dim pidArg, pidNum
 pidArg = ""
+elevatedArg = "normal"
 If WScript.Arguments.Count > 0 Then
     pidArg = Trim(WScript.Arguments(0))
 End If
+If WScript.Arguments.Count > 1 Then
+    elevatedArg = LCase(Trim(WScript.Arguments(1)))
+End If
+isElevated = (elevatedArg = "elevated")
 If IsNumeric(pidArg) Then
     pidNum = CLng(pidArg)
 Else
@@ -269,7 +291,16 @@ Sub LaunchLauncher()
     End If
     Err.Clear
     WshShell.CurrentDirectory = rootDir
-    WshShell.Run """" & exe & """", 1, False
+    If isElevated Then
+        ' 提权更新器通过 explorer.exe 重新拉起启动器，避免新进程继续继承管理员权限
+        WshShell.Run "explorer.exe """ & exe & """", 1, False
+    Else
+        WshShell.Run """" & exe & """", 1, False
+    End If
+    If Err.Number <> 0 Then
+        Err.Clear
+        WshShell.Run """" & exe & """", 1, False
+    End If
     If Err.Number <> 0 Then
         LogLine "启动 FaustLauncher.exe 失败: " & Err.Description
     End If

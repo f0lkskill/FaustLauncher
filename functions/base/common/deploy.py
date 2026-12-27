@@ -44,7 +44,7 @@ def replace_tree(source, destination, *, prepare=None):
         raise ValueError("下载目录为空，已保留原文件。")
 
     destination.parent.mkdir(parents=True, exist_ok=True)
-    work = Path(tempfile.mkdtemp(prefix=".faust-stage-", dir=destination.parent))
+    work = Path(tempfile.mkdtemp(prefix="faust_stage_", dir=destination.parent))
     new, old = work / "new", work / "old"
     committed = False
 

@@ -29,7 +29,10 @@ from functions.base.config.settings_manager import get_settings_manager
 from functions.base.config.web_config import get_webnote
 from functions.pages.download.download_gui import DownloadGUI
 from functions.web_update import fast_download
-from functions.web_update.download_utils import check_need_up_translate
+from functions.web_update.download_utils import (
+    check_need_up_translate,
+    get_download_temp_root,
+)
 from functions.web_update.github_utils import GitHubReleaseFetcher
 
 if getattr(sys, "frozen", False):
@@ -157,7 +160,7 @@ def open_download_source(url, gui=None, label="", **kwargs):
     if not url:
         raise ValueError("下载链接为空")
 
-    from functions.web_update.lanzou_utils import LooksLikeFileResponse
+    from functions.web_update.lanzou_utils import LooksLikeFileResponse, InvalidateDirectLink
 
     status = _status_reporter(gui, label)
     raw_response = None
@@ -177,11 +180,27 @@ def open_download_source(url, gui=None, label="", **kwargs):
     # 原始链接失败后立即切换直链，避免在已经不可用的链接上重复等待。
     status("原链接失败，立刻解析直链...")
     resolved_url = resolve_download_url(url, gui=gui, label=label)
-    if resolved_url and resolved_url != url:
+    for attempt in (1, 2):
+        if not resolved_url or resolved_url == url:
+            break
+        response = None
         try:
-            return _open_stream(resolved_url, url, **kwargs), url
+            response = _open_stream(resolved_url, url, **kwargs)
         except requests.exceptions.RequestException as exc:
             status(f"直链下载失败({type(exc).__name__})")
+        else:
+            if response.status_code < 400 and LooksLikeFileResponse(response):
+                return response, url
+            status(f"直链未返回文件(HTTP {response.status_code})")
+        _close_quietly(response)
+        if attempt == 1:
+            # 缓存的直链可能已过期或返回 200 HTML 错误页：清理缓存后重新解析一次。
+            try:
+                InvalidateDirectLink(url)
+            except Exception:
+                pass
+            status("直链可能已失效，清理缓存后重新解析...")
+            resolved_url = resolve_download_url(url, gui=gui, label=label)
 
     raise requests.exceptions.ConnectionError(
         f"原链接与直链均无法下载: {label or url}"
@@ -358,7 +377,7 @@ def extract_7z_file(archive_path, extract_path):
 
 def _install_fonts(archive_path):
     """解压字体包并覆盖到项目的 assets/Font 目录。"""
-    with TemporaryDirectory(prefix="faust_font_") as temp_dir:
+    with TemporaryDirectory(prefix="faust_font_", dir=get_download_temp_root()) as temp_dir:
         work = Path(temp_dir)
         if not extract_7z_file(archive_path, str(work)):
             return False
@@ -730,8 +749,8 @@ def _ensure_refer_root(gui):
     lang_root = Path("lang").absolute()
     lang_root.mkdir(exist_ok=True)
 
-    # 临时目录与正式目录同在 lang 下，确保后续替换处于同一磁盘分区。
-    with TemporaryDirectory(prefix=".reference-", dir=lang_root) as work_dir:
+    # 下载暂存统一放在 cache/download_tmp；后续替换仍由 replace_tree 处理。
+    with TemporaryDirectory(prefix="reference_", dir=get_download_temp_root()) as work_dir:
         archive = Path(work_dir) / "reference.7z"
         if not _transfer(gui, release[0], archive, "零协会参考包"):
             return ""
@@ -925,7 +944,7 @@ def download_and_extract_gui(
             return False
 
         target = Path(config_path)
-        with TemporaryDirectory(prefix="faust-download-") as temp_dir:
+        with TemporaryDirectory(prefix="download_", dir=get_download_temp_root()) as temp_dir:
             work = Path(temp_dir)
 
             # 自定义资源模式：调用方给出明确的下载列表，逐一下载并直接解压到目标目录。
@@ -997,7 +1016,7 @@ def download_and_extract_mod(gui, target_dir, download_files):
     Returns:
         bool: 全部文件下载并解压成功返回 True；取消或失败返回 False。
     """
-    with TemporaryDirectory() as temp_root:
+    with TemporaryDirectory(prefix="download_", dir=get_download_temp_root()) as temp_root:
         try:
             for file_info in download_files:
                 if not gui.is_downloading:

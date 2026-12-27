@@ -25,13 +25,24 @@ NOTE_BUDGET_BYTES = 48_000
 _SYMBOL_BUDGET_STEPS = ((MAX_PUBLISH_METHODS, MAX_PUBLISH_FIELDS),
                         (300, 200), (120, 80), (40, 30), (0, 0))
 
-def note_key() -> str:
-    """笔记键相关处理。"""
+def _note_address() -> str:
+    """云端配置里 ``hook_index`` 的原始地址（可能带 ``note/`` 等路由前缀）。"""
     try:
         from functions.base.config.web_config import get_webnote
         address, _pwd = get_webnote(CONFIG_NOTE_ID)
         if address:
             return str(address)
+    except Exception:
+        pass
+    return DEFAULT_NOTE_KEY
+
+def note_key() -> str:
+    """笔记纯名称（用于展示、日志与写回，不含 ``data/`` / ``note/`` 前缀）。"""
+    try:
+        from functions.base.config.web_config import split_note_address
+        _route, name = split_note_address(_note_address())
+        if name:
+            return name
     except Exception:
         pass
     return DEFAULT_NOTE_KEY
@@ -294,7 +305,7 @@ def pull_cloud(allow_refresh: bool = False, on_log=None) -> HookIndex | None:
         log(f"[hook_index] 云端笔记模块不可用: {exc}")
         return None
     key = note_key()
-    note = Note(CONFIG_NOTE_ID, key)
+    note = Note(CONFIG_NOTE_ID, _note_address())
     try:
         note.fetch_note_info(allow_refresh=allow_refresh)
     except Exception as exc:  # noqa: BLE001
@@ -326,7 +337,7 @@ def push_cloud(index: HookIndex, on_log=None) -> dict:
         log(f"[hook_index] 发布体积 {len(payload)} 字节仍偏大（预算 {NOTE_BUDGET_BYTES}），"
             f"笔记服务可能以 413 拒绝")
     key = note_key()
-    note = Note(CONFIG_NOTE_ID, key)
+    note = Note(CONFIG_NOTE_ID, _note_address())
     try:
         result = note.update_note_content(payload)
     except Exception as exc:  # noqa: BLE001

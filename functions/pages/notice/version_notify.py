@@ -53,6 +53,44 @@ def cached_version_payload():
     payload = _MEM.get("payload")
     return dict(payload) if isinstance(payload, dict) else None
 
+def forget_version_cache(clear_info=True):
+    """清掉内存中的版本信息/弹窗数据，避免失败 URL 被后续重试继续复用。"""
+    _MEM["payload"] = None
+    if clear_info:
+        _MEM["info"] = None
+
+def _invalidate_download_url(url):
+    """下载失败时同时清理蓝奏直链缓存、版本笔记缓存和版本弹窗缓存。"""
+    try:
+        from functions.web_update.lanzou_utils import InvalidateDirectLink
+        InvalidateDirectLink(url)
+    except Exception:
+        pass
+    try:
+        from functions.base.config.web_config import (
+            get_embedded_webnote_address, get_webnote,
+        )
+        from functions.webFunc.Webnote import cache_write, memo_clear
+        keys = []
+        try:
+            address = get_webnote("version_info")[0]
+            if address:
+                keys.append(address)
+        except Exception:
+            pass
+        try:
+            embedded = get_embedded_webnote_address("version_info")
+            if embedded and embedded not in keys:
+                keys.append(embedded)
+        except Exception:
+            pass
+        for key in keys:
+            cache_write(key, "")
+        memo_clear()
+    except Exception:
+        pass
+    forget_version_cache(clear_info=True)
+
 def register_web_pusher(pusher):
     """注册 Web 端版本弹窗推送函数。"""
     global _WEB_PUSHER
@@ -97,10 +135,13 @@ def collect_version_info(allow_refresh=False):
             return result
         info = loads(note.note_content)
         latest = str(info.get("latest_release_version") or "").strip()
-        entry = info.get("versions", {}).get(latest, {}) if latest else {}
+        from functions.base.config.version_compare import (
+            is_newer_version, lookup_version_entry,
+        )
+        entry = lookup_version_entry(info.get("versions"), latest) if latest else {}
         result["latest"] = latest
         result["entry"] = entry if isinstance(entry, dict) else {}
-        from functions.base.config.version_compare import is_newer_version
+        result["used_cache"] = bool(getattr(note, "used_cache", False))
         result["has_update"] = bool(latest and is_newer_version(latest, current))
         remember_version_info(result)
     except Exception as e:
@@ -236,6 +277,7 @@ def start_version_download(version_name, url, push):
             import traceback
             print(f"[Update] 下载安装失败: {e}")
             print(traceback.format_exc())
+            _invalidate_download_url(url)
             push({"stage": "error", "text": f"更新失败: {e}"})
         finally:
             with _DOWNLOAD_LOCK:
@@ -247,11 +289,11 @@ def start_version_download(version_name, url, push):
 def _download_and_install(version_name, url, push):
     """下载更新包、校验并解压安装到 cache/new_version。"""
     import shutil
-    import subprocess
 
     from functions.web_update.zeroasso_download import (
         download_file_with_gui, extract_7z_file, verify_download,
     )
+    from functions.update.updater_launcher import launch_updater
 
     version_name = str(version_name or "").strip() or "latest"
     target_root = os.path.join(_PROJECT_ROOT, "cache", "new_version")
@@ -259,23 +301,43 @@ def _download_and_install(version_name, url, push):
     os.makedirs(temp_dir, exist_ok=True)
     temp_file = os.path.join(temp_dir, "FaustLauncher_%s.zip" % version_name.replace(".", "_"))
 
+    def fail(text, *, clear_url=True):
+        """推送失败状态并让下一次重试重新获取云端最新下载地址。"""
+        if clear_url:
+            _invalidate_download_url(url)
+        for stale in (temp_file, temp_file + ".part"):
+            try:
+                if os.path.exists(stale):
+                    os.remove(stale)
+            except OSError:
+                pass
+        push({"stage": "error", "text": text})
+
     print(f"[Update] 开始下载新版本 {version_name}: {url}", flush=True)
     push({"stage": "status", "text": f"正在下载 {version_name} 安装包…"})
+
+    # 清理上次失败残留的包和 .part，避免换了新 URL 后仍续传旧链接的数据。
+    for stale in (temp_file, temp_file + ".part"):
+        try:
+            if os.path.exists(stale):
+                os.remove(stale)
+        except OSError:
+            pass
 
     gui = _ProgressGui(push)
     ok = download_file_with_gui(url, temp_file, gui, "正在下载更新包…")
     if ok is False or not os.path.exists(temp_file):
-        push({"stage": "error", "text": "更新包下载失败, 请检查网络后重试"})
+        fail("更新包下载失败, 请检查网络后重试")
         return
     if not verify_download(temp_file):
-        push({"stage": "error", "text": "更新包不完整 (文件校验失败), 请重试"})
+        fail("更新包不完整 (文件校验失败), 请重试")
         return
 
     push({"stage": "status", "text": "下载完成, 正在解压安装包…"})
     shutil.rmtree(target_root, ignore_errors=True)
     os.makedirs(target_root, exist_ok=True)
     if not extract_7z_file(temp_file, target_root):
-        push({"stage": "error", "text": "更新包解压失败, 请重试"})
+        fail("更新包解压失败, 请重试")
         return
     try:
         os.remove(temp_file)
@@ -288,12 +350,12 @@ def _download_and_install(version_name, url, push):
         if len(sub) == 1 and os.path.exists(os.path.join(target_root, sub[0], "FaustLauncher.exe")):
             new_dir = os.path.join(target_root, sub[0])
         else:
-            push({"stage": "error", "text": "更新包结构异常 (未找到 FaustLauncher 目录)"})
+            fail("更新包结构异常 (未找到 FaustLauncher 目录)")
             return
 
     exe_path = os.path.join(new_dir, "FaustLauncher.exe")
     if not os.path.exists(exe_path):
-        push({"stage": "error", "text": "更新包中未找到 FaustLauncher.exe"})
+        fail("更新包中未找到 FaustLauncher.exe")
         return
 
     push({"stage": "status", "text": "正在同步设置并准备安装…"})
@@ -305,20 +367,34 @@ def _download_and_install(version_name, url, push):
 
     updater = os.path.join(new_dir, "updater.vbs")
     if not os.path.exists(updater):
-        push({"stage": "error", "text": "更新包中未找到更新器 updater.vbs, 请手动解压覆盖"})
+        fail("更新包中未找到更新器 updater.vbs, 请手动解压覆盖")
         return
 
-    push({"stage": "ready", "percent": 100, "text": "更新准备完成, 即将重启并安装新版本…"})
     print("[Update] 新版本准备完成, 启动更新器并退出启动器", flush=True)
+    launch_ok, elevated, error = launch_updater(
+        updater, new_dir, os.getpid(), logger=print)
+    if not launch_ok:
+        fail(error or "启动更新器失败，请检查管理员权限", clear_url=False)
+        return
+    push({"stage": "ready", "percent": 100, "text": "更新准备完成, 即将重启并安装新版本…"})
     time.sleep(1.2)
-    subprocess.Popen(["wscript.exe", updater, str(os.getpid())], cwd=new_dir, close_fds=True)
     os._exit(0)
 
-def manual_payload():
-    """用户手动点“版本信息”时用的 payload：复用缓存并取消强制更新标记。"""
+def manual_payload(refresh=False):
+    """用户手动点“版本信息”时用的 payload：默认返回缓存并取消强制更新标记。"""
+    if refresh:
+        info = collect_version_info(allow_refresh=True)
+        if info.get("latest") and not info.get("error"):
+            entry = dict(info.get("entry") or {})
+            entry["version_name"] = info.get("latest") or ""
+            title = "发现新版本" if info.get("has_update") else "已是最新版本"
+            return build_payload(info.get("current"), entry, title,
+                                 has_new_version=info.get("has_update"), forced=False)
+
     payload = cached_version_payload()
     if payload:
         payload["forced"] = False
+        payload["auto_start"] = False
         return payload
     info = cached_version_info()
     if not info:

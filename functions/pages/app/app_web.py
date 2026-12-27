@@ -3486,7 +3486,7 @@ class AppApi:
                 raise ValueError(f'现有资源路径不是普通目录: {dest}')
 
             backup_root = tempfile.mkdtemp(
-                prefix='.faust-resource-backup-',
+                prefix='resource_backup_',
                 dir=self._cache_temp_dir('resource_backup'))
             backup = os.path.join(backup_root, local_dir)
             addon_stopped = False
@@ -3617,7 +3617,7 @@ class AppApi:
         """验证本地 ZIP/7z，再将资源移入安装目录。"""
         try:
             with tempfile.TemporaryDirectory(
-                    prefix='.faust-install-',
+                    prefix='install_',
                     dir=self._cache_temp_dir('install_tmp'),
                     ignore_cleanup_errors=True) as staging:
                 extract_dir = os.path.join(staging, self._archive_stage_name(archive))
@@ -4442,7 +4442,7 @@ if %errorlevel% equ 0 (
         if cancelled():
             return False
         with tempfile.TemporaryDirectory(
-                prefix='.faust-download-',
+                prefix='download_',
                 dir=self._cache_temp_dir('download_tmp'),
                 ignore_cleanup_errors=True) as staging:
             unpacked = os.path.join(staging, 'package')
@@ -4907,9 +4907,11 @@ if %errorlevel% equ 0 (
             if not note.note_content.strip():
                 return {'current': current, 'has_update': False, 'error': '未配置版本信息'}
             info = loads(note.note_content)
-            latest = (info.get('latest_release_version') or '').strip()
-            from functions.base.config.version_compare import is_newer_version
-            entry = info.get('versions', {}).get(latest, {}) if latest else {}
+            latest = str(info.get('latest_release_version') or '').strip()
+            from functions.base.config.version_compare import (
+                is_newer_version, lookup_version_entry,
+            )
+            entry = lookup_version_entry(info.get('versions'), latest) if latest else {}
             return {
                 'current': current,
                 'latest': latest,
@@ -4953,10 +4955,10 @@ if %errorlevel% equ 0 (
             return False
 
     def get_version_modal(self):
-        """获取版本modal。"""
+        """获取版本modal（手动打开时强制刷新云端，避免展示过期下载地址）。"""
         try:
             from functions.pages.notice.version_notify import manual_payload
-            payload = manual_payload()
+            payload = manual_payload(refresh=True)
             self._version_payload = dict(payload)
             return payload
         except Exception as e:
@@ -5025,19 +5027,27 @@ if %errorlevel% equ 0 (
             from functions.pages.notice.version_notify import (
                 collect_version_info, start_version_download,
             )
-            payload = getattr(self, '_version_payload', None) or {}
-            url = str(payload.get('url') or '')
-            version = str(payload.get('latest') or '')
+            payload = dict(getattr(self, '_version_payload', None) or {})
+            url = str(payload.get('url') or '').strip()
+            version = str(payload.get('latest') or '').strip()
             if not url:
+                # 没有可信 URL（首次启动未拿到或上次下载失败已清空缓存）时，
+                # 必须重新拉云端最新版本条目，不能反复重试旧地址。
                 info = collect_version_info(allow_refresh=True)
                 entry = info.get('entry') or {}
-                url = str(entry.get('url') or entry.get('bilibili_url') or '')
-                version = str(info.get('latest') or version)
-            if not url:
-                return {'ok': False, 'error': '未获取到新版本下载地址, 请稍后重试'}
+                url = str(entry.get('url') or entry.get('bilibili_url') or '').strip()
+                version = str(info.get('latest') or version).strip()
+                if not url:
+                    return {'ok': False, 'error': '获取最新下载地址失败, 请检查网络后重试'}
+                payload['url'] = url
+                payload['latest'] = version
+                self._version_payload = payload
 
             def _push(data):
                 """内部推送相关操作。"""
+                if isinstance(data, dict) and data.get('stage') == 'error':
+                    # 下载失败后清空缓存，下一次点击“重新下载”会重新获取云端地址。
+                    self._version_payload = None
                 self._push_event('version_update', data)
 
             ok = start_version_download(version, url, _push)

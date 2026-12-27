@@ -20,6 +20,8 @@ from contextlib import contextmanager, nullcontext
 
 import requests
 
+from functions.base.config.web_config import split_note_address
+
 if getattr(sys, "frozen", False):
     _PROJECT_ROOT = os.path.dirname(os.path.abspath(sys.executable))
 else:
@@ -99,6 +101,27 @@ def get_note_bases():
         pass
     return bases or list(DEFAULT_BASES)
 
+def _split_ref(value):
+    """把带可选路由前缀的地址拆成 ``(route, 纯笔记名)``。"""
+    return split_note_address(value)
+
+def _template_route(template):
+    """根据 URL 模板识别它对应的笔记链路（data / note）。"""
+    text = str(template or "").lower()
+    if "/api/data/" in text:
+        return "data"
+    if "/note/" in text or text.rstrip("/").endswith("/note"):
+        return "note"
+    return ""
+
+def _templates_for_route(bases, route):
+    """只保留指定路由的模板；没有前缀时保持全部模板顺序自动回退。"""
+    bases = list(bases or [])
+    if not route:
+        return bases
+    matched = [item for item in bases if _template_route(item) == route]
+    return matched or bases
+
 _PUBLISH_ROUTE_ENV = {
     "note_write": "NOTE_WRITE_ROUTE",
     "version_add": "VERSION_ADD_ROUTE",
@@ -107,7 +130,7 @@ _PUBLISH_ROUTE_ENV = {
 
 
 def _publish_route(name):
-    """从私有配置或 CI 环境变量读取业务发布路由，源码里不硬编码路径。"""
+    """从私有配置的 ``routes``（或 CI 环境变量）读取业务发布路由。"""
     env_key = _PUBLISH_ROUTE_ENV.get(name)
     if env_key:
         from_env = os.environ.get(env_key, "").strip()
@@ -115,7 +138,7 @@ def _publish_route(name):
             return from_env
     try:
         from functions.base.config.web_config import get_web_config
-        routes = (get_web_config() or {}).get("publish_routes")
+        routes = (get_web_config() or {}).get("routes")
         if isinstance(routes, dict):
             path = routes.get(name)
             if isinstance(path, str) and path.strip():
@@ -148,8 +171,14 @@ def _build_url(template, key):
     return t.rstrip("/") + "/" + str(key)
 
 def _cache_stem(key):
-    """把笔记名转成安全的文件名片段（非法字符替换为下划线，最长 80 字）。"""
-    return re.sub(r"[^0-9A-Za-z._\-]", "_", str(key))[:80] or "note"
+    """把笔记名转成安全的文件名片段（非法字符替换为下划线，最长 80 字）。
+
+    带 ``data/`` / ``note/`` 路由前缀时只取真实笔记名，保证和旧缓存文件名
+    完全兼容，避免升级后旧缓存失效。
+    """
+    _route, name = _split_ref(key)
+    text = name or str(key or "")
+    return re.sub(r"[^0-9A-Za-z._\-]", "_", text)[:80] or "note"
 
 def _cache_path(key):
     """返回某个笔记名对应的磁盘缓存文件路径。"""
@@ -166,7 +195,11 @@ def configured_note_names():
     def add(value):
         """添加相关操作。"""
         text = str(value or "").strip()
-        if text and text not in names:
+        if not text:
+            return
+        _route, name = _split_ref(text)
+        text = name or text
+        if text not in names:
             names.append(text)
 
     try:
@@ -283,14 +316,18 @@ def memo_get(keys, ttl):
     if ttl <= 0:
         return None
     now = time.time()
-    for k in keys:
-        item = _MEMO.get(k)
+    for raw in keys:
+        _route, key = _split_ref(raw)
+        key = key or str(raw or "")
+        item = _MEMO.get(key)
         if item and now - item[1] < ttl:
-            return item[0], k, now - item[1]
+            return item[0], key, now - item[1]
     return None
 
 def memo_put(key, text):
     """把内容放进进程内短期缓存；key 为空时什么都不做。"""
+    _route, name = _split_ref(key)
+    key = name or str(key or "")
     if key:
         _MEMO[key] = (text, time.time())
 
@@ -373,11 +410,13 @@ def _fetch_by_ip(url, host, ips, timeout):
 def _fetch_note(keys, verbose=True):
     """按候选笔记名/URL 模板逐个尝试网络读取，成功时顺手写磁盘缓存。
 
+    候选地址可带 ``data/`` 或 ``note/`` 路由前缀，此时只走对应链路，不再
+    先试探另一个接口；没有前缀的旧地址仍按配置里的模板顺序自动回退。
     总耗时受 ``BUDGET_*`` 限制：有缓存时预算更短。常规线路失败再尝试 DoH
     解析出的 IPv4 直连。
 
     Args:
-        keys: 候选笔记名（字符串或列表）。
+        keys: 候选笔记名（字符串或列表，可带路由前缀）。
         verbose: 是否把每次尝试打到终端。
 
     Returns:
@@ -386,11 +425,15 @@ def _fetch_note(keys, verbose=True):
     """
     if isinstance(keys, str):
         keys = [keys]
+    raw_keys = [str(k or "").strip() for k in (keys or []) if str(k or "").strip()]
+    if not raw_keys:
+        return "", "", "", "笔记名为空"
     _prune_once()
     bases = get_note_bases()
     cached_text = ""
-    for k in keys:
-        c, _age = cache_read(k)
+    for raw in raw_keys:
+        _route, name = _split_ref(raw)
+        c, _age = cache_read(name or raw)
         if c:
             cached_text = c
             break
@@ -398,9 +441,20 @@ def _fetch_note(keys, verbose=True):
     conn_to = 3 if cached_text else CONNECT_TIMEOUT
     last_err = ""
 
-    for key in keys:
-        http_level_fail = False
-        for template in bases:
+    candidates = []
+    seen_refs = set()
+    for raw in raw_keys:
+        route, name = _split_ref(raw)
+        name = name or raw
+        ref = (route, name)
+        if ref in seen_refs:
+            continue
+        seen_refs.add(ref)
+        candidates.append((route, name))
+
+    for route, key in candidates:
+        for template in _templates_for_route(bases, route):
+            http_level_fail = False
             url = _build_url(template, key)
             host = ""
             try:
@@ -463,7 +517,8 @@ def _fetch_note(keys, verbose=True):
                         return text, url, key, ""
                     last_err = f"[{key}] DoH 直连仍失败"
 
-    _last_error[keys[0]] = last_err or "未知错误"
+    _first_route, first_name = _split_ref(raw_keys[0])
+    _last_error[first_name or raw_keys[0]] = last_err or "未知错误"
     return "", "", "", last_err or "未知错误"
 
 def _fetch_text(key, verbose=True):
@@ -523,6 +578,9 @@ def write_note(key, value, update_url=None):
     """
     url = update_url or get_update_url()
     key = str(key or "")
+    _route, plain_key = _split_ref(key)
+    if plain_key:
+        key = plain_key
     value = "" if value is None else str(value)
     if not key:
         return {"status": 0, "error": "笔记名为空", "method": "", "req_id": None}
@@ -594,7 +652,7 @@ def post_publish(name, payload, timeout=60):
     url = publish_url(name)
     if not url:
         return {"status": 0, "method": "", "req_id": None,
-                "error": f"私有配置缺少 publish_routes.{name}，已拒绝发布"}
+                "error": f"私有配置缺少 routes.{name}，已拒绝发布"}
     headers = dict(_HEADERS)
     headers["Authorization"] = "Bearer " + token
     headers["Content-Type"] = "application/json"
@@ -649,9 +707,15 @@ class Note:
         """
         self.note_id = id_name if id_name else address
         self._requested = str(address or "")
-        self.note_name = self._requested
+        self._requested_route, requested_name = _split_ref(self._requested)
+        self.note_name = requested_name or self._requested
         self.pwd = pwd
-        self.note_url = _build_url(get_note_bases()[0], self.note_name) if self.note_name else ""
+        if self.note_name:
+            template = _templates_for_route(
+                get_note_bases(), self._requested_route)[0]
+            self.note_url = _build_url(template, self.note_name)
+        else:
+            self.note_url = ""
         self.read_only = read_only
         self.note_content = ""
         self.req_id = None
@@ -663,14 +727,26 @@ class Note:
         self.used_cache = False
 
     def _candidate_keys(self):
-        """候选笔记名列表：显式地址在前，内嵌配置地址在后。"""
+        """候选笔记名列表：显式地址在前，内嵌配置地址在后。
+
+        保留 ``data/`` / ``note/`` 路由前缀；若兜底的内嵌地址没写前缀，
+        但和显式地址是同一个笔记名，则继承显式地址的路由，避免再次走错接口。
+        """
         keys = []
+        preferred_route = getattr(self, "_requested_route", "")
+        _req_route, preferred_name = _split_ref(self._requested)
 
         def add(k):
             """添加相关操作。"""
-            k = str(k or "").strip()
-            if k and k not in keys:
-                keys.append(k)
+            raw = str(k or "").strip()
+            if not raw:
+                return
+            route, name = _split_ref(raw)
+            name = name or raw
+            if preferred_route and not route and name == preferred_name:
+                raw = preferred_route + "/" + name
+            if raw not in keys:
+                keys.append(raw)
 
         add(self._requested)
         try:
@@ -681,14 +757,16 @@ class Note:
         return keys or [self._requested]
 
     def _use_key(self, key):
-        """记录本次实际命中的笔记名，配置名和得到的内嵌名不一致时打印提示。"""
-        key = str(key or "").strip()
-        if not key:
+        """记录本次实际命中的笔记名（去掉路由前缀），与配置名不一致时提示。"""
+        _route, name = _split_ref(key)
+        name = name or str(key or "").strip()
+        if not name:
             return
-        if key != self._requested:
-            print(f"[Cloud] {self.note_id} 使用内嵌配置里的笔记名: {key} "
-                  f"(本地配置写的是 {self._requested})")
-        self.note_name = key
+        _req_route, req_name = _split_ref(self._requested)
+        if req_name and name != req_name:
+            print(f"[Cloud] {self.note_id} 使用内嵌配置里的笔记名: {name} "
+                  f"(本地配置写的是 {req_name})")
+        self.note_name = name
 
     def fetch_note_info(self, allow_refresh=False):
         """按 memo → 网络 → 磁盘缓存的顺序读取笔记内容。

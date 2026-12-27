@@ -1169,6 +1169,7 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
     """下载和启动相关处理。"""
     from functions.base.game.game_launcher import GameLauncher
     from functions.web_update.zeroasso_download import main_gui as download_translation, DownloadGUI, download_and_extract_gui
+    from functions.web_update.download_utils import get_download_temp_root
     from functions.web_update.update_resource import check_resource_update
     from functions.fancy.bubble_transfer import main as transfer_bubble
     import os
@@ -1255,9 +1256,10 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
 
             _push_step('download')
             # 每次下载使用独立暂存目录，避免合入上次失败的残留或误删 lang/ 下其他文件。
+            download_tmp_root = get_download_temp_root()
             with TemporaryDirectory(
-                prefix=".translation-",
-                dir="lang",
+                prefix="lang_download_",
+                dir=download_tmp_root,
                 ignore_cleanup_errors=True,
             ) as download_path:
                 gui = download_translation(main_root, download_path)

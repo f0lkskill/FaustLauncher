@@ -79,7 +79,7 @@ class SteamTicketSession:
             raise SteamTicketError("steam_api_dll_missing")
         os.environ["SteamAppId"] = str(APP_ID)
         os.environ["SteamGameId"] = str(APP_ID)
-        self._appid_dir = tempfile.mkdtemp(prefix="faust-steam-")
+        self._appid_dir = tempfile.mkdtemp(prefix="faust_steam_")
         try:
             appid_file = Path(self._appid_dir) / "steam_appid.txt"
             appid_file.write_text(str(APP_ID), encoding="ascii")

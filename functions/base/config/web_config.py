@@ -37,8 +37,34 @@ def _embedded_dict() -> dict:
     except Exception:
         return {}
 
+WEBNOTE_NOTE_TYPES = ("data", "note")
+
+def _compose_webnote_ref(item) -> str:
+    """把 ``webnote`` 条目合成为带路由前缀的地址。
+
+    新格式为 ``{"address": "FaustLauncher", "type": "note"}``：
+    ``type`` 是 ``data`` / ``note`` 时自动合成 ``data/地址`` / ``note/地址``，
+    交给 Webnote 直接选择 SQLite 数据库接口或传统笔记接口。旧格式（字符串、
+    不带 type、地址自身已带前缀）继续兼容；``url`` / ``key`` 等其他 type
+    直接返回地址，不参与笔记路由。
+    """
+    if isinstance(item, dict):
+        address = str(item.get("address") or "").strip()
+        if not address:
+            return ""
+        route = str(item.get("type") or "").strip().lower()
+        if route in WEBNOTE_NOTE_TYPES:
+            old_route, name = split_note_address(address)
+            if old_route:
+                address = name
+            return f"{route}/{address}" if address else ""
+        return address
+    if isinstance(item, str):
+        return item.strip()
+    return ""
+
 def _warn_if_webnote_differs(local: dict, embedded: dict) -> None:
-    """本地与内嵌配置的笔记地址不一致时打印提醒（只做诊断，不改配置）。"""
+    """本地与内嵌配置的笔记地址/访问类型不一致时打印提醒（只做诊断，不改配置）。"""
     try:
         a = (local.get("webnote") or {})
         b = (embedded.get("webnote") or {})
@@ -46,12 +72,12 @@ def _warn_if_webnote_differs(local: dict, embedded: dict) -> None:
             return
         diffs = []
         for k in b:
-            va = (a.get(k) or {}).get("address", "") if isinstance(a.get(k), dict) else (a.get(k) or "")
-            vb = (b.get(k) or {}).get("address", "") if isinstance(b.get(k), dict) else (b.get(k) or "")
-            if va and vb and str(va) != str(vb):
+            va = _compose_webnote_ref(a.get(k))
+            vb = _compose_webnote_ref(b.get(k))
+            if va and vb and va != vb:
                 diffs.append(f"{k}: 本地 {va} / 内嵌 {vb}")
         if diffs:
-            print("[Cloud] 本地 config/web_config.json 与内嵌配置的笔记地址不一致: " + " | ".join(diffs))
+            print("[Cloud] 本地 config/web_config.json 与内嵌配置的笔记地址或访问类型不一致: " + " | ".join(diffs))
             print("[Cloud] 若本地配置是旧版本残留, 建议删除 exe 同目录的 config/web_config.json (将自动改用内嵌配置)")
     except Exception:
         pass
@@ -88,13 +114,9 @@ def get_config_source() -> str:
     return _config_source or "未知"
 
 def get_embedded_webnote_address(key: str) -> str:
-    """只从内嵌配置里取某个笔记的地址，忽略本地文件（用于候选地址兜底）。"""
+    """只从内嵌配置里取某个笔记的地址（已合成路由前缀），忽略本地文件。"""
     item = (_embedded_dict().get("webnote") or {}).get(key)
-    if isinstance(item, dict):
-        return str(item.get("address") or "")
-    if isinstance(item, str):
-        return item
-    return ""
+    return _compose_webnote_ref(item)
 
 def _get_webnote_item(key: str):
     """从当前生效配置里取某个 webnote 条目（可能是字符串或字典）。"""
@@ -104,21 +126,43 @@ def _get_webnote_item(key: str):
     return data.get(key)
 
 def get_webnote_address(key: str) -> str:
-    """取某个笔记的地址；条目是字符串时直接当作地址。"""
-    item = _get_webnote_item(key)
-    if isinstance(item, dict):
-        return item.get('address', '') or ''
-    if isinstance(item, str):
-        return item
-    return ''
+    """取某个笔记的地址（已按配置 type 合成 data/ 或 note/ 前缀）。"""
+    return _compose_webnote_ref(_get_webnote_item(key))
+
+def split_note_address(value) -> tuple[str, str]:
+    """拆出笔记地址里的路由前缀。
+
+    ``web_config.json`` 的 ``webnote`` 条目用 ``type`` 声明访问链路
+    （``"type": "data"`` → ``/api/data/{key}``，``"type": "note"`` →
+    ``/note/{key}``），``get_webnote`` 会把它合成为 ``data/笔记名`` 或
+    ``note/笔记名`` 再交给 Webnote。这里同时直接解析这种前缀写法，兼容旧
+    配置或调用方手动传入 ``data/笔记名`` 的情况。
+
+    没有前缀时返回 ``("", 原值)``，继续保持逐模板自动回退。前缀不区分
+    大小写，URL（如 ``font`` 的蓝奏链接）不受影响。
+    """
+    text = str(value or "").strip()
+    if not text:
+        return "", ""
+    lowered = text.lower()
+    for route in ("data", "note"):
+        prefix = route + "/"
+        if lowered.startswith(prefix):
+            name = text[len(prefix):].strip()
+            return (route, name) if name else ("", text)
+    return "", text
 
 def get_webnote(key: str) -> tuple[str, str]:
-    """取某个笔记的 ``(地址, 提取码)``；老配置里的字符串条目默认为无码。"""
+    """取某个笔记的 ``(带路由前缀的地址, 提取码)``。
+
+    条目是字符串或没有 ``type`` 的旧配置时原样返回地址；``font`` 等 URL
+    条目和 ``simplenote_api_key`` 等其他类型也原样返回。
+    """
     item = _get_webnote_item(key)
     if isinstance(item, dict):
-        return (item.get('address', '') or '', item.get('pwd', '') or '')
+        return (_compose_webnote_ref(item), item.get('pwd', '') or '')
     if isinstance(item, str):
-        return (item, '')
+        return (item.strip(), '')
     return ('', '')
 
 def get_api_base() -> str:

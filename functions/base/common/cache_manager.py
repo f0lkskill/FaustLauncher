@@ -67,6 +67,7 @@ REAL_CACHE_PATHS = (
     "achievement",
     "addon_host.lock",
     "artifacts",
+    "download_tmp",
     "icons",
     "il2cpp_exports",
     "lanzou_cooldown.json",
@@ -75,6 +76,10 @@ REAL_CACHE_PATHS = (
     "new_version_pkg",
     "res_icons",
     "theme_icons",
+    "update_bak",
+    "update_choice.json",
+    "update_tmp",
+    "updater.log",
     "webnote",
     "workshop",
 )

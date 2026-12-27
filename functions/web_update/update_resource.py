@@ -60,12 +60,13 @@ def update_resource(dow_root, download_files, res, auto_close=True):
         raise ValueError("无效的资源名称。")
     root = Path("resources")
     root.mkdir(exist_ok=True)
+    from functions.web_update.download_utils import get_download_temp_root
     try:
         # 最多尝试三轮；只有下载成功且暂存目录非空时才替换正式目录。
         for _ in range(3):
             if not dow_root.is_downloading:
                 return False
-            with TemporaryDirectory(prefix=".download-", dir=root) as tmp:
+            with TemporaryDirectory(prefix="res_download_", dir=get_download_temp_root()) as tmp:
                 ok = download_and_extract_gui(dow_root, tmp, download_files, False)
                 if ok and dow_root.is_downloading and any(Path(tmp).iterdir()):
                     replace_tree(tmp, root / res)

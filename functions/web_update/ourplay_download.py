@@ -303,7 +303,9 @@ def convert_god_package(extract_dir: str, refer_root: str) -> str:
 
 def prepare_ourplay_dir(zip_path: str, refer_root: str = "") -> tuple[str, str]:
     """准备ourplay目录。"""
-    temp_dir = tempfile.mkdtemp(prefix="ourplay_")
+    from functions.web_update.download_utils import get_download_temp_root
+
+    temp_dir = tempfile.mkdtemp(prefix="ourplay_", dir=get_download_temp_root())
     try:
         if not extract_translation_zip(zip_path, temp_dir):
             raise RuntimeError("OurPlay 汉化包解压失败")

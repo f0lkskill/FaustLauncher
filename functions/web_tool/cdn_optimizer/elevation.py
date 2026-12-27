@@ -163,7 +163,7 @@ def _exchange_root() -> Path:
     last_error: Optional[OSError] = None
     for root in candidates:
         for _attempt in range(5):
-            path = root / f"faust-cdn-elev-{uuid.uuid4().hex[:12]}"
+            path = root / f"faust_cdn_elev_{uuid.uuid4().hex[:12]}"
             try:
                 os.mkdir(path)
                 return path
