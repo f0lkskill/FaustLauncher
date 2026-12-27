@@ -628,7 +628,7 @@
 
     if (!result) {
       var text = '暂无结果';
-      if (isBusy() && s.stage === 'cloudflare') text = s.message || '测速中';
+      if (isBusy() && s.stage === 'cloudflare') text = '测速中';
       body.appendChild(makeEmpty(text));
       return;
     }
@@ -676,7 +676,10 @@
     var names = Object.keys(endpoints);
     if (!names.length) return;
 
-    var sig = JSON.stringify([endpoints, results, s.status, s.stage, s.mode]);
+    var sig = JSON.stringify([
+      endpoints, results, s.status, s.stage, s.mode,
+      s.progress && s.progress.domain
+    ]);
     if (state.renderSigs.cfront === sig) return;
     state.renderSigs.cfront = sig;
     clear(box);
@@ -720,7 +723,7 @@
         var emptyText = '暂无结果';
         if (isBusy() && s.stage === 'cloudfront') {
           if (s.progress && s.progress.domain === ep.domain) {
-            emptyText = s.message || '探测中';
+            emptyText = '探测中';
           } else {
             emptyText = '等待探测';
           }
