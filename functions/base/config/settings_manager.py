@@ -88,12 +88,14 @@ class SettingsManager:
             try:
                 if not all(self.set_setting(key, value) for key, value in changes.items()):
                     return False
+                # 所有值都与原值相同时无需写盘，避免无意义的磁盘 I/O 和备份覆盖。
                 if all(self.settings[k] == previous[k] for k in changes):
                     committed = True
                 else:
                     committed = self.save_settings()
                 return committed
             finally:
+                # 只有确认提交成功才保留新值；失败（异常或返回 False）时整体回滚。
                 if not committed:
                     self.settings.update(previous)
 

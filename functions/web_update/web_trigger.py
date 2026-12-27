@@ -47,13 +47,18 @@ class WebTrigger:
         data = self._get_note_info(note, allow_refresh=allow_refresh)
         if not isinstance(data, list) or not data or not isinstance(data[0], dict):
             raise ValueError("暂时无法读取资源目录，请检查网络后重试。")
+
+        # 第 0 页是头部信息，total_page 允许数字字符串或整数；
+        # total_page 必须小于实际页数，否则说明云端分页还没同步完整。
         total = data[0].get("total_page")
         if isinstance(total, str) and total.isdigit():
             total = int(total)
         if type(total) is not int or total < 0 or total >= len(data):
             raise ValueError("资源目录分页不完整，请刷新后重试。")
+
+        # 后续页面既可能是 {"items": [...]} 包装格式，也可能直接是资源列表。
         pages = []
-        for page in data[1:total+1]:
+        for page in data[1:total + 1]:
             items = page.get("items") if isinstance(page, dict) else page
             if not isinstance(items, list):
                 raise ValueError("资源目录内容不完整，请刷新后重试。")
@@ -104,7 +109,8 @@ class WebTrigger:
         try:
             from functions.base.player_core import user_api
             result = user_api.report_download(clean, kind)
-        except Exception as exc:  # noqa: BLE001
+        except (OSError, ValueError, KeyError, TypeError, RuntimeError, AttributeError) as exc:
+            # 下载计数上报只是统计，失败只记录日志，不影响下载本身。
             print(f"[Cloud] 下载上报失败({kind}:{clean}): {type(exc).__name__}: {exc}")
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
         

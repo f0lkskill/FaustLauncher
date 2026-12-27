@@ -149,6 +149,7 @@ class GameLauncher:
             try:
                 result = step()
                 if label == "LaunchGame":
+                    # 启动步骤明确返回 False 才算失败；旧实现返回 None 时仍按成功处理。
                     launched = result is not False
             except Exception as e:
                 print(f"[{label}] 失败: {e}")
@@ -176,6 +177,7 @@ class GameLauncher:
             return
         from functions.base.common.deploy import replace_tree
         lang_root = os.path.abspath(os.path.join(self._game_path, "LimbusCompany_Data", "Lang"))
+        # 目标必须位于游戏 Lang 目录下一层，防止异常配置把汉化替换到其他目录。
         if os.path.dirname(os.path.abspath(target)) != lang_root:
             raise ValueError("汉化目录无效。")
         replace_tree(self._lang_dir, target)
@@ -800,7 +802,7 @@ class GameLauncher:
                 print(f"执行游戏启动回调失败: {e}")
 
     def _launch_game_process(self):
-        """内部启动游戏进程。"""
+        """内部启动游戏进程；启动失败返回 False，成功返回 True。"""
         from functions.base.game.load_mod import launch_game_process
         if launch_game_process() is False:
             return False

@@ -1255,7 +1255,11 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
 
             _push_step('download')
             # 每次下载使用独立暂存目录，避免合入上次失败的残留或误删 lang/ 下其他文件。
-            with TemporaryDirectory(prefix=".translation-", dir="lang", ignore_cleanup_errors=True) as download_path:
+            with TemporaryDirectory(
+                prefix=".translation-",
+                dir="lang",
+                ignore_cleanup_errors=True,
+            ) as download_path:
                 gui = download_translation(main_root, download_path)
                 finished = getattr(gui, "finished", None)
 
@@ -1263,13 +1267,13 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
                     """优先使用下载线程的完成事件，兼容旧版 GUI 的轮询标记。"""
                     return not finished.is_set() if finished is not None else gui.is_downloading
 
+                # 等待下载线程结束；每 0.08 秒检查一次取消请求，避免界面无响应。
                 while waiting_for_translation():
                     if is_cancel_requested():
                         gui.is_downloading = False
                         if finished is not None:
                             finished.wait()
                         raise _PipelineAborted()
-                    # 等待下载线程通知，避免忙轮询也不强依赖固定 sleep。
                     if finished is not None:
                         finished.wait(0.08)
                     else:
@@ -1281,15 +1285,24 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
                     raise RuntimeError("汉化包下载失败, 请检查网络或切换下载源后重试")
 
                 if is_ourplay:
+                    # OurPlay 安装逻辑自行替换目标目录，这里只检查版本文件是否就位。
                     if not os.path.isfile(os.path.join(lang_path, 'info', 'version.json')):
                         raise RuntimeError("OurPlay 汉化包安装失败，请查看日志。")
                 else:
-                    src_lang = os.path.join(download_path, 'LimbusCompany_Data', 'Lang', get_builtin_dir_name())
+                    # 零协会包解压在暂存目录内，取出 Lang 子目录原子替换正式汉化目录。
+                    src_lang = os.path.join(
+                        download_path,
+                        'LimbusCompany_Data',
+                        'Lang',
+                        get_builtin_dir_name(),
+                    )
                     if os.path.isdir(src_lang):
                         from functions.base.common.deploy import replace_tree
                         replace_tree(src_lang, lang_path)
                     elif not os.path.isdir(lang_path):
                         raise RuntimeError("未找到汉化文件，请重新检查汉化下载源。")
+
+                    # 仅在本地尚无字体时复制包内附带字体，避免覆盖用户自定义字体。
                     fonts = os.path.join(download_path, 'Font')
                     if os.path.isdir(fonts) and not os.path.exists('assets/Font/Context/ChineseFont.ttf'):
                         shutil.copytree(fonts, 'assets/Font', dirs_exist_ok=True)
@@ -1300,7 +1313,13 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
 
         if is_cancel_requested():
             raise _PipelineAborted()
-        gui_res = DownloadGUI(main_root, 'resources/', False, download_func=download_and_extract_gui)
+        gui_res = DownloadGUI(
+            main_root,
+            'resources/',
+            False,
+            download_func=download_and_extract_gui,
+        )
+        # 资源更新放到工作线程，主流水线继续响应取消请求并等待线程退出。
         worker = Thread(target=check_resource_update, args=(gui_res,), name="faust-resources")
         worker.start()
         while worker.is_alive():

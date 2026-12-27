@@ -618,6 +618,7 @@ class TranslationEngine:
         self._assign_layer_color(marker)
         self._active = marker
         created = self._persist_layer(marker)
+        # 先确保空图层文件已落盘，再保存全局状态；任一步失败都撤销内存与新建文件。
         if not created or not self._save_state():
             self._active = previous
             self._layers.pop(marker)
@@ -627,7 +628,10 @@ class TranslationEngine:
                 try:
                     os.remove(self._layer_path(marker))
                 except OSError as exc:
-                    return {"ok": False, "msg": f"{self._last_persist_error}，请检查新建的空图层: {exc}"}
+                    return {
+                        "ok": False,
+                        "msg": f"{self._last_persist_error}，请检查新建的空图层: {exc}",
+                    }
             return {"ok": False, "msg": self._last_persist_error}
         return {"ok": True, "msg": f"已创建 changes_{marker}.json，并设为编辑目标"}
 
@@ -656,6 +660,7 @@ class TranslationEngine:
                 self._state[new_marker] = self._state.pop(old_marker)
             if self._active == old_marker:
                 self._active = new_marker
+            # 磁盘文件先改名，再保存图层状态；状态保存失败时把文件改回原名并重新加载。
             if not self._save_state():
                 if os.path.exists(new_path):
                     os.rename(new_path, old_path)
@@ -676,6 +681,7 @@ class TranslationEngine:
         state = self._state.pop(marker, None)
         if self._active == marker:
             self._active = ""
+        # 先从状态中移除并落盘，成功后再删磁盘文件；任一步失败都恢复原状态。
         if not self._save_state():
             self._active = previous
             if state is not None:
@@ -702,6 +708,7 @@ class TranslationEngine:
         s = self._state.setdefault(marker, {})
         previous = s.copy()
         s["disabled"] = bool(disabled)
+        # 状态写盘失败时恢复原标记，避免内存显示已启用/禁用但磁盘仍是旧值。
         if not self._save_state():
             self._state[marker] = previous
             return {"ok": False, "msg": self._last_persist_error}
@@ -716,6 +723,7 @@ class TranslationEngine:
             return {"ok": False, "msg": f"修改记录文件不存在: {marker}"}
         previous = self._active
         self._active = marker
+        # 切换编辑目标同样需要落盘；失败时退回原来的活动图层。
         if not self._save_state():
             self._active = previous
             return {"ok": False, "msg": self._last_persist_error}
