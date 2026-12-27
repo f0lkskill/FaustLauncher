@@ -19,6 +19,7 @@ tmpdbg/
 .icon_src/
 *.dll
 test/
+/tests/
 settings.json.bak
 bubble_speech/
 siner_skill_info/
