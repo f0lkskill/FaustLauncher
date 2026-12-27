@@ -812,26 +812,33 @@ body.modal-open .res-card {
 .res-card.disabled .res-off-badge { display: flex; }
 .res-info { min-width: 0; flex: 1; }
 .res-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.res-title { font-size: 15px; font-weight: 600; color: var(--text); }
+.res-title { display: inline-flex; align-items: center; font-size: 15px; font-weight: 600; color: var(--text); }
 .res-ver-inline { font-size: 11px; color: var(--text-3); background: var(--card-2); padding: 1px 8px; border-radius: 6px; }
-/* 资源状态与云端 tags 共用同一套扁平胶囊样式，tags 仅覆盖颜色。 */
+/* 资源状态与云端 tags 共用同一套胶囊尺寸/布局，各状态只覆盖颜色相关属性。 */
 .res-state-badge,
 .res-tag-badge {
   display: inline-flex; align-items: center; justify-content: center;
-  padding: 1px 8px; border-radius: 999px;
-  font-size: 10.5px; font-weight: 600; vertical-align: 1px;
+  height: 18px; padding: 0 8px; border: 1px solid transparent; border-radius: 999px;
+  box-sizing: border-box; flex: 0 0 auto;
+  font-size: 10.5px; font-weight: 600; line-height: 1; white-space: nowrap;
+  vertical-align: middle; transform-origin: 50% 80%;
 }
 .res-state-badge { margin-left: 8px; }
 .res-tag-badge {
   color: var(--tag-color, var(--info));
   background: var(--tag-bg, rgba(var(--info-rgb), 0.13));
-  border: 1px solid var(--tag-border, rgba(var(--info-rgb), 0.35));
+  border-color: var(--tag-border, rgba(var(--info-rgb), 0.35));
 }
 .res-author { font-size: 11.5px; color: var(--text-3); font-weight: 400; }
-.res-state-badge.on { color: var(--success); background: rgba(46, 160, 67, 0.15); border: 1px solid rgba(46, 160, 67, 0.35); }
-.res-state-badge.off { color: var(--text-3); background: rgba(var(--tint-rgb), 0.05); border: 1px solid var(--border);}
-.res-state-badge.installed { color: var(--info); background: rgba(var(--info-rgb), 0.13); border: 1px solid rgba(var(--info-rgb), 0.35); }
-.res-state-badge.is-new { color: rgba(17, 255, 0, 0.696); background: rgba(29, 221, 0, 0.13); border: 1px solid rgba(30, 255, 0, 0.35); }
+.res-state-badge.on { color: var(--success); background: rgba(46, 160, 67, 0.15); border-color: rgba(46, 160, 67, 0.35); }
+.res-state-badge.off { color: var(--text-3); background: rgba(var(--tint-rgb), 0.05); border-color: var(--border); }
+.res-state-badge.installed { color: var(--info); background: rgba(var(--info-rgb), 0.13); border-color: rgba(var(--info-rgb), 0.35); }
+.res-state-badge.is-new {
+  color: rgba(17, 255, 0, 0.696);
+  background: rgba(29, 221, 0, 0.13);
+  border-color: rgba(30, 255, 0, 0.35);
+  animation: res-new-pop 3s ease-in-out infinite;
+}
 /* 插件依赖徽标: 紫色代表"由 WarpHook 之类依赖库提供能力", 缺失时转红 */
 .res-deps { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
 .res-dep-badge {
@@ -915,48 +922,44 @@ body.modal-open .res-card {
 .res-dep-state.ok { color: var(--success); background: rgba(46, 160, 67, 0.15); border: 1px solid rgba(46, 160, 67, 0.35); }
 .res-dep-state.missing { color: var(--danger); background: rgba(220, 60, 60, 0.13); border: 1px solid rgba(220, 60, 60, 0.4); }
 .res-dep-state.loading { color: var(--text-3); background: rgba(var(--tint-rgb), .06); border: 1px solid rgba(var(--tint-rgb), .12); }
-/* NEW 标识: 周期性泛光脉冲 (不改变尺寸/高度, 与其它胶囊标签保持同高) */
+/* NEW 标识: 周期性 摇摆+放大+表面泛光 (每 3s 播放一次, 播放约 1.2s) */
 @keyframes res-new-pop {
   0%, 100% {
+    transform: rotate(0deg) scale(1);
     background-color: rgba(29, 221, 0, 0.13);
     color: rgba(17, 255, 0, 0.696);
     border-color: rgba(30, 255, 0, 0.35);
-    box-shadow: 0 0 0 rgba(80, 255, 50, 0);
   }
   8% {
+    transform: rotate(-8deg) scale(1.1);
     background-color: rgba(29, 221, 0, 0.38);
     color: #c8ffc0;
     border-color: rgba(80, 255, 50, 0.85);
-    box-shadow: 0 0 6px rgba(80, 255, 50, 0.28);
   }
   16% {
+    transform: rotate(8deg) scale(1.18);
     background-color: rgba(29, 221, 0, 0.62);
     color: #ffffff;
     border-color: rgba(110, 255, 80, 1);
-    box-shadow: 0 0 10px rgba(110, 255, 80, 0.42);
   }
   24% {
+    transform: rotate(-5deg) scale(1.12);
     background-color: rgba(29, 221, 0, 0.35);
     color: #c0ffb8;
     border-color: rgba(70, 255, 40, 0.7);
-    box-shadow: 0 0 7px rgba(70, 255, 40, 0.3);
   }
   32% {
+    transform: rotate(3deg) scale(1.04);
     background-color: rgba(29, 221, 0, 0.2);
     color: rgba(40, 255, 20, 0.85);
     border-color: rgba(45, 255, 15, 0.5);
-    box-shadow: 0 0 3px rgba(45, 255, 15, 0.18);
   }
   40% {
+    transform: rotate(0deg) scale(1);
     background-color: rgba(29, 221, 0, 0.13);
     color: rgba(17, 255, 0, 0.696);
     border-color: rgba(30, 255, 0, 0.35);
-    box-shadow: 0 0 0 rgba(80, 255, 50, 0);
   }
-}
-.res-state-badge.is-new {
-  display: inline-flex;           /* 与 .res-state-badge/.res-tag-badge 共用同一套胶囊布局，避免高度/基线漂移 */
-  animation: res-new-pop 3s ease-in-out infinite;
 }
 .res-desc {
   font-size: 12.5px; color: var(--text-2); margin-top: 4px; line-height: 1.5;
