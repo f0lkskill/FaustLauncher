@@ -440,6 +440,7 @@ def check_launcher_wiring_and_cli():
         "functions/web_tool/launch_babel.py"
     ).read_text(encoding="utf-8")
     assert "Popen" not in launch_source
+    assert "open_cdn_optimizer_window" in launch_source
     assert "start_cdn_optimization" in launch_source
 
     app_source = Path("functions/pages/app/app_web.py").read_text(encoding="utf-8")
@@ -454,12 +455,125 @@ def check_launcher_wiring_and_cli():
         "def get_cdn_hosts",
     ):
         assert method in app_source, f"AppApi 缺少接口: {method}"
+    assert "open_cdn_optimizer_window" in app_source
+
+    initializer_source = Path(
+        "functions/base/startup/app_initializer.py"
+    ).read_text(encoding="utf-8")
+    assert "run_cdn_optimizer_window" in initializer_source
+    assert '"--cdn-optimizer-window": run_cdn_optimizer_window' in initializer_source
 
     parser = co._build_arg_parser()
     args = parser.parse_args(["--cf-only", "--quick", "--apply"])
     assert args.cf_only and args.quick and args.apply
     args = parser.parse_args(["--cfront-only", "--show"])
     assert args.cfront_only and args.show
+
+
+def check_window_frontend_and_api():
+    from functions.pages.tools import cdn_optimizer_window as win
+
+    html_path = Path("web/cdn_optimizer/index.html")
+    style_path = Path("web/cdn_optimizer/style.css")
+    script_path = Path("web/cdn_optimizer/app.js")
+    for path in (html_path, style_path, script_path):
+        assert path.is_file(), f"缺少前端资源: {path}"
+        assert path.stat().st_size > 1000
+    script = script_path.read_text(encoding="utf-8")
+    for api_name in (
+        "get_bootstrap",
+        "get_status",
+        "start_optimization",
+        "cancel_optimization",
+        "apply_hosts",
+        "restore_hosts",
+    ):
+        assert api_name in script, f"前端未调用接口: {api_name}"
+    assert "__cdnOnEvent" in script
+    html = html_path.read_text(encoding="utf-8")
+    assert 'href="style.css"' in html and 'src="app.js"' in html
+
+    window_source = Path(win.__file__).read_text(encoding="utf-8")
+    for token in (
+        "frameless=True",
+        "hidden=True",
+        "apply_window_chrome",
+        "child_window_size",
+        "window_icon_path",
+        "window_background",
+        "--cdn-optimizer-window",
+        "window.__cdnOnEvent",
+    ):
+        assert token in window_source, f"独立窗口缺少: {token}"
+
+    class FakeWindow:
+        def __init__(self):
+            self.calls = []
+
+        def evaluate_js(self, code):
+            self.calls.append(code)
+
+    api = win.CdnOptimizerWindowApi()
+    fake_window = FakeWindow()
+    api.attach_window(fake_window)
+    listener = {}
+
+    def fake_bind(callback):
+        listener["callback"] = callback
+
+    with (
+        patch.object(co, "set_cdn_event_listener", side_effect=fake_bind),
+        patch.object(co, "get_cdn_config", return_value={"cfst_ready": True}),
+        patch.object(co, "get_cdn_status", return_value={"status": "idle"}),
+        patch.object(co, "start_cdn_optimization", return_value={"ok": True}) as start,
+        patch.object(co, "cancel_cdn_optimization", return_value={"ok": True}),
+        patch.object(co, "apply_cdn_hosts", return_value={"ok": True}),
+        patch.object(co, "restore_cdn_hosts", return_value={"ok": True}),
+    ):
+        boot = api.get_bootstrap()
+        assert boot["ok"] is True and boot["config"]["cfst_ready"] is True
+        assert api.get_status() == {"status": "idle"}
+        assert api.start_optimization("quick") == {"ok": True}
+        start.assert_called_once_with("quick")
+        assert api.cancel_optimization()["ok"] is True
+        assert api.apply_hosts()["ok"] is True
+        assert api.restore_hosts()["ok"] is True
+
+        callback = listener["callback"]
+        callback("cdn_optimizer_log", {"line": "[12:00:00] 测试"})
+
+        deadline = time.time() + 2
+        while time.time() < deadline:
+            if any("__cdnOnEvent" in code for code in fake_window.calls):
+                break
+            time.sleep(0.01)
+        assert any(
+            '__cdnOnEvent' in code and "cdn_optimizer_log" in code and "测试" in code
+            for code in fake_window.calls
+        )
+
+    with api._js_lock:
+        api._js_closed = True
+    api._js_wakeup.set()
+
+
+def check_window_process_launch():
+    from functions.pages.tools import cdn_optimizer_window as win
+
+    fake_proc = object()
+    with patch.object(win.subprocess, "Popen", return_value=fake_proc) as popen:
+        assert win.open_cdn_optimizer_window() is True
+        cmd = popen.call_args.args[0]
+        assert cmd[-1].endswith("cdn_optimizer_window.py")
+        assert "cdn_optimizer_window.py" in cmd[-1]
+
+    with (
+        patch.object(sys, "frozen", True, create=True),
+        patch.object(win.subprocess, "Popen", return_value=fake_proc) as popen,
+    ):
+        assert win.open_cdn_optimizer_window() is True
+        cmd = popen.call_args.args[0]
+        assert cmd[-1] == "--cdn-optimizer-window"
 
 
 def run_all():
@@ -475,6 +589,8 @@ def run_all():
         check_hosts_write_restore_and_cleanup,
         check_service_worker_events_and_apply,
         check_launcher_wiring_and_cli,
+        check_window_frontend_and_api,
+        check_window_process_launch,
     ]
     for check in checks:
         check()

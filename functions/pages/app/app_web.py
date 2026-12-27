@@ -2759,9 +2759,9 @@ class AppApi:
         elif tool_id == "gradient":
             print("渐变文本处理器将在后续版本接入 Web UI")
         elif tool_id == "cdn":
-            # 前端没有独立 CDN 页面，点击工具即绑定事件并启动完整优选。
-            self._bind_cdn_optimizer()
-            self.start_cdn_optimization("full")
+            from functions.pages.tools.cdn_optimizer_window import open_cdn_optimizer_window
+
+            open_cdn_optimizer_window()
         else:
             print(f"未知工具: {tool_id}")
         return True

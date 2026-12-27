@@ -1,0 +1,218 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>零协会 CDN 优选</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="cdn-app">
+
+  <header class="cdn-head">
+    <div class="cdn-logo" aria-hidden="true">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round">
+        <circle cx="12" cy="12" r="9"></circle>
+        <path d="M3 12h18M12 3c2.7 2.5 4.1 5.5 4.1 9s-1.4 6.5-4.1 9c-2.7-2.5-4.1-5.5-4.1-9S9.3 5.5 12 3Z"></path>
+      </svg>
+    </div>
+    <div class="cdn-head-main">
+      <div class="cdn-title">零协会 CDN 优选</div>
+      <div class="cdn-sub" id="cdn-sub">正在读取配置与 hosts 状态…</div>
+    </div>
+    <div class="cdn-head-actions">
+      <span class="cdn-chip" id="cdn-status-chip">空闲</span>
+      <button class="cdn-icon-btn" id="btn-refresh" type="button" title="刷新状态" aria-label="刷新状态">↻</button>
+    </div>
+  </header>
+
+  <main class="cdn-main">
+
+    <aside class="cdn-side">
+
+      <section class="cdn-card cdn-mode-card">
+        <div class="cdn-card-head">
+          <span class="cdn-card-title">优选模式</span>
+          <span class="cdn-card-meta" id="cdn-mode-meta">完整</span>
+        </div>
+        <div class="cdn-mode-list" id="cdn-mode-list">
+          <button class="cdn-mode active" type="button" data-mode="full">
+            <span class="cdn-mode-dot"></span>
+            <span class="cdn-mode-body">
+              <span class="cdn-mode-name">完整优选</span>
+              <span class="cdn-mode-desc">Cloudflare 下载测速 + CloudFront 真机探测</span>
+            </span>
+          </button>
+          <button class="cdn-mode" type="button" data-mode="quick">
+            <span class="cdn-mode-dot"></span>
+            <span class="cdn-mode-body">
+              <span class="cdn-mode-name">快速优选</span>
+              <span class="cdn-mode-desc">跳过下载测速，仅比较延迟，更快出结果</span>
+            </span>
+          </button>
+          <button class="cdn-mode" type="button" data-mode="cf">
+            <span class="cdn-mode-dot"></span>
+            <span class="cdn-mode-body">
+              <span class="cdn-mode-name">仅 Cloudflare</span>
+              <span class="cdn-mode-desc">只用 cfst 测速 Cloudflare 下载 CDN</span>
+            </span>
+          </button>
+          <button class="cdn-mode" type="button" data-mode="cfront">
+            <span class="cdn-mode-dot"></span>
+            <span class="cdn-mode-body">
+              <span class="cdn-mode-name">仅 CloudFront</span>
+              <span class="cdn-mode-desc">只探测 CloudFront API 节点延迟</span>
+            </span>
+          </button>
+        </div>
+        <div class="cdn-run-actions">
+          <button class="cdn-btn primary" id="btn-start" type="button">开始优选</button>
+          <button class="cdn-btn danger-ghost" id="btn-cancel" type="button" disabled>取消</button>
+        </div>
+        <div class="cdn-hint" id="cdn-mode-hint">推荐使用完整优选，同时测速 Cloudflare 与 CloudFront。</div>
+      </section>
+
+      <section class="cdn-card">
+        <div class="cdn-card-head">
+          <span class="cdn-card-title">Hosts 管理</span>
+          <span class="cdn-chip small" id="hosts-admin-chip">权限检查中</span>
+        </div>
+        <div class="cdn-kv">
+          <span>hosts 文件</span>
+          <code id="hosts-path" title="">—</code>
+        </div>
+        <div class="cdn-kv">
+          <span>备份文件</span>
+          <span id="hosts-backup-state">—</span>
+        </div>
+        <div class="cdn-host-entries">
+          <div class="cdn-host-group">
+            <div class="cdn-host-title"><span class="dot cf"></span>Cloudflare CDN</div>
+            <div class="cdn-host-list" id="hosts-cf-list"><span class="cdn-empty-inline">暂无受管条目</span></div>
+          </div>
+          <div class="cdn-host-group">
+            <div class="cdn-host-title"><span class="dot amazon"></span>CloudFront API</div>
+            <div class="cdn-host-list" id="hosts-amazon-list"><span class="cdn-empty-inline">暂无受管条目</span></div>
+          </div>
+        </div>
+        <div class="cdn-run-actions">
+          <button class="cdn-btn primary-soft" id="btn-apply" type="button" disabled>写入 hosts</button>
+          <button class="cdn-btn ghost" id="btn-restore" type="button" disabled>从备份还原</button>
+        </div>
+        <div class="cdn-hint">写入需要管理员权限；未优选成功的域名会清空旧映射，自动回退系统 DNS。</div>
+      </section>
+
+      <section class="cdn-card cdn-config-card">
+        <div class="cdn-card-head">
+          <span class="cdn-card-title">环境与配置</span>
+          <span class="cdn-chip small" id="cfst-ready-chip">检测中</span>
+        </div>
+        <div class="cdn-config-list" id="cdn-config-list"></div>
+      </section>
+
+    </aside>
+
+    <section class="cdn-content">
+
+      <section class="cdn-card cdn-progress-card">
+        <div class="cdn-progress-top">
+          <div class="cdn-progress-heading">
+            <div class="cdn-card-title" id="progress-title">等待开始</div>
+            <div class="cdn-progress-sub" id="progress-message">选择优选模式后点击「开始优选」</div>
+          </div>
+          <div class="cdn-progress-pct" id="progress-pct">0%</div>
+        </div>
+        <div class="cdn-progress" id="progress-track">
+          <div class="cdn-progress-fill" id="progress-fill"></div>
+        </div>
+        <div class="cdn-progress-meta">
+          <span id="progress-stage">阶段：空闲</span>
+          <span id="progress-domain"></span>
+        </div>
+        <div class="cdn-steps" id="cdn-steps">
+          <div class="cdn-step" data-step="cloudflare">
+            <span class="cdn-step-dot">1</span>
+            <span class="cdn-step-main">
+              <span class="cdn-step-name">Cloudflare CDN</span>
+              <span class="cdn-step-desc">cfst 延迟与下载测速</span>
+            </span>
+            <span class="cdn-step-state">等待</span>
+          </div>
+          <div class="cdn-step" data-step="cloudfront">
+            <span class="cdn-step-dot">2</span>
+            <span class="cdn-step-main">
+              <span class="cdn-step-name">CloudFront API</span>
+              <span class="cdn-step-desc">多 DNS 聚合 + HTTPS 探针</span>
+            </span>
+            <span class="cdn-step-state">等待</span>
+          </div>
+        </div>
+      </section>
+
+      <section class="cdn-results">
+        <article class="cdn-card cdn-result-card cdn-result-cf">
+          <div class="cdn-card-head">
+            <span class="cdn-card-title">Cloudflare CDN</span>
+            <span class="cdn-chip small" id="cf-result-chip">未优选</span>
+          </div>
+          <div class="cdn-result-body" id="cf-result-body">
+            <div class="cdn-empty">
+              <div class="cdn-empty-icon">☁</div>
+              <div>运行完整或仅 Cloudflare 优选后显示最优 IP</div>
+            </div>
+          </div>
+        </article>
+        <div class="cdn-result-endpoints" id="cfront-results">
+          <article class="cdn-card cdn-result-card">
+            <div class="cdn-card-head">
+              <span class="cdn-card-title">CloudFront API</span>
+              <span class="cdn-chip small">未优选</span>
+            </div>
+            <div class="cdn-result-body">
+              <div class="cdn-empty">
+                <div class="cdn-empty-icon">⚡</div>
+                <div>运行完整或仅 CloudFront 优选后显示节点</div>
+              </div>
+            </div>
+          </article>
+        </div>
+      </section>
+
+      <section class="cdn-card cdn-log-card">
+        <div class="cdn-card-head">
+          <span class="cdn-card-title">实时日志</span>
+          <span class="cdn-card-meta"><span id="log-count">0</span> 行</span>
+        </div>
+        <div class="cdn-log" id="log-box">
+          <div class="cdn-empty">等待任务日志…</div>
+        </div>
+      </section>
+
+    </section>
+
+  </main>
+
+  <footer class="cdn-foot">
+    <span class="cdn-foot-status" id="foot-status">就绪</span>
+    <div class="cdn-foot-actions">
+      <span class="cdn-foot-hint">所有网络探测均在本机执行；hosts 改动仅限受管区块，可随时从备份还原。</span>
+    </div>
+  </footer>
+
+</div>
+
+<div class="cdn-modal" id="confirm-modal" hidden>
+  <div class="cdn-modal-card" role="dialog" aria-modal="true" aria-labelledby="modal-title">
+    <div class="cdn-modal-title" id="modal-title">确认操作</div>
+    <div class="cdn-modal-text" id="modal-text"></div>
+    <div class="cdn-modal-actions">
+      <button class="cdn-btn ghost" id="modal-cancel" type="button">取消</button>
+      <button class="cdn-btn danger" id="modal-ok" type="button">确认</button>
+    </div>
+  </div>
+</div>
+<div class="cdn-toasts" id="toasts" aria-live="polite"></div>
+
+<script src="app.js"></script>
+</body>
+</html>
