@@ -162,7 +162,7 @@ class CloudFrontOptimizer:
     ) -> Optional[CloudFrontSelection]:
         """优选单个 CloudFront 域名，返回延迟最稳定的 IP。"""
         log = log_callback or self.log_callback
-        _emit_log(f"[CloudFront] 开始优选 {name}: {domain}", log)
+        _emit_log(f"[CloudFront] 端点 {name}: {domain}", log)
 
         candidates = await self.resolver.resolve(domain, log_callback=log)
 
@@ -171,13 +171,14 @@ class CloudFrontOptimizer:
             return None
 
         if not candidates:
-            _emit_log(f"[CloudFront] {domain} 没有可用候选 IP", log)
+            _emit_log(f"[CloudFront] {domain} 候选 IP: 0", log)
             return None
 
         _emit_log(
-            f"[CloudFront] {domain} 共 {len(candidates)} 个候选 IP，进入资格赛",
+            f"[CloudFront] {domain} 候选 IP: {len(candidates)}",
             log,
         )
+        _call_callback(progress_callback, domain, 0, len(candidates))
         qualification = await self._run_qualification(
             domain=domain,
             probe_url=probe_url,
@@ -192,7 +193,7 @@ class CloudFrontOptimizer:
 
         if not qualification:
             _emit_log(
-                f"[CloudFront] {domain} 没有 IP 通过资格赛，请检查本地网络",
+                f"[CloudFront] {domain} 通过资格赛 IP: 0",
                 log,
             )
             return None
@@ -217,10 +218,10 @@ class CloudFrontOptimizer:
 
         _emit_log(
             (
-                f"[CloudFront] {domain} 最优 IP: {best.ip}，"
-                f"中位延迟 {best.median_latency_ms:.1f}ms，"
-                f"最差延迟 {best.worst_latency_ms:.1f}ms，"
-                f"成功 {best.success_count}/{best.attempts}"
+                f"[CloudFront] {domain} 最优 IP={best.ip} "
+                f"中位延迟={best.median_latency_ms:.1f}ms "
+                f"最差延迟={best.worst_latency_ms:.1f}ms "
+                f"成功={best.success_count}/{best.attempts}"
             ),
             log,
         )
@@ -331,7 +332,7 @@ class CloudFrontOptimizer:
             )
 
         if not final_results:
-            _emit_log(f"[CloudFront] {domain} 没有 IP 通过决赛", log_callback)
+            _emit_log(f"[CloudFront] {domain} 通过决赛 IP: 0", log_callback)
             return None
 
         final_results.sort(

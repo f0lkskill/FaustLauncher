@@ -44,6 +44,49 @@ def _normalize_mode(mode: str, quick: bool = False) -> tuple[bool, bool, bool]:
     raise ValueError(f"不支持的优选模式: {mode}")
 
 
+def _calculate_overall_progress(
+    mode: str,
+    stage: str,
+    current: int,
+    total: int,
+    domain: str,
+) -> float:
+    """按模式权重折算整个任务的总体进度百分比（0-100）。"""
+    try:
+        run_cf, run_cfront, _quick = _normalize_mode(mode)
+    except ValueError:
+        return 0.0
+
+    if run_cf and run_cfront:
+        cf_weight, front_weight = 55.0, 45.0
+    elif run_cf:
+        cf_weight, front_weight = 100.0, 0.0
+    else:
+        cf_weight, front_weight = 0.0, 100.0
+
+    if stage == "cloudflare":
+        fraction = (current / total) if total > 0 else 0.0
+        return round(cf_weight * min(1.0, max(0.0, fraction)), 1)
+
+    if stage == "cloudfront":
+        domains = [
+            str(config.get("domain") or "").strip().lower()
+            for config in CFRONT_ENDPOINTS.values()
+        ]
+        endpoint_count = max(1, len(domains))
+        domain_key = str(domain or "").strip().lower()
+        try:
+            endpoint_index = domains.index(domain_key)
+        except ValueError:
+            endpoint_index = 0
+        fraction = (current / total) if total > 0 else 0.0
+        fraction = min(1.0, max(0.0, fraction))
+        front_progress = (endpoint_index + fraction) / endpoint_count
+        return round(cf_weight + front_weight * min(1.0, front_progress), 1)
+
+    return 0.0
+
+
 async def run_optimization(
     mode: str = "full",
     quick: bool = False,
@@ -60,7 +103,7 @@ async def run_optimization(
     cancel = cancel_event or threading.Event()
 
     _emit_log(
-        f"开始 CDN 优选（模式: {mode}，快速: {'是' if quick_mode else '否'}）",
+        f"CDN 优选开始: mode={mode} quick={1 if quick_mode else 0}",
         log_callback,
     )
 
@@ -70,7 +113,7 @@ async def run_optimization(
             return outcome
 
         _call_callback(progress_callback, "cloudflare", 0, 0, "")
-        _emit_log("[阶段] Cloudflare CDN 优选", log_callback)
+        _emit_log("[阶段] Cloudflare", log_callback)
         runner = CfstRunner(cfst_dir=cfst_dir)
 
         def _cf_progress(current: int, total: int) -> None:
@@ -101,14 +144,15 @@ async def run_optimization(
         if cf_result is not None:
             _emit_log(
                 (
-                    f"[CDN] Cloudflare 最优 IP: {cf_result.ip}，"
-                    f"延迟 {cf_result.avg_latency_ms:.2f}ms，"
-                    f"速度 {cf_result.download_mbps:.2f}MB/s"
+                    f"[Cloudflare] 最优 IP={cf_result.ip} "
+                    f"平均延迟={cf_result.avg_latency_ms:.2f}ms "
+                    f"下载速度={cf_result.download_mbps:.2f}MB/s "
+                    f"丢包率={cf_result.loss_rate * 100:.2f}%"
                 ),
                 log_callback,
             )
         else:
-            _emit_log("[CDN] Cloudflare 未能获得可用 IP", log_callback)
+            _emit_log("[Cloudflare] 可用节点: 0", log_callback)
 
     if run_cfront:
         if cancel.is_set():
@@ -116,7 +160,7 @@ async def run_optimization(
             return outcome
 
         _call_callback(progress_callback, "cloudfront", 0, 0, "")
-        _emit_log("[阶段] CloudFront API 优选", log_callback)
+        _emit_log("[阶段] CloudFront", log_callback)
         optimizer = CloudFrontOptimizer()
 
         def _cfront_progress(domain: str, current: int, total: int) -> None:
@@ -142,13 +186,13 @@ async def run_optimization(
             return outcome
 
         if cloudfront_results:
-            summary = "，".join(
+            summary = ", ".join(
                 f"{name}={item.ip}"
                 for name, item in cloudfront_results.items()
             )
-            _emit_log(f"[CDN] CloudFront 优选完成: {summary}", log_callback)
+            _emit_log(f"[CloudFront] 优选结果: {summary}", log_callback)
         else:
-            _emit_log("[CDN] CloudFront 未能获得可用节点", log_callback)
+            _emit_log("[CloudFront] 可用节点: 0", log_callback)
 
     return outcome
 
@@ -172,9 +216,9 @@ class CdnOptimizerService:
             "status": "idle",
             "mode": "",
             "stage": "idle",
-            "message": "尚未开始 CDN 优选",
+            "message": "空闲",
             "error": "",
-            "progress": {"current": 0, "total": 0, "domain": ""},
+            "progress": {"current": 0, "total": 0, "domain": "", "overall": 0.0},
             "cf_result": None,
             "cloudfront_results": {},
             "started_at": None,
@@ -263,9 +307,9 @@ class CdnOptimizerService:
                     "status": "running",
                     "mode": mode,
                     "stage": "starting",
-                    "message": "正在准备 CDN 优选…",
+                    "message": "准备任务",
                     "error": "",
-                    "progress": {"current": 0, "total": 0, "domain": ""},
+                    "progress": {"current": 0, "total": 0, "domain": "", "overall": 0.0},
                     "cf_result": None,
                     "cloudfront_results": {},
                     "started_at": time.time(),
@@ -291,30 +335,40 @@ class CdnOptimizerService:
         with self._lock:
             if stage == "cloudflare":
                 if total > 0:
-                    message = f"正在测速 Cloudflare CDN ({current}/{total})"
+                    message = f"Cloudflare 测速 {current}/{total}"
                 else:
-                    message = "正在准备 Cloudflare CDN 测速"
+                    message = "Cloudflare 测速准备"
             else:
                 if domain and total > 0:
-                    message = f"正在探测 {domain} ({current}/{total})"
+                    message = f"{domain} 探测 {current}/{total}"
                 elif domain:
-                    message = f"正在探测 {domain}"
+                    message = f"{domain} 探测准备"
                 else:
-                    message = "正在准备 CloudFront API 优选"
+                    message = "CloudFront API 准备"
 
-            self._state["stage"] = stage
-            self._state["message"] = message
-            self._state["progress"] = {
+            overall = _calculate_overall_progress(
+                str(self._state.get("mode") or "full"),
+                stage,
+                int(current),
+                int(total),
+                str(domain or ""),
+            )
+            progress = {
                 "current": int(current),
                 "total": int(total),
                 "domain": str(domain or ""),
+                "overall": overall,
             }
+            self._state["stage"] = stage
+            self._state["message"] = message
+            self._state["progress"] = progress
             payload = {
                 "status": self._state["status"],
                 "stage": stage,
-                "current": int(current),
-                "total": int(total),
-                "domain": str(domain or ""),
+                "current": progress["current"],
+                "total": progress["total"],
+                "domain": progress["domain"],
+                "overall": overall,
                 "message": message,
             }
 
@@ -348,6 +402,10 @@ class CdnOptimizerService:
             self._state["error"] = error
             self._state["cancelled"] = bool(cancelled)
             self._state["finished_at"] = time.time()
+            if status == "done":
+                progress = dict(self._state.get("progress") or {})
+                progress["overall"] = 100.0
+                self._state["progress"] = progress
             self._thread = None
 
         self._emit_event(
@@ -372,14 +430,11 @@ class CdnOptimizerService:
             self._store_outcome(outcome)
 
             if outcome.cancelled or self._cancel_event.is_set():
-                self._finish("cancelled", "CDN 优选已取消", cancelled=True)
+                self._finish("cancelled", "优选已取消", cancelled=True)
             elif outcome.cf_result or outcome.cloudfront_results:
-                self._finish("done", "CDN 优选完成，可应用到 hosts")
+                self._finish("done", "优选完成")
             else:
-                self._finish(
-                    "done",
-                    "CDN 优选完成，但没有找到可用节点",
-                )
+                self._finish("done", "优选完成，无可用节点")
         except Exception as exc:
             # 后台线程边界需要兜底记录异常并暴露给前端。
             print(f"[CDN] 后台任务异常: {type(exc).__name__}: {exc}")
@@ -406,7 +461,7 @@ class CdnOptimizerService:
             ):
                 return {
                     "ok": False,
-                    "error": "CDN 优选正在进行中，请等待完成或先取消",
+                    "error": "CDN 优选进行中，需等待完成或取消",
                     "status": self._state["status"],
                 }
 
@@ -437,7 +492,7 @@ class CdnOptimizerService:
                 return {"ok": False, "error": "当前没有正在运行的优选任务"}
 
             self._cancel_event.set()
-            self._state["message"] = "正在取消 CDN 优选…"
+            self._state["message"] = "正在取消任务"
 
         return {"ok": True, "message": "已发送取消请求"}
 
@@ -469,7 +524,7 @@ class CdnOptimizerService:
         if self._is_busy():
             return {
                 "ok": False,
-                "error": "CDN 优选正在进行中，请等待完成后再应用 hosts",
+                "error": "CDN 优选进行中，无法应用 hosts",
             }
 
         has_explicit = bool(cf_ip) or bool(cloudfront_results)
@@ -488,7 +543,7 @@ class CdnOptimizerService:
         if not selected_cf and not selected_front:
             return {
                 "ok": False,
-                "error": "没有可应用的优选结果，请先运行 CDN 优选",
+                "error": "没有可应用的优选结果",
             }
 
         return self._hosts_manager().write_hosts(
@@ -502,7 +557,7 @@ class CdnOptimizerService:
         if self._is_busy():
             return {
                 "ok": False,
-                "error": "CDN 优选正在进行中，请等待完成后再还原 hosts",
+                "error": "CDN 优选进行中，无法还原 hosts",
             }
 
         return self._hosts_manager().restore_backup()

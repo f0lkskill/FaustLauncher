@@ -246,7 +246,7 @@ class CfstRunner:
                 return None
 
             _emit_log(
-                f"[CFST] 第 {attempt + 1}/{total_urls} 次测速: {self.test_url}",
+                f"[CFST] 测速 {attempt + 1}/{total_urls}: {self.test_url}",
                 log_callback,
             )
             result = await self._run_single_with_timeout(
@@ -271,7 +271,7 @@ class CfstRunner:
                 if not self.next_test_url():
                     break
 
-                _emit_log("[CFST] 当前测速地址结果异常，尝试下一个地址", log_callback)
+                _emit_log(f"[CFST] 测速地址结果无效，切换: {self.test_url}", log_callback)
 
         return last_result
 
@@ -322,7 +322,7 @@ class CfstRunner:
             _emit_log(f"[CFST] 清理旧结果文件失败: {exc}", log_callback)
 
         args = self.build_arguments(out_file, quick_mode, self.test_url)
-        _emit_log(f"[CFST] 启动: {self.cfst_exe} {' '.join(args)}", log_callback)
+        _emit_log(f"[CFST] 进程启动: {self.cfst_exe.name}", log_callback)
 
         process = await asyncio.create_subprocess_exec(
             str(self.cfst_exe),
@@ -406,20 +406,44 @@ class CfstRunner:
         log_callback: Optional[Callable[[str], None]],
         progress_callback: Optional[Callable[[int, int], None]],
     ) -> None:
-        """把 cfst 一行输出转为日志，并尝试提取进度数字。"""
-        text = _decode_bytes(raw_line).strip()
+        """处理 cfst 输出：进度条只更新进度，隐藏拟人提示，仅记录数据行。"""
+        text = _decode_bytes(raw_line)
+        text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text)
+        text = text.replace("\b", "").strip()
 
         if not text:
             return
 
-        _emit_log(f"[CFST] {text}", log_callback)
-        match = re.search(r"(\d+)\s*/\s*(\d+)", text)
-
-        if not match:
+        matches = re.findall(r"(\d+)\s*/\s*(\d+)", text)
+        is_progress = bool(matches) and (
+            "可用" in text or "[" in text or "]" in text or "█" in text
+        )
+        if is_progress:
+            for current_text, total_text in reversed(matches):
+                current = _safe_int(current_text)
+                total = _safe_int(total_text)
+                if total > 0 and 0 <= current <= total:
+                    _call_callback(progress_callback, current, total)
+                    break
             return
 
-        current = _safe_int(match.group(1))
-        total = _safe_int(match.group(2))
+        # 进度条被分块读取时可能只剩纯字符片段，同样不写入日志。
+        if "可用" in text or (
+            len(text) >= 8
+            and re.fullmatch(r"[\s\-_=<>\[\]\\/|.·←→↖↗↘↙█]+", text)
+        ):
+            return
 
-        if total > 0 and 0 <= current <= total:
-            _call_callback(progress_callback, current, total)
+        # cfst 末尾的交互提示和“可用记事本查看”不属于测速数据，直接丢弃。
+        if any(
+            marker in text
+            for marker in (
+                "完整测速结果已写入",
+                "按下 回车键",
+                "Ctrl+C",
+                "可使用记事本",
+            )
+        ):
+            return
+
+        _emit_log(f"[CFST] {text}", log_callback)

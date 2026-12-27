@@ -112,16 +112,19 @@ class DnsResolver:
         results = await asyncio.gather(*tasks, return_exceptions=True)
         candidates: list[str] = []
         seen: set[str] = set()
+        available: list[str] = []
+        unavailable: list[str] = []
 
         for source, result in zip(self.sources, results):
             name = str(source.get("name") or "DNS")
+            ips = [] if isinstance(result, Exception) else [
+                ip for ip in result if _is_public_ipv4(ip) # type: ignore
+            ]
 
-            if isinstance(result, Exception):
-                _emit_log(f"[DNS] {name} 解析异常: {result}", log_callback)
-                continue
-
-            ips = [ip for ip in result if _is_public_ipv4(ip)] # type: ignore
-            _emit_log(f"[DNS] {name} 返回 {len(ips)} 个 IPv4", log_callback)
+            if ips:
+                available.append(f"{name}={len(ips)}")
+            else:
+                unavailable.append(name)
 
             for ip in ips:
                 if ip in seen:
@@ -130,15 +133,21 @@ class DnsResolver:
                 seen.add(ip)
                 candidates.append(ip)
 
+        if available:
+            _emit_log(f"[DNS] {domain} 可用来源: " + ", ".join(available), log_callback)
+        if unavailable:
+            _emit_log(f"[DNS] {domain} 未返回来源: " + ", ".join(unavailable), log_callback)
+
         if not candidates and self.use_fallback:
-            _emit_log(
-                f"[DNS] {domain} 解析不到可用 IP，改用内置 CloudFront IP 段抽样",
-                log_callback,
-            )
-            candidates = sample_cloudfront_fallback_ips(
+            fallback = sample_cloudfront_fallback_ips(
                 max_total=self.max_candidates,
                 ranges=self.fallback_ranges,
             )
+            _emit_log(
+                f"[DNS] {domain} 使用内置候选 IP 段: {len(fallback)} 个",
+                log_callback,
+            )
+            candidates = fallback
 
         if len(candidates) > self.max_candidates:
             candidates = candidates[: self.max_candidates]
@@ -201,8 +210,7 @@ class DnsResolver:
                 loop.run_in_executor(None, _lookup),
                 timeout=timeout,
             )
-        except (asyncio.TimeoutError, OSError, ValueError) as exc:
-            _emit_log(f"[DNS] 系统 DNS 解析 {domain} 失败: {exc}", log_callback)
+        except (asyncio.TimeoutError, OSError, ValueError):
             return []
 
         return list(dict.fromkeys(ips))
@@ -273,8 +281,7 @@ class DnsResolver:
             TypeError,
             KeyError,
             json.JSONDecodeError,
-        ) as exc:
-            _emit_log(f"[DNS] {name} 解析 {domain} 失败: {exc}", log_callback)
+        ):
             return []
 
         return list(dict.fromkeys(ips))
