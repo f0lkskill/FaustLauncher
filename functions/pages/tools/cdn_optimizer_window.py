@@ -200,18 +200,47 @@ class CdnOptimizerWindowApi(WindowChromeBridge):
         return cancel_cdn_optimization()
 
     def apply_hosts(self) -> dict[str, Any]:
-        """把最近一次优选结果写入系统 hosts 受管区块。"""
+        """把最近一次优选结果写入系统 hosts；非管理员时自动 UAC 提权。"""
 
-        from functions.web_tool.cdn_optimizer import apply_cdn_hosts
+        from functions.web_tool.cdn_optimizer import apply_cdn_hosts, get_cdn_status
+        from functions.web_tool.cdn_optimizer.elevation import run_hosts_operation_elevated
+        from functions.web_tool.cdn_optimizer.hosts import is_admin
 
-        return apply_cdn_hosts()
+        if is_admin():
+            return apply_cdn_hosts()
+
+        status = get_cdn_status()
+        cf_result = status.get("cf_result")
+        cf_ip = cf_result.get("ip") if isinstance(cf_result, dict) else None
+        cloudfront_results = status.get("cloudfront_results") or {}
+        if not cf_ip and not cloudfront_results:
+            return {"ok": False, "error": "没有可应用的优选结果"}
+        hosts = status.get("hosts") if isinstance(status.get("hosts"), dict) else {}
+        return run_hosts_operation_elevated(
+            "apply",
+            cf_ip=cf_ip,
+            cloudfront_results=cloudfront_results,
+            hosts_path=hosts.get("hosts_path"),
+        )
 
     def restore_hosts(self) -> dict[str, Any]:
-        """从首次备份还原系统 hosts。"""
+        """从首次备份还原系统 hosts；非管理员时自动 UAC 提权。"""
 
-        from functions.web_tool.cdn_optimizer import restore_cdn_hosts
+        from functions.web_tool.cdn_optimizer import get_cdn_status, restore_cdn_hosts
+        from functions.web_tool.cdn_optimizer.elevation import run_hosts_operation_elevated
+        from functions.web_tool.cdn_optimizer.hosts import is_admin
 
-        return restore_cdn_hosts()
+        if is_admin():
+            return restore_cdn_hosts()
+
+        status = get_cdn_status()
+        hosts = status.get("hosts") if isinstance(status.get("hosts"), dict) else {}
+        if not hosts.get("backup_exists"):
+            return {"ok": False, "error": "备份文件不存在"}
+        return run_hosts_operation_elevated(
+            "restore",
+            hosts_path=hosts.get("hosts_path"),
+        )
 
     def get_hosts(self) -> dict[str, Any]:
         """读取当前受管 hosts 条目与备份状态。"""
@@ -219,6 +248,26 @@ class CdnOptimizerWindowApi(WindowChromeBridge):
         from functions.web_tool.cdn_optimizer import get_cdn_hosts
 
         return get_cdn_hosts()
+
+
+def run_cdn_elevated_hosts(debug: bool = False) -> int:
+    """提权子进程 CLI 入口：执行 hosts 操作并写结果，不创建窗口。"""
+
+    from functions.web_tool.cdn_optimizer.elevation import (
+        DEV_SCRIPT_FLAG,
+        ELEVATED_FLAG,
+        run_elevated_hosts_operation,
+    )
+
+    args = list(sys.argv[1:])
+    for flag in (ELEVATED_FLAG, DEV_SCRIPT_FLAG):
+        if flag not in args:
+            continue
+        index = args.index(flag)
+        if index + 2 >= len(args):
+            return 2
+        return run_elevated_hosts_operation(args[index + 1], args[index + 2])
+    return 2
 
 
 def run_cdn_optimizer_window(debug: bool = False) -> bool:
@@ -305,6 +354,8 @@ def open_cdn_optimizer_window(root: str | None = None) -> bool | None:
 
 
 if __name__ == "__main__":
+    if "--cdn-elevated-hosts" in sys.argv or "--cdn-optimizer-elevated-hosts" in sys.argv:
+        raise SystemExit(run_cdn_elevated_hosts())
     if "--check" in sys.argv:
         # 供回归测试验证独立脚本能正确补全 sys.path 并完成模块导入。
         print("cdn_optimizer_window ready")

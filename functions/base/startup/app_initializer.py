@@ -13,7 +13,10 @@ from functions.achievement.hook import (
 from functions.pages.tools.nyos_prescript import run_prescript_window
 from functions.pages.tools.mod_manager_window import run_mod_manager_window
 from functions.pages.tools.custom_translation_window import run_custom_translation_window
-from functions.pages.tools.cdn_optimizer_window import run_cdn_optimizer_window
+from functions.pages.tools.cdn_optimizer_window import (
+    run_cdn_elevated_hosts,
+    run_cdn_optimizer_window,
+)
 from functions.pages.app.app_core import FaustLauncherCore
 from functions.pages.app.app_ui import FaustLauncherUI, check_single_instance
 from functions.pages.notice.loading_info import create_simple_splash
@@ -171,6 +174,7 @@ LAUNCH_MODE = {
     "--mod-manager-window": run_mod_manager_window,
     "--custom-translation-window": run_custom_translation_window,
     "--cdn-optimizer-window": run_cdn_optimizer_window,
+    "--cdn-optimizer-elevated-hosts": run_cdn_elevated_hosts,
     "--addon-host": run_addon_host,
     "--launcher-mode": run_launcher_mode,
     "--yisang-workflow": run_yisang_workflow,

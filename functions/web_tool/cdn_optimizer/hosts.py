@@ -359,7 +359,7 @@ class HostsManager:
                 ("\n".join(lines) + "\n").encode("utf-8"),
             )
         except OSError as exc:
-            hint = "（请以管理员身份运行）" if isinstance(exc, PermissionError) else ""
+            hint = "（权限不足）" if isinstance(exc, PermissionError) else ""
             return {
                 "ok": False,
                 "error": f"写入 hosts 失败{hint}: {exc}",
@@ -391,7 +391,7 @@ class HostsManager:
             data = self.backup_path.read_bytes()
             _atomic_write_bytes(self.hosts_path, data)
         except OSError as exc:
-            hint = "（请以管理员身份运行）" if isinstance(exc, PermissionError) else ""
+            hint = "（权限不足）" if isinstance(exc, PermissionError) else ""
             return {
                 "ok": False,
                 "error": f"还原 hosts 失败{hint}: {exc}",

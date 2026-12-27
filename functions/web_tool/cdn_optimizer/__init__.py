@@ -8,6 +8,7 @@
 - ``dns``：CloudFront 候选 IP 与多来源 DNS 解析
 - ``cloudfront``：CloudFront HTTPS 探针与优选
 - ``hosts``：hosts 受管区块与备份还原
+- ``elevation``：Windows UAC 自动提权执行 hosts 操作
 - ``service``：后台任务服务与前端接口
 - ``cli``：兼容旧版入口与命令行
 """
@@ -20,6 +21,7 @@ from .cloudfront import *  # noqa: F401,F403
 from .common import *  # noqa: F401,F403
 from .config import *  # noqa: F401,F403
 from .dns import *  # noqa: F401,F403
+from .elevation import *  # noqa: F401,F403
 from .hosts import *  # noqa: F401,F403
 from .models import *  # noqa: F401,F403
 from .service import *  # noqa: F401,F403
