@@ -72,7 +72,12 @@ _orig_getaddrinfo = socket.getaddrinfo
 _last_error = {}
 
 def get_note_bases():
-    """返回笔记 URL 模板列表，优先取 web_config，缺失时用内置默认地址。"""
+    """返回笔记 URL 模板列表，优先取 web_config，缺失时用内置默认地址。
+
+    已迁移到 SQLite 的笔记统一走站点 ``/api/data/{key}`` 数据库接口：
+    这里把它排在第一位，未迁移的笔记该接口返回 404 后会自动回退到后面的
+    ``/note/{key}``，不影响旧笔记读取。
+    """
     bases = []
     try:
         from functions.base.config.web_config import get_web_config
@@ -83,6 +88,15 @@ def get_note_bases():
             bases = [str(x).strip() for x in raw if str(x).strip()]
     except Exception:
         bases = []
+    try:
+        from functions.base.config.web_config import get_api_base
+        api_base = str(get_api_base() or "").strip().rstrip("/")
+        if api_base:
+            db_tpl = api_base + "/api/data/{key}"
+            if db_tpl not in bases:
+                bases.insert(0, db_tpl)
+    except Exception:
+        pass
     return bases or list(DEFAULT_BASES)
 
 _PUBLISH_ROUTE_ENV = {
