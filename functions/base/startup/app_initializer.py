@@ -213,6 +213,24 @@ def base_load():
     except Exception:  # noqa: BLE001
         pass
 
+    _initialize_cache_manager()
+
+
+def _initialize_cache_manager() -> None:
+    """启动器初始化：登记真实缓存业务，备份研究缓存，清理废弃缓存。"""
+    try:
+        from functions.base.common.cache_manager import get_cache_manager
+
+        manager = get_cache_manager()
+        report = manager.startup_cache_cleanup()
+        print(
+            f"[CacheManager] 缓存初始化完成：注册 {len(manager.registrations)} 个业务，"
+            f"备份 {len(report.backed_up)} 个研究缓存，"
+            f"保留 {len(report.kept)}，删除 {len(report.deleted)}，"
+            f"失败 {len(report.failed)}")
+    except Exception as exc:  # noqa: BLE001
+        print(f"[CacheManager] 缓存初始化失败(忽略): {type(exc).__name__}: {exc}")
+
 def detect_update_window() -> bool:
     """检测更新窗口。"""
     if "--update-window" in sys.argv:

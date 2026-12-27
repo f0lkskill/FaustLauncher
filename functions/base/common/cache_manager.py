@@ -1,4 +1,4 @@
-"""缓存目录业务注册与清理管理器。
+"""缓存目录业务注册、调用记录与废弃清理管理器。
 
 设计目标
 --------
@@ -8,11 +8,13 @@
 2. **调用即记录**：业务函数可以通过 :meth:`CacheManager.invoke` 调用；若使用
    :func:`cache_action` 装饰器包装，则直接调用原函数也会被记录。记录包含调用时间、
    参数、耗时与成功/失败状态。
-3. **自动纳入缓存层**：管理器提供 :meth:`CacheManager.register_module`、
-   :meth:`CacheManager.register_all_cache_businesses`，通过模块内省把缓存操作层
-   里的函数、类方法自动注册，避免“只有被调用过的业务才出现”。
-4. **清理废弃缓存**：:meth:`CacheManager.cleanup` 只保留已注册或显式保护的
-   缓存目录/文件，未注册内容全部删除，避免遗留废弃缓存占用空间。
+3. **真实业务自动纳入**：管理器通过 :data:`CACHE_BUSINESS_SPECS` 与
+   :meth:`CacheManager.register_all_cache_businesses` 显式登记未废弃的缓存业务，
+   覆盖图标、皮肤封面、云端笔记、蓝奏直链、更新包、头像缓存等真实缓存层；
+   已废弃业务不注册，清理时会被删除。
+4. **清理废弃缓存**：:meth:`CacheManager.cleanup` 只保留已注册缓存条目，
+   未注册内容全部删除。清理前可通过 :meth:`CacheManager.backup_research_caches`
+   把具有研究价值的废弃缓存复制到 ``.local/cache``，其余内容不做特殊保护。
 """
 
 from __future__ import annotations
@@ -35,7 +37,11 @@ __all__ = [
     "CacheRegistration",
     "CacheCallRecord",
     "CleanupReport",
+    "CACHE_BUSINESS_SPECS",
+    "REAL_CACHE_PATHS",
+    "RESEARCH_CACHE_ENTRIES",
     "get_cache_manager",
+    "register_cache_business",
     "cache_action",
 ]
 
@@ -54,26 +60,44 @@ DEFAULT_CACHE_NAME_PATTERNS = (
     r"res_icon",
 )
 
-#: 项目缓存根下已知的运行期/业务缓存条目；这些条目即使没有显式函数，
-#: 也会作为受保护缓存登记，避免清理时误删。
-DEFAULT_CACHE_ENTRIES = (
+#: 真实、未废弃的缓存路径条目。这些条目在启动器初始化时登记为受管缓存，
+#: 清理时保留；未登记的路径视为废弃并删除。
+REAL_CACHE_PATHS = (
     "achievement",
-    "addon_host.lock",
     "artifacts",
-    "cheat_offsets.json",
-    "hook",
     "icons",
-    "il2cpp_exports",
-    "lanzou_links.json",
     "lanzou_cooldown.json",
-    "mod_probe",
+    "lanzou_links.json",
     "new_version",
+    "new_version_pkg",
     "res_icons",
-    "sandbox_full",
     "theme_icons",
-    "warphook-backups",
     "webnote",
     "workshop",
+)
+
+#: 需要保留研究价值、清理前备份到 ``.local/cache`` 的废弃缓存条目。
+RESEARCH_CACHE_ENTRIES = (
+    "addon_host.lock",
+    "cheat_offsets.json",
+    "hook",
+    "il2cpp_exports",
+)
+
+#: 真实缓存业务模块登记表：``(模块名, 指定函数名, 缓存目录)``。
+#: 函数名为 ``None`` 时按默认模式自动识别模块内缓存函数/类方法。
+CACHE_BUSINESS_SPECS = (
+    ("functions.base.common.icon_cache", None, "icons"),
+    ("functions.base.ui.skin_store", None, "theme_icons"),
+    ("functions.webFunc.Webnote", None, "webnote"),
+    ("functions.web_update.lanzou_utils", None, "lanzou_links.json"),
+    ("functions.update.version_utils", None, "new_version"),
+    ("functions.pages.app.app_web", None, "res_icons"),
+    ("functions.pages.download.download_center", None, "icons"),
+    ("functions.launcher.icons", None, "icons"),
+    ("functions.base.player_core.user_api", ("avatar_cache_dir",), "avatar_cache"),
+    ("functions.base.game.mod_force_uninstall", ("unity_cache_root",), "unity_cache"),
+    ("functions.extension.mod.mod_utils", ("_bat_cache_root",), "bat_cache"),
 )
 
 _DEFAULT_MANAGER_LOCK = threading.RLock()
@@ -93,6 +117,19 @@ def _default_cache_root() -> str:
         return os.path.join(root, "cache")
 
 
+def _default_backup_root() -> str:
+    """返回研究缓存备份根目录：``<app_root>/.local/cache``。"""
+    try:
+        from functions.base.common.path_utils import get_app_root
+
+        root = get_app_root(create=False)
+    except Exception:  # noqa: BLE001
+        root = os.path.abspath(
+            os.path.join(
+                os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+    return os.path.join(root, ".local", "cache")
+
+
 def _unwrap_callable(func: Optional[Callable[..., Any]]) -> Optional[Callable[..., Any]]:
     """剥离装饰器包装，拿到真正的可调用对象，避免重复包装后递归调用。"""
     while func is not None and getattr(func, "__wrapped__", None) is not None:
@@ -109,7 +146,6 @@ class CacheRegistration:
     func: Optional[Callable[..., Any]] = None
     description: str = ""
     module: str = ""
-    protected: bool = True
     pattern: Optional[str] = None
     registered_at: float = field(default_factory=time.time)
     call_count: int = 0
@@ -126,7 +162,6 @@ class CacheRegistration:
             "cache_dir": self.cache_dir,
             "module": self.module,
             "description": self.description,
-            "protected": self.protected,
             "pattern": self.pattern,
             "has_func": self.func is not None,
             "call_count": self.call_count,
@@ -170,6 +205,7 @@ class CleanupReport:
     kept: List[str] = field(default_factory=list)
     deleted: List[str] = field(default_factory=list)
     failed: List[str] = field(default_factory=list)
+    backed_up: List[str] = field(default_factory=list)
     dry_run: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
@@ -179,6 +215,7 @@ class CleanupReport:
             "kept": list(self.kept),
             "deleted": list(self.deleted),
             "failed": list(self.failed),
+            "backed_up": list(self.backed_up),
             "dry_run": self.dry_run,
         }
 
@@ -193,7 +230,8 @@ class CacheManager:
         manager.invoke("icon", icon_url, item_name)
         manager.cleanup()
 
-    也可以使用模块级 :func:`cache_action` 装饰器，让缓存函数被直接调用时也记录。
+    启动器初始化应调用 :meth:`startup_cache_cleanup`：先登记真实业务，
+    备份研究缓存，再删除未注册的废弃缓存。
     """
 
     def __init__(
@@ -204,18 +242,16 @@ class CacheManager:
         auto_cleanup: bool = False,
         create: bool = False,
         on_log: Optional[Callable[[str], None]] = None,
-        protected_paths: Optional[Iterable[str]] = None,
     ) -> None:
         """初始化管理器。
 
         Args:
             cache_dir: 缓存根目录，默认是 ``<app_root>/cache``。
-            auto_register: 初始化后是否自动登记项目内已知缓存业务。
+            auto_register: 初始化后是否自动登记项目内已知真实缓存业务。
             auto_cleanup: 是否在注册完成后立即清理未注册缓存（默认关闭，避免启动
                 时误删尚未加载的业务缓存）。
             create: 是否自动创建缓存根目录。
             on_log: 诊断日志回调。
-            protected_paths: 额外的受保护路径，清理时不删除。
         """
         self.cache_dir = os.path.abspath(cache_dir or _default_cache_root())
         self.auto_register = auto_register
@@ -224,15 +260,12 @@ class CacheManager:
         self._lock = threading.RLock()
         self._registrations: Dict[str, CacheRegistration] = {}
         self._call_records: List[CacheCallRecord] = []
-        self._protected_paths: List[str] = [
-            os.path.abspath(str(p)) for p in (protected_paths or []) if str(p).strip()
-        ]
         if create:
             self.ensure_cache_dir()
         if auto_register:
             self.register_all_cache_businesses()
         if auto_cleanup:
-            self.cleanup()
+            self.startup_cache_cleanup(backup=False)
 
     # ------------------------------------------------------------------
     # 基础属性与路径工具
@@ -285,7 +318,6 @@ class CacheManager:
         cache_dir: Optional[str] = None,
         description: str = "",
         module: str = "",
-        protected: bool = True,
         pattern: Optional[str] = None,
         overwrite: bool = False,
     ) -> Optional[Callable[..., Any]]:
@@ -297,8 +329,7 @@ class CacheManager:
             cache_dir: 该业务使用的缓存目录或文件；相对路径按缓存根解析。
             description: 业务说明。
             module: 来源模块名，便于排查。
-            protected: 是否在清理时保护该缓存目录/文件。
-            pattern: 可选的 glob 模式，用于保护动态命名的缓存条目。
+            pattern: 可选的 glob 模式，用于登记动态命名的缓存条目。
             overwrite: 已存在同名注册时是否覆盖。
 
         Returns:
@@ -321,7 +352,6 @@ class CacheManager:
                 func=original,
                 description=description,
                 module=module,
-                protected=protected,
                 pattern=pattern,
             )
             self._registrations[name] = registration
@@ -342,16 +372,17 @@ class CacheManager:
         name: Optional[str] = None,
         *,
         description: str = "",
-        protected: bool = True,
         overwrite: bool = False,
     ) -> str:
-        """注册一个缓存路径（可不带申请函数），主要用于保护已知缓存目录。"""
+        """登记一个真实缓存路径（可不带申请函数），清理时保留该条目。"""
         normalized = self._normalize_cache_dir(cache_dir, self.cache_dir)
         rel = self._relative_to_root(normalized, self.cache_dir)
         name = str(name or (rel.replace(os.sep, ".") if rel else "cache_root")).strip()
+        if self.is_registered(name) and not overwrite:
+            return name
         return str(self.register(
             name, None, cache_dir=normalized, description=description,
-            protected=protected, overwrite=overwrite) or "")
+            overwrite=overwrite) or "")
 
     def register_module(
         self,
@@ -363,7 +394,7 @@ class CacheManager:
         description: str = "",
         overwrite: bool = False,
     ) -> List[str]:
-        """自动注册模块中的缓存相关函数与类方法。
+        """登记模块中的缓存相关函数与类方法。
 
         Args:
             module: 模块对象或模块名字符串。
@@ -395,6 +426,8 @@ class CacheManager:
                 continue
             func, is_method = member
             biz_name = f"{module_name}.{member_name}" if module_name else member_name
+            if self.is_registered(biz_name) and not overwrite:
+                continue
             try:
                 self.register(
                     biz_name,
@@ -487,7 +520,6 @@ class CacheManager:
             return "addon_host.lock"
         if "mod_utils" in module_lower:
             return "bat_cache"
-        # 未知模块也要避免把整个缓存根设为受保护目录，否则清理会失效。
         return module_lower.replace(".", "_") or "cache_business"
 
     def register_all_cache_businesses(
@@ -496,47 +528,55 @@ class CacheManager:
         scan_project: bool = False,
         overwrite: bool = False,
     ) -> List[str]:
-        """登记项目内已知缓存业务。
+        """登记项目内未废弃的真实缓存业务。
 
-        默认按内置模块清单导入并注册缓存函数，覆盖图标、钩子索引、云端笔记、
-        il2cpp 导出映射、蓝奏直链、皮肤封面、更新包等缓存层。``scan_project=True``
-        时还会扫描 ``functions`` 包，按函数名模式自动注册新出现的缓存模块。
+        默认按 :data:`CACHE_BUSINESS_SPECS` 导入并注册真实缓存函数/类方法，
+        再按 :data:`REAL_CACHE_PATHS` 登记真实缓存目录。已废弃的 ``hook``、
+        ``cheat_offsets.json``、``addon_host.lock``、``il2cpp_exports`` 等
+        不注册，清理时会被删除。
 
         Returns:
             注册成功的业务名列表。
         """
         with self._lock:
             registered: List[str] = []
-            builtin_modules = (
-                "functions.base.common.icon_cache",
-                "functions.webFunc.Webnote",
-                "functions.hook.paths",
-                "functions.base.runtime.cheat_offsets",
-                "functions.base.runtime.il2cpp_exports",
-                "functions.base.ui.skin_store",
-                "functions.web_update.lanzou_utils",
-                "functions.extension.addon.addon_host",
-                "functions.extension.mod.mod_utils",
-                "functions.update.version_utils",
-                "functions.update.sync_setting",
-                "functions.pages.app.app_web",
-                "functions.pages.download.download_center",
-            )
-            for module_name in builtin_modules:
+            for module_name, names, cache_dir in CACHE_BUSINESS_SPECS:
                 try:
+                    module = importlib.import_module(module_name)
+                    # 对显式声明的绝对路径函数，先取出真实路径再注册。
+                    if names and cache_dir in ("avatar_cache", "unity_cache", "bat_cache"):
+                        func_name = names[0]
+                        func = getattr(module, func_name, None)
+                        if func is not None:
+                            biz_name = f"{module_name}.{func_name}"
+                            if self.is_registered(biz_name) and not overwrite:
+                                registered.append(biz_name)
+                                continue
+                            try:
+                                real_dir = str(func())
+                            except Exception:  # noqa: BLE001
+                                real_dir = cache_dir
+                            self.register(
+                                biz_name, func,
+                                cache_dir=real_dir,
+                                description=f"来自 {module_name} 的缓存业务",
+                                module=module_name, overwrite=overwrite)
+                            registered.append(biz_name)
+                            continue
                     registered.extend(self.register_module(
-                        module_name, overwrite=overwrite))
+                        module, names=names, cache_dir=cache_dir,
+                        overwrite=overwrite))
                 except Exception as exc:  # noqa: BLE001
-                    self._log(f"[CacheManager] 自动注册 {module_name} 失败: {exc}")
+                    self._log(f"[CacheManager] 注册 {module_name} 失败: {exc}")
 
-            # 已知缓存目录先登记为受保护业务，即使其函数未被自动识别。
-            for entry in DEFAULT_CACHE_ENTRIES:
+            # 真实缓存目录先登记，清理时保留。
+            for entry in REAL_CACHE_PATHS:
                 try:
                     self.register_path(
-                        entry, f"builtin.cache.{entry}",
-                        description="内置已知缓存条目", overwrite=overwrite)
+                        entry, f"real.cache.{entry}",
+                        description="真实缓存条目", overwrite=overwrite)
                 except Exception as exc:  # noqa: BLE001
-                    self._log(f"[CacheManager] 登记内置缓存 {entry} 失败: {exc}")
+                    self._log(f"[CacheManager] 登记真实缓存 {entry} 失败: {exc}")
 
             if scan_project:
                 registered.extend(self.scan_and_register_project_caches(
@@ -550,7 +590,7 @@ class CacheManager:
         patterns: Optional[Sequence[str]] = None,
         overwrite: bool = False,
     ) -> List[str]:
-        """扫描 ``functions`` 包，自动注册包含缓存函数的新模块。"""
+        """扫描 ``functions`` 包，自动登记包含缓存函数的新模块。"""
         project_root = root or os.path.abspath(
             os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
         functions_root = os.path.join(project_root, "functions")
@@ -594,6 +634,66 @@ class CacheManager:
             except Exception as exc:  # noqa: BLE001
                 self._log(f"[CacheManager] 扫描注册 {module_name} 失败: {exc}")
         return registered
+
+    # ------------------------------------------------------------------
+    # 备份研究缓存
+    # ------------------------------------------------------------------
+
+    def backup_research_caches(
+        self,
+        dest_dir: Optional[str] = None,
+        *,
+        entries: Optional[Sequence[str]] = None,
+        overwrite: bool = True,
+    ) -> List[str]:
+        """把有研究价值的废弃缓存复制到 ``.local/cache``。
+
+        只备份 :data:`RESEARCH_CACHE_ENTRIES`（或显式传入的条目），
+        其他缓存不处理。目录递归复制，文件直接复制；目标已存在时默认覆盖更新。
+
+        Returns:
+            成功备份到目标路径的条目列表。
+        """
+        target_root = os.path.abspath(dest_dir or _default_backup_root())
+        entries_to_backup = tuple(entries or RESEARCH_CACHE_ENTRIES)
+        backed_up: List[str] = []
+        if not os.path.isdir(self.cache_dir):
+            return backed_up
+        os.makedirs(target_root, exist_ok=True)
+        for entry in entries_to_backup:
+            src = os.path.join(self.cache_dir, entry)
+            if not os.path.exists(src):
+                continue
+            dst = os.path.join(target_root, entry)
+            try:
+                if os.path.isdir(src) and not os.path.islink(src):
+                    if overwrite:
+                        shutil.copytree(src, dst, dirs_exist_ok=True)
+                    else:
+                        shutil.copytree(src, dst)
+                else:
+                    os.makedirs(os.path.dirname(dst), exist_ok=True)
+                    shutil.copy2(src, dst)
+                backed_up.append(dst)
+            except OSError as exc:
+                self._log(f"[CacheManager] 备份研究缓存 {entry} 失败: {exc}")
+        if backed_up:
+            self._log(f"[CacheManager] 已备份 {len(backed_up)} 个研究缓存到 {target_root}")
+        return backed_up
+
+    def startup_cache_cleanup(
+        self,
+        *,
+        backup: bool = True,
+        backup_dir: Optional[str] = None,
+        dry_run: bool = False,
+    ) -> CleanupReport:
+        """启动器初始化链路：登记真实业务 → 备份研究缓存 → 清理废弃缓存。"""
+        self.register_all_cache_businesses()
+        backed_up = self.backup_research_caches(backup_dir) if backup else []
+        report = self.cleanup(dry_run=dry_run)
+        report.backed_up = backed_up
+        return report
 
     # ------------------------------------------------------------------
     # 查询与调用
@@ -727,7 +827,6 @@ class CacheManager:
                 "cache_dir": self.cache_dir,
                 "registered": [r.to_dict() for r in self._registrations.values()],
                 "call_count": len(self._call_records),
-                "protected_paths": list(self._protected_paths),
             }
 
     # ------------------------------------------------------------------
@@ -750,51 +849,48 @@ class CacheManager:
     # 清理
     # ------------------------------------------------------------------
 
-    def _collect_protected_paths(self) -> List[str]:
-        """汇总所有受保护路径。"""
+    def _registered_paths(self) -> List[str]:
+        """汇总所有已注册缓存路径。"""
         with self._lock:
-            protected = list(self._protected_paths)
+            paths: List[str] = []
             for registration in self._registrations.values():
-                if not registration.protected:
-                    continue
                 path = os.path.abspath(os.path.normpath(registration.cache_dir))
-                if path not in protected:
-                    protected.append(path)
+                if path not in paths:
+                    paths.append(path)
                 if registration.pattern:
                     pattern = os.path.join(self.cache_dir, registration.pattern)
                     for matched in glob.glob(pattern, recursive=True):
                         abs_matched = os.path.abspath(os.path.normpath(matched))
-                        if abs_matched not in protected:
-                            protected.append(abs_matched)
-            return protected
+                        if abs_matched not in paths:
+                            paths.append(abs_matched)
+            return paths
 
     @staticmethod
-    def _is_protected(path: str, protected: Sequence[str]) -> bool:
-        """判断路径是否属于任一受保护路径或其祖先/后代。"""
+    def _is_registered(path: str, registered: Sequence[str]) -> bool:
+        """判断路径是否属于任一已注册缓存条目或其祖先/后代。"""
         abs_path = os.path.abspath(os.path.normpath(str(path)))
-        for protected_path in protected:
-            protected_abs = os.path.abspath(os.path.normpath(protected_path))
-            if abs_path == protected_abs:
+        for registered_path in registered:
+            registered_abs = os.path.abspath(os.path.normpath(registered_path))
+            if abs_path == registered_abs:
                 return True
-            # 受保护路径在目标内部：保留外层目录，避免删掉含注册内容的目录。
-            if protected_abs.startswith(abs_path + os.sep):
+            # 注册路径在目标内部：保留外层目录，避免删掉含注册内容的目录。
+            if registered_abs.startswith(abs_path + os.sep):
                 return True
-            # 目标在受保护目录内：保留注册内容。
-            if abs_path.startswith(protected_abs + os.sep):
+            # 目标在已注册目录内：保留注册内容。
+            if abs_path.startswith(registered_abs + os.sep):
                 return True
         return False
 
     def cleanup(self, *, dry_run: bool = False) -> CleanupReport:
-        """清理缓存根下未注册、未保护的缓存内容。
+        """清理缓存根下未注册的废弃缓存内容。
 
-        遍历缓存根顶层条目：受保护或已注册的条目全部保留；其余目录递归删除，
-        其余文件直接删除。已注册缓存目录内的内容不在本次清理范围内，避免误删
-        动态业务文件。
+        遍历缓存根顶层条目：已注册条目全部保留；其余目录递归删除，
+        其余文件直接删除。已注册缓存目录内的内容不在本次清理范围内。
         """
         report = CleanupReport(root=self.cache_dir, dry_run=dry_run)
         if not os.path.isdir(self.cache_dir):
             return report
-        protected = self._collect_protected_paths()
+        registered = self._registered_paths()
         try:
             entries = sorted(os.listdir(self.cache_dir))
         except OSError as exc:
@@ -803,7 +899,7 @@ class CacheManager:
 
         for entry in entries:
             path = os.path.join(self.cache_dir, entry)
-            if self._is_protected(path, protected):
+            if self._is_registered(path, registered):
                 report.kept.append(path)
                 continue
             try:
@@ -867,6 +963,21 @@ def get_cache_manager(cache_dir: Optional[str] = None, **kwargs: Any) -> CacheMa
         return _DEFAULT_MANAGER
 
 
+def register_cache_business(
+    name: str,
+    func: Optional[Callable[..., Any]] = None,
+    *,
+    cache_dir: Optional[str] = None,
+    description: str = "",
+    module: str = "",
+    overwrite: bool = False,
+) -> Optional[Callable[..., Any]]:
+    """把缓存业务注册到默认管理器，方便各包模块在自身导入时登记。"""
+    return get_cache_manager().register(
+        name, func, cache_dir=cache_dir, description=description,
+        module=module, overwrite=overwrite)
+
+
 def cache_action(
     name: str,
     *,
@@ -879,7 +990,6 @@ def cache_action(
         manager = get_cache_manager()
         wrapper = manager.register(
             name, func, cache_dir=cache_dir, description=description)
-        # manager.register 已返回包装函数；若未创建则返回原函数。
         return wrapper if wrapper is not None else func
 
     return decorator
