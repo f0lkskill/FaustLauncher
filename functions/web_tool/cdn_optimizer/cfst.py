@@ -5,6 +5,7 @@ from __future__ import annotations
 import asyncio
 import csv
 import re
+import time
 from pathlib import Path
 from typing import Callable, Optional
 
@@ -337,6 +338,31 @@ class CfstRunner:
         buffer = b""
         cancelled = False
         timed_out = False
+        last_logged_percent = -1
+        last_log_at = 0.0
+
+        def _report_progress(current: int, total: int) -> None:
+            """转发真实进度，并按 10% 步长写一条简洁数据日志避免界面长时间无输出。"""
+            nonlocal last_logged_percent, last_log_at
+            _call_callback(progress_callback, current, total)
+            if total <= 0 or current < 0 or current > total:
+                return
+            percent = int(current * 100 / total)
+            now = time.monotonic()
+            if percent == last_logged_percent:
+                return
+            if (
+                last_logged_percent < 0
+                or percent >= last_logged_percent + 10
+                or percent >= 100
+                or now - last_log_at >= 5.0
+            ):
+                _emit_log(
+                    f"[CFST] 进度 {current}/{total} ({percent}%)",
+                    log_callback,
+                )
+                last_logged_percent = percent
+                last_log_at = now
 
         try:
             while True:
@@ -370,11 +396,11 @@ class CfstRunner:
                     self._handle_output_line(
                         raw_line,
                         log_callback,
-                        progress_callback,
+                        _report_progress,
                     )
 
             if buffer.strip():
-                self._handle_output_line(buffer, log_callback, progress_callback)
+                self._handle_output_line(buffer, log_callback, _report_progress)
         finally:
             if cancelled or timed_out or process.returncode is None:
                 await _stop_process(process)
