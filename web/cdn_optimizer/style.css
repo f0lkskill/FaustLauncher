@@ -426,6 +426,7 @@ body {
   color: var(--text-3, #7a8496);
 }
 .cdn-empty-icon { font-size: 19px; opacity: .55; }
+.cdn-busy { gap: 10px; }
 
 .cdn-ip-row { display: flex; align-items: center; justify-content: space-between; gap: 8px; margin-bottom: 9px; }
 .cdn-ip {
@@ -578,14 +579,21 @@ body {
   font-size: 11.5px;
   color: var(--text-3, #7a8496);
 }
+/* 复用启动器加载转圈同一套圆环样式：accent 细环 + 顶部高亮。 */
 .cdn-spinner {
-  width: 16px;
-  height: 16px;
+  width: 26px;
+  height: 26px;
   flex: 0 0 auto;
+  box-sizing: border-box;
   border-radius: 50%;
-  border: 2px solid rgba(var(--tint-rgb, 255, 255, 255), 0.14);
+  border: 3px solid rgba(var(--accent-rgb, 55, 148, 255), 0.2);
   border-top-color: var(--accent, #2586f5);
   animation: cdn-spin .8s linear infinite;
+}
+.cdn-wait-row .cdn-spinner {
+  width: 16px;
+  height: 16px;
+  border-width: 2px;
 }
 @keyframes cdn-spin { to { transform: rotate(360deg); } }
 
