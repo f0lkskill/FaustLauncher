@@ -414,10 +414,10 @@ def save_avatar_local(url: str, data: bytes, content_type: str,
         entry["etag"] = str(etag)
     if last_modified:
         entry["last_modified"] = str(last_modified)
+    tmp = path + ".tmp"
     try:
         with _avatar_lock:
             os.makedirs(avatar_cache_dir(), exist_ok=True)
-            tmp = path + ".tmp"
             with open(tmp, "wb") as fh:
                 fh.write(data)
                 fh.flush()
@@ -430,6 +430,11 @@ def save_avatar_local(url: str, data: bytes, content_type: str,
     except OSError as exc:
         print(f"[UserAPI] 头像缓存写入失败: {exc}")
         return False
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
 
 
 def _avatar_response(url: str, etag: str = "", last_modified: str = ""):

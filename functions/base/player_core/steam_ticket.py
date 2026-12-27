@@ -80,14 +80,13 @@ class SteamTicketSession:
         os.environ["SteamAppId"] = str(APP_ID)
         os.environ["SteamGameId"] = str(APP_ID)
         self._appid_dir = tempfile.mkdtemp(prefix="faust-steam-")
-        appid_file = Path(self._appid_dir) / "steam_appid.txt"
-        appid_file.write_text(str(APP_ID), encoding="ascii")
-        if appid_file.read_text(encoding="ascii").strip() != str(APP_ID):
-            self._cleanup_dir()
-            raise SteamTicketError("steam_appid_file_tampered")
-        self._previous_cwd = os.getcwd()
-        os.chdir(self._appid_dir)
         try:
+            appid_file = Path(self._appid_dir) / "steam_appid.txt"
+            appid_file.write_text(str(APP_ID), encoding="ascii")
+            if appid_file.read_text(encoding="ascii").strip() != str(APP_ID):
+                raise SteamTicketError("steam_appid_file_tampered")
+            self._previous_cwd = os.getcwd()
+            os.chdir(self._appid_dir)
             self._dll = ctypes.WinDLL(dll_path)
             self._bind()
             err = ctypes.create_string_buffer(1024)

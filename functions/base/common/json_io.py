@@ -163,7 +163,7 @@ def write_text(path, text, meta=None, fsync=False):
     finally:
         try:
             os.remove(tmp)
-        except FileNotFoundError:
+        except OSError:
             pass
 
     _remember(path, {"encoding": codec, "bom": bom,

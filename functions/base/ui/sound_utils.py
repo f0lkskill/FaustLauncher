@@ -202,9 +202,16 @@ class _MixerPlayer(threading.Thread):
     def _play_async(self, wav_bytes):
         """把混音结果写临时 WAV 并异步播放，路径留到下一轮清理。"""
         fd, path = tempfile.mkstemp(prefix="faust_snd_", suffix=".wav")
-        with os.fdopen(fd, "wb") as f:
-            f.write(wav_bytes)
-        _playsound_wav(path, SND_FILENAME | SND_ASYNC | SND_NODEFAULT)
+        try:
+            with os.fdopen(fd, "wb") as f:
+                f.write(wav_bytes)
+            _playsound_wav(path, SND_FILENAME | SND_ASYNC | SND_NODEFAULT)
+        except Exception:
+            try:
+                os.remove(path)
+            except OSError:
+                pass
+            raise
         self._tmp_files.append(path)
 
 _player = None

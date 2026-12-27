@@ -124,15 +124,20 @@ def _read_json(path: Path) -> dict:
 
 
 def _write_json(path: Path, data: dict) -> bool:
+    tmp = path.with_name(path.name + ".tmp")
     try:
         path.parent.mkdir(parents=True, exist_ok=True)
-        tmp = path.with_name(path.name + ".tmp")
         with open(tmp, "w", encoding="utf-8") as fh:
             json.dump(data, fh, ensure_ascii=False, indent=2)
         os.replace(tmp, path)
         return True
     except OSError:
         return False
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
 
 
 def _read_text(path: Path, encoding: str = "utf-8") -> str:

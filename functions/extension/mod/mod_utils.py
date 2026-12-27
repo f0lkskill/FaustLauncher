@@ -157,6 +157,7 @@ def _write_manifest(mod_root: str, entries: Dict[str, Dict[str, Any]],
             `built_from`（构建时源 bank 指纹）与 `result`（`rebank` / `same`）。
         loader: loader 已应用状态；None 表示清除该状态，强制下次重新应用。
     """
+    tmp = _manifest_path(mod_root) + ".tmp"
     try:
         payload = {name: info for name, info in entries.items()
                    if not _is_reserved(name)}
@@ -166,12 +167,16 @@ def _write_manifest(mod_root: str, entries: Dict[str, Dict[str, Any]],
         }
         if loader is not None:
             payload[LOADER_KEY] = loader
-        tmp = _manifest_path(mod_root) + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump(payload, f, ensure_ascii=False, indent=2)
         os.replace(tmp, _manifest_path(mod_root))
     except OSError as e:
         print(f"写入 mod 清单失败: {e}", flush=True)
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
 
 
 def _read_stamp(path: str) -> str:
@@ -517,6 +522,11 @@ def _write_bat_state(mod_path: str, state: Dict[str, Any]) -> None:
         os.replace(tmp, path)
     except OSError as e:
         print(f"写入 bat 安装记录失败 {path}: {e}", flush=True)
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
 
 
 def _invalidate_loader_manifest() -> None:

@@ -218,9 +218,9 @@ def load_cached() -> Optional[Dict[str, Any]]:
 def save_cached(offsets: Dict[str, Any]) -> bool:
     """把偏移表写入磁盘缓存；失败静默返回 False（不影响主流程）。"""
     path = cache_path()
+    tmp = path + ".tmp"
     try:
         os.makedirs(os.path.dirname(path), exist_ok=True)
-        tmp = path + ".tmp"
         with open(tmp, "w", encoding="utf-8") as f:
             json.dump({"fetched_at": time.time(), "offsets": offsets}, f,
                       ensure_ascii=False, indent=2)
@@ -228,6 +228,11 @@ def save_cached(offsets: Dict[str, Any]) -> bool:
         return True
     except Exception:  # noqa: BLE001
         return False
+    finally:
+        try:
+            os.remove(tmp)
+        except OSError:
+            pass
 
 
 def _cache_age() -> Optional[float]:

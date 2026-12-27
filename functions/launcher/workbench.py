@@ -35,7 +35,10 @@ def fonts(root, kind=None, path=None, remove=False):
                     shutil.copyfileobj(stream, tmp)
                 os.replace(tmp.name, destination)
             finally:
-                Path(tmp.name).unlink(missing_ok=True)
+                try:
+                    Path(tmp.name).unlink(missing_ok=True)
+                except OSError:
+                    pass
 
     def size(k):
         file = base / k / "ChineseFont.ttf"

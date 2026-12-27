@@ -278,31 +278,40 @@ def _write_text_atomic(path: str, text: str, bom: bool) -> None:
     """原子写文本：保留 BOM 与原文件属性，经临时文件 + 替换落盘。"""
     payload = (b"\xef\xbb\xbf" if bom else b"") + text.encode("utf-8", "surrogateescape")
     tmp = path + ".faust.tmp"
-    with open(tmp, "wb") as handle:
-        handle.write(payload)
-        handle.flush()
-        os.fsync(handle.fileno())
+    replaced = False
     try:
-        shutil.copystat(path, tmp)
-    except OSError:
-        pass
-    mode = None
-    try:
-        mode = _stat.S_IMODE(os.stat(path).st_mode)
-    except OSError:
-        pass
-    try:
-        os.replace(tmp, path)
+        with open(tmp, "wb") as handle:
+            handle.write(payload)
+            handle.flush()
+            os.fsync(handle.fileno())
+        try:
+            shutil.copystat(path, tmp)
+        except OSError:
+            pass
+        mode = None
+        try:
+            mode = _stat.S_IMODE(os.stat(path).st_mode)
+        except OSError:
+            pass
+        try:
+            os.replace(tmp, path)
+            replaced = True
+        finally:
+            if mode is not None:
+                try:
+                    os.chmod(path, mode | _stat.S_IWRITE)
+                except OSError:
+                    pass
+        try:
+            os.chmod(path, mode if mode is not None else _stat.S_IWRITE)
+        except OSError:
+            pass
     finally:
-        if mode is not None:
+        if not replaced:
             try:
-                os.chmod(path, mode | _stat.S_IWRITE)
+                os.remove(tmp)
             except OSError:
                 pass
-    try:
-        os.chmod(path, mode if mode is not None else _stat.S_IWRITE)
-    except OSError:
-        pass
 
 
 def _apps_path(text: str) -> tuple[str, ...]:

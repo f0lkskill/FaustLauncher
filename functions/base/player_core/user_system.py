@@ -1375,15 +1375,20 @@ def record_plugin_achievements(achievement_ids, addon: str = "") -> list[str]:
                     bucket.append(aid)
             by_addon[addon] = bucket
         data["by_addon"] = by_addon
+        tmp = plugin_achievements_file() + ".tmp"
         try:
             os.makedirs(user_dir(), exist_ok=True)
-            tmp = plugin_achievements_file() + ".tmp"
             with open(tmp, "w", encoding="utf-8") as fh:
                 json.dump(data, fh, ensure_ascii=False, indent=2)
             os.replace(tmp, plugin_achievements_file())
         except Exception as exc:
             print(f"[User] 插件成就记录保存失败: {exc}")
             return merged
+        finally:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
         return merged
 
 

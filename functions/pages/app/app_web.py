@@ -795,14 +795,19 @@ def _res_icon_uri(base_dir, name):
                 with open(p, 'rb') as f:
                     raw = f.read()
                 payload = icon_fetch.shrink_image(raw, max_edge=_RES_ICON_EDGE)
+                tmp = disk + '.tmp'
                 try:
                     os.makedirs(_RES_ICON_DISK_DIR, exist_ok=True)
-                    tmp = disk + '.tmp'
                     with open(tmp, 'wb') as f:
                         f.write(payload)
                     os.replace(tmp, disk)
                 except OSError:
                     pass
+                finally:
+                    try:
+                        os.remove(tmp)
+                    except OSError:
+                        pass
 
             uri = 'data:image/png;base64,' + base64.b64encode(payload).decode('ascii')
             with _RES_ICON_CACHE_LOCK:

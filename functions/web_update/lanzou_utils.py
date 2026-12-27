@@ -277,6 +277,7 @@ def _LoadLinkCache():
 
 def _SaveLinkCache():
     """内部保存Link（缓存）。"""
+    tmp = None
     try:
         os.makedirs(os.path.dirname(LINK_CACHE_FILE) or ".", exist_ok=True)
         with _link_cache_lock:
@@ -288,6 +289,12 @@ def _SaveLinkCache():
             os.replace(tmp, LINK_CACHE_FILE)
     except Exception as e:
         print("蓝奏云直链缓存写入失败：%s" % e)
+    finally:
+        if tmp:
+            try:
+                os.remove(tmp)
+            except OSError:
+                pass
 
 def _EntryAgeSeconds(item):
     """内部条目AgeSeconds相关处理。"""
