@@ -2759,11 +2759,72 @@ class AppApi:
         elif tool_id == "gradient":
             print("渐变文本处理器将在后续版本接入 Web UI")
         elif tool_id == "cdn":
-            from functions.web_tool.launch_babel import launch_babel
-            threading.Thread(target=launch_babel, daemon=True).start()
+            # 前端没有独立 CDN 页面，点击工具即绑定事件并启动完整优选。
+            self._bind_cdn_optimizer()
+            self.start_cdn_optimization("full")
         else:
             print(f"未知工具: {tool_id}")
         return True
+
+    def _bind_cdn_optimizer(self):
+        """把 CDN 优选服务事件转发到前端 window.__onEvent。"""
+        from functions.web_tool.cdn_optimizer import set_cdn_event_listener
+
+        set_cdn_event_listener(self._on_cdn_optimizer_event)
+
+    def _on_cdn_optimizer_event(self, event, payload):
+        """统一把 CDN 优选状态、进度与日志推送给前端。"""
+        self._push_event(event, payload)
+
+    def get_cdn_config(self):
+        """前端接口：获取 CDN 优选配置与 cfst 就绪状态。"""
+        from functions.web_tool.cdn_optimizer import get_cdn_config
+
+        return get_cdn_config()
+
+    def get_cdn_status(self):
+        """前端接口：获取 CDN 优选任务状态、结果、日志与 hosts 信息。"""
+        self._bind_cdn_optimizer()
+        from functions.web_tool.cdn_optimizer import get_cdn_status
+
+        return get_cdn_status()
+
+    def get_cdn_logs(self):
+        """前端接口：获取当前 CDN 优选日志列表。"""
+        from functions.web_tool.cdn_optimizer import get_cdn_logs
+
+        return get_cdn_logs()
+
+    def start_cdn_optimization(self, mode="full"):
+        """前端接口：后台启动 CDN 优选（full/quick/cf/cfront）。"""
+        self._bind_cdn_optimizer()
+        from functions.web_tool.cdn_optimizer import start_cdn_optimization
+
+        return start_cdn_optimization(mode)
+
+    def cancel_cdn_optimization(self):
+        """前端接口：取消正在运行的 CDN 优选任务。"""
+        from functions.web_tool.cdn_optimizer import cancel_cdn_optimization
+
+        return cancel_cdn_optimization()
+
+    def apply_cdn_hosts(self, cf_ip=None, cloudfront_results=None):
+        """前端接口：把最近一次或显式传入的优选结果写入 hosts。"""
+        from functions.web_tool.cdn_optimizer import apply_cdn_hosts
+
+        return apply_cdn_hosts(cf_ip, cloudfront_results)
+
+    def restore_cdn_hosts(self):
+        """前端接口：从备份还原 hosts 文件。"""
+        from functions.web_tool.cdn_optimizer import restore_cdn_hosts
+
+        return restore_cdn_hosts()
+
+    def get_cdn_hosts(self):
+        """前端接口：查看当前 hosts 受管条目与备份状态。"""
+        from functions.web_tool.cdn_optimizer import get_cdn_hosts
+
+        return get_cdn_hosts()
 
     def get_contributors(self):
         """获取contributors。"""
