@@ -1,0 +1,3 @@
+# Web UI and standalone compatibility windows
+-r native.txt
+pywebview>=6.2.1,<7

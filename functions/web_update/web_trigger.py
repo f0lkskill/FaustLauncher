@@ -42,22 +42,31 @@ class WebTrigger:
         """取 Mod 目录的指定分页（第 0 页是头部）。"""
         return self._get_note_info(self.mod_info, allow_refresh)[page]
     
-    def _fetch_all(self, get_page, allow_refresh=False) -> list[dict]:
-        
-        """按头部 total_page 把全部分页取回来。"""
-        total_page = get_page(0, allow_refresh=allow_refresh)['total_page']
-        info_list = []
-        for page in range(1, total_page + 1):
-            info_list.append(get_page(page))
-        return info_list
-    
-    def fetch_all_addon_info(self, allow_refresh=False) -> list[dict]:
+    def _fetch_all(self, note, allow_refresh=False):
+        """一次解析整个目录，避免分页间重复解析和刷新期间混用两个版本。"""
+        data = self._get_note_info(note, allow_refresh=allow_refresh)
+        if not isinstance(data, list) or not data or not isinstance(data[0], dict):
+            raise ValueError("暂时无法读取资源目录，请检查网络后重试。")
+        total = data[0].get("total_page")
+        if isinstance(total, str) and total.isdigit():
+            total = int(total)
+        if type(total) is not int or total < 0 or total >= len(data):
+            raise ValueError("资源目录分页不完整，请刷新后重试。")
+        pages = []
+        for page in data[1:total+1]:
+            items = page.get("items") if isinstance(page, dict) else page
+            if not isinstance(items, list):
+                raise ValueError("资源目录内容不完整，请刷新后重试。")
+            pages.append(items)
+        return pages
+
+    def fetch_all_addon_info(self, allow_refresh=False) -> list:
         """取插件目录全部分页。"""
-        return self._fetch_all(self.get_addon_info, allow_refresh)
-    
-    def fetch_all_mod_info(self, allow_refresh=False) -> list[dict]:
+        return self._fetch_all(self.addon_info, allow_refresh)
+
+    def fetch_all_mod_info(self, allow_refresh=False) -> list:
         """取 Mod 目录全部分页。"""
-        return self._fetch_all(self.get_mod_info, allow_refresh)
+        return self._fetch_all(self.mod_info, allow_refresh)
 
     def _fetch_catalog(self, get_catalog, allow_refresh=False) -> dict:
         """读取目录头部和分页列表，保留 ``tags_style`` 等协议字段。"""

@@ -1,0 +1,12 @@
+# Direct Python runtime dependencies for the native launcher and game pipeline.
+# Optional windows and build tools live in legacy.txt and build.txt.
+requests>=2.32.5,<3
+urllib3>=2.5,<3
+charset-normalizer>=3.4,<4
+Pillow>=12,<13
+pystray>=0.19.5,<1
+colorama>=0.4.6,<1
+pyfiglet>=1.0.4,<2
+pefile>=2024.8.26
+capstone>=5.0.9,<6
+PyMySQL>=1.1.2,<2

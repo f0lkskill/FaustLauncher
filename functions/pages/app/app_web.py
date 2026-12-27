@@ -2039,45 +2039,8 @@ class AppApi:
             return {"ok": False, "error": f"{type(exc).__name__}: {exc}"}
 
     def get_achievements(self):
-        """获取achievements。"""
-        try:
-            from functions.achievement.achievements import achievements
-            from functions.base.player_core.user_system import (completed_achievements,
-                                                    completed_plugin_achievements)
-            from functions.base.common.path_utils import get_web_root
-            art_dir = get_web_root("app", "assets", "achievement")
-            done = set(completed_achievements()) | set(completed_plugin_achievements())
-            items = []
-            for ach in achievements:
-                aid = str(getattr(ach, "id", "") or "").strip()
-                if not aid:
-                    continue
-                if getattr(ach, "wip", False):
-                    continue
-                icon = ""
-                for ext in (".png", ".webp", ".jpg", ".svg"):
-                    fname = aid + ext
-                    if art_dir and os.path.isfile(os.path.join(art_dir, fname)):
-                        icon = "assets/achievement/" + fname
-                        break
-                items.append({
-                    "id": aid,
-                    "name": str(getattr(ach, "name", "") or ""),
-                    "description": str(getattr(ach, "description", "") or ""),
-                    "rarity": str(getattr(ach, "rarity", "") or ""),
-                    "hidden": bool(getattr(ach, "hidden", False)),
-                    "completed": aid in done,
-                    "icon": icon,
-                    "plugin": bool(getattr(ach, "plugin", False)),
-                    "addon": str(getattr(ach, "addon", "") or ""),
-                    "cloud": not bool(getattr(ach, "plugin", False)),
-                })
-            n_done = sum(1 for it in items if it["completed"])
-            return {"ok": True, "items": items, "completed": n_done, "total": len(items)}
-        except Exception as exc:  # noqa: BLE001
-            print(f"[AchPage] 读取失败: {type(exc).__name__}: {exc}")
-            return {"ok": False, "items": [], "completed": 0, "total": 0,
-                    "error": f"{type(exc).__name__}: {exc}"}
+        from functions.launcher.achievements import get_achievements
+        return get_achievements()
 
     def get_backgrounds(self):
         """随机返回一张背景图。
