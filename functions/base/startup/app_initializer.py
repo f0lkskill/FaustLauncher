@@ -217,19 +217,31 @@ def base_load():
 
 
 def _initialize_cache_manager() -> None:
-    """启动器初始化：登记真实缓存业务，备份研究缓存，清理废弃缓存。"""
-    try:
-        from functions.base.common.cache_manager import get_cache_manager
+    """在独立子线程执行缓存检查全流程，避免阻塞启动器主线程初始化。"""
+    import threading
 
-        manager = get_cache_manager()
-        report = manager.startup_cache_cleanup()
-        print(
-            f"[CacheManager] 缓存初始化完成：注册 {len(manager.registrations)} 个业务，"
-            f"备份 {len(report.backed_up)} 个研究缓存，"
-            f"保留 {len(report.kept)}，删除 {len(report.deleted)}，"
-            f"失败 {len(report.failed)}")
-    except Exception as exc:  # noqa: BLE001
-        print(f"[CacheManager] 缓存初始化失败(忽略): {type(exc).__name__}: {exc}")
+    def _run() -> None:
+        try:
+            from functions.base.logging_tools import logger
+            from functions.base.common.cache_manager import get_cache_manager
+
+            manager = get_cache_manager()
+            report = manager.startup_cache_cleanup()
+            logger.info(
+                "[CacheManager] 缓存初始化完成：注册 %d 个业务，备份 %d 个研究缓存，"
+                "保留 %d 个，删除 %d 个，未处理 %d 个",
+                len(manager.registrations), len(report.backed_up),
+                len(report.kept), len(report.deleted), len(report.failed))
+        except Exception as exc:  # noqa: BLE001
+            try:
+                from functions.base.logging_tools import logger
+                logger.warn("[CacheManager] 缓存初始化未完成(忽略): %s: %s",
+                            type(exc).__name__, exc)
+            except Exception:  # noqa: BLE001
+                pass
+
+    threading.Thread(
+        target=_run, daemon=True, name="cache-manager-init").start()
 
 def detect_update_window() -> bool:
     """检测更新窗口。"""
