@@ -232,9 +232,9 @@ def _initialize_cache_manager() -> None:
             manager = get_cache_manager()
             report = manager.startup_cache_cleanup()
             logger.info(
-                "[CacheManager] 缓存初始化完成：注册 %d 个业务，备份 %d 个研究缓存，"
+                "[CacheManager] 缓存初始化完成：注册 %d 个业务，"
                 "保留 %d 个，删除 %d 个，未处理 %d 个",
-                len(manager.registrations), len(report.backed_up),
+                len(manager.registrations),
                 len(report.kept), len(report.deleted), len(report.failed))
         except Exception as exc:  # noqa: BLE001
             try:

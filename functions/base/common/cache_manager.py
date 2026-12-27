@@ -13,8 +13,8 @@
    覆盖图标、皮肤封面、云端笔记、蓝奏直链、更新包、头像缓存等真实缓存层；
    已废弃业务不注册，清理时会被删除。
 4. **清理废弃缓存**：:meth:`CacheManager.cleanup` 只保留已注册缓存条目，
-   未注册内容全部删除。清理前可通过 :meth:`CacheManager.backup_research_caches`
-   把具有研究价值的废弃缓存复制到 ``.local/cache``，其余内容不做特殊保护。
+   未注册内容全部删除；缓存清理只在 ``cache/`` 内进行，不触碰应用根目录
+   以外的任何目录。
 """
 
 from __future__ import annotations
@@ -40,7 +40,6 @@ __all__ = [
     "CleanupReport",
     "CACHE_BUSINESS_SPECS",
     "REAL_CACHE_PATHS",
-    "RESEARCH_CACHE_ENTRIES",
     "get_cache_manager",
     "register_cache_business",
     "cache_action",
@@ -84,13 +83,6 @@ REAL_CACHE_PATHS = (
     "workshop",
 )
 
-#: 需要保留研究价值、清理前备份到 ``.local/cache`` 的废弃缓存条目。
-RESEARCH_CACHE_ENTRIES = (
-    "114514",
-    "cheat_offsets.json",
-    "hook",
-)
-
 #: 真实缓存业务模块登记表：``(模块名, 指定函数名, 缓存目录)``。
 #: 函数名为 ``None`` 时按默认模式自动识别模块内缓存函数/类方法。
 CACHE_BUSINESS_SPECS = (
@@ -122,19 +114,6 @@ def _default_cache_root() -> str:
             os.path.join(
                 os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
         return os.path.join(root, "cache")
-
-
-def _default_backup_root() -> str:
-    """返回研究缓存备份根目录：``<app_root>/.local/cache``。"""
-    try:
-        from functions.base.common.path_utils import get_app_root
-
-        root = get_app_root(create=False)
-    except Exception:  # noqa: BLE001
-        root = os.path.abspath(
-            os.path.join(
-                os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
-    return os.path.join(root, ".local", "cache")
 
 
 def _unwrap_callable(func: Optional[Callable[..., Any]]) -> Optional[Callable[..., Any]]:
@@ -212,7 +191,6 @@ class CleanupReport:
     kept: List[str] = field(default_factory=list)
     deleted: List[str] = field(default_factory=list)
     failed: List[str] = field(default_factory=list)
-    backed_up: List[str] = field(default_factory=list)
     dry_run: bool = False
 
     def to_dict(self) -> Dict[str, Any]:
@@ -222,7 +200,6 @@ class CleanupReport:
             "kept": list(self.kept),
             "deleted": list(self.deleted),
             "failed": list(self.failed),
-            "backed_up": list(self.backed_up),
             "dry_run": self.dry_run,
         }
 
@@ -238,7 +215,7 @@ class CacheManager:
         manager.cleanup()
 
     启动器初始化应调用 :meth:`startup_cache_cleanup`：先登记真实业务，
-    备份研究缓存，再删除未注册的废弃缓存。
+    再删除 ``cache/`` 内未注册的废弃缓存。
     """
 
     def __init__(
@@ -272,7 +249,7 @@ class CacheManager:
         if auto_register:
             self.register_all_cache_businesses()
         if auto_cleanup:
-            self.startup_cache_cleanup(backup=False)
+            self.startup_cache_cleanup()
 
     # ------------------------------------------------------------------
     # 基础属性与路径工具
@@ -641,65 +618,14 @@ class CacheManager:
                 self._log(f"[CacheManager] 扫描注册 {module_name} 失败: {exc}")
         return registered
 
-    # ------------------------------------------------------------------
-    # 备份研究缓存
-    # ------------------------------------------------------------------
-
-    def backup_research_caches(
-        self,
-        dest_dir: Optional[str] = None,
-        *,
-        entries: Optional[Sequence[str]] = None,
-        overwrite: bool = True,
-    ) -> List[str]:
-        """把有研究价值的废弃缓存复制到 ``.local/cache``。
-
-        只备份 :data:`RESEARCH_CACHE_ENTRIES`（或显式传入的条目），
-        其他缓存不处理。目录递归复制，文件直接复制；目标已存在时默认覆盖更新。
-
-        Returns:
-            成功备份到目标路径的条目列表。
-        """
-        target_root = os.path.abspath(dest_dir or _default_backup_root())
-        entries_to_backup = tuple(entries or RESEARCH_CACHE_ENTRIES)
-        backed_up: List[str] = []
-        if not os.path.isdir(self.cache_dir):
-            return backed_up
-        os.makedirs(target_root, exist_ok=True)
-        for entry in entries_to_backup:
-            src = os.path.join(self.cache_dir, entry)
-            if not os.path.exists(src):
-                continue
-            dst = os.path.join(target_root, entry)
-            try:
-                if os.path.isdir(src) and not os.path.islink(src):
-                    if overwrite:
-                        shutil.copytree(src, dst, dirs_exist_ok=True)
-                    else:
-                        shutil.copytree(src, dst)
-                else:
-                    os.makedirs(os.path.dirname(dst), exist_ok=True)
-                    shutil.copy2(src, dst)
-                backed_up.append(dst)
-            except OSError as exc:
-                self._log(f"[CacheManager] 备份研究缓存 {entry} 失败: {exc}")
-        if backed_up:
-            self._log(f"[CacheManager] 已备份 {len(backed_up)} 个研究缓存到 {target_root}")
-        return backed_up
-
     def startup_cache_cleanup(
         self,
         *,
-        backup: bool = True,
-        backup_dir: Optional[str] = None,
         dry_run: bool = False,
     ) -> CleanupReport:
-        """启动器初始化链路：登记真实业务 → 备份研究缓存 → 清理废弃缓存。"""
+        """启动器初始化链路：登记真实业务后清理 ``cache/`` 内的废弃缓存。"""
         self.register_all_cache_businesses()
-        backed_up = self.backup_research_caches(backup_dir) if backup else []
-        report = self.cleanup(dry_run=dry_run)
-        report.backed_up = backed_up
-        return report
+        return self.cleanup(dry_run=dry_run)
 
     # ------------------------------------------------------------------
     # 查询与调用
