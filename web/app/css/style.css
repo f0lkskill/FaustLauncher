@@ -812,26 +812,33 @@ body.modal-open .res-card {
 .res-card.disabled .res-off-badge { display: flex; }
 .res-info { min-width: 0; flex: 1; }
 .res-title-row { display: flex; align-items: center; gap: 8px; flex-wrap: wrap; }
-.res-title { font-size: 15px; font-weight: 600; color: var(--text); }
+.res-title { display: inline-flex; align-items: center; font-size: 15px; font-weight: 600; color: var(--text); }
 .res-ver-inline { font-size: 11px; color: var(--text-3); background: var(--card-2); padding: 1px 8px; border-radius: 6px; }
-/* 资源状态与云端 tags 共用同一套扁平胶囊样式，tags 仅覆盖颜色。 */
+/* 资源状态与云端 tags 共用同一套胶囊尺寸/布局，各状态只覆盖颜色相关属性。 */
 .res-state-badge,
 .res-tag-badge {
   display: inline-flex; align-items: center; justify-content: center;
-  padding: 1px 8px; border-radius: 999px;
-  font-size: 10.5px; font-weight: 600; vertical-align: 1px;
+  height: 18px; padding: 0 8px; border: 1px solid transparent; border-radius: 999px;
+  box-sizing: border-box; flex: 0 0 auto;
+  font-size: 10.5px; font-weight: 600; line-height: 1; white-space: nowrap;
+  vertical-align: middle; transform-origin: 50% 80%;
 }
 .res-state-badge { margin-left: 8px; }
 .res-tag-badge {
   color: var(--tag-color, var(--info));
   background: var(--tag-bg, rgba(var(--info-rgb), 0.13));
-  border: 1px solid var(--tag-border, rgba(var(--info-rgb), 0.35));
+  border-color: var(--tag-border, rgba(var(--info-rgb), 0.35));
 }
 .res-author { font-size: 11.5px; color: var(--text-3); font-weight: 400; }
-.res-state-badge.on { color: var(--success); background: rgba(46, 160, 67, 0.15); border: 1px solid rgba(46, 160, 67, 0.35); }
-.res-state-badge.off { color: var(--text-3); background: rgba(var(--tint-rgb), 0.05); border: 1px solid var(--border);}
-.res-state-badge.installed { color: var(--info); background: rgba(var(--info-rgb), 0.13); border: 1px solid rgba(var(--info-rgb), 0.35); }
-.res-state-badge.is-new { color: rgba(17, 255, 0, 0.696); background: rgba(29, 221, 0, 0.13); border: 1px solid rgba(30, 255, 0, 0.35); }
+.res-state-badge.on { color: var(--success); background: rgba(46, 160, 67, 0.15); border-color: rgba(46, 160, 67, 0.35); }
+.res-state-badge.off { color: var(--text-3); background: rgba(var(--tint-rgb), 0.05); border-color: var(--border); }
+.res-state-badge.installed { color: var(--info); background: rgba(var(--info-rgb), 0.13); border-color: rgba(var(--info-rgb), 0.35); }
+.res-state-badge.is-new {
+  color: rgba(17, 255, 0, 0.696);
+  background: rgba(29, 221, 0, 0.13);
+  border-color: rgba(30, 255, 0, 0.35);
+  animation: res-new-pop 3s ease-in-out infinite;
+}
 /* 插件依赖徽标: 紫色代表"由 WarpHook 之类依赖库提供能力", 缺失时转红 */
 .res-deps { display: flex; flex-wrap: wrap; gap: 6px; margin-top: 5px; }
 .res-dep-badge {
@@ -953,11 +960,6 @@ body.modal-open .res-card {
     color: rgba(17, 255, 0, 0.696);
     border-color: rgba(30, 255, 0, 0.35);
   }
-}
-.res-state-badge.is-new {
-  display: inline-block;          /* 关键: inline 元素 transform 无效, 必须转 inline-block */
-  transform-origin: 50% 80%;
-  animation: res-new-pop 3s ease-in-out infinite;
 }
 .res-desc {
   font-size: 12.5px; color: var(--text-2); margin-top: 4px; line-height: 1.5;
@@ -1593,7 +1595,6 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 .box-card-name { font-size: 15px; font-weight: 600; margin-bottom: 6px; }
 .box-card-desc { font-size: 12px; color: var(--text-2); white-space: pre-line; }
 .stat-card { margin-bottom: 0; }
-.stat-label { font-size: 12px; color: var(--text-3); margin-bottom: 8px; }
 .stat-value { font-size: 18px; font-weight: 700; }
 .stat-sub { font-size: 12px; color: var(--text-3); margin-top: 6px; }
 
@@ -1604,9 +1605,8 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
   display: flex; flex-direction: column;
   border-top: 1px solid var(--border); padding-top: 10px;
 }
-.changelog-head { font-size: 12px; color: var(--text-3); margin-bottom: 8px; }
 .changelog-body {
-  flex: 1; overflow-y: auto; max-height: 240px; padding-right: 8px;
+  flex: 1; overflow-y: auto; max-height: 280px; padding-right: 8px;
   font-size: 12.5px; line-height: 1.65; color: var(--text-2);
 }
 .changelog-body h3 { font-size: 13px; color: var(--text); margin: 10px 0 4px; }
@@ -1618,7 +1618,7 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 
 /* ---------- 主页: 随机推荐 ---------- */
 .rec-card { display: flex; flex-direction: column; min-width: 0; }
-.rec-body { margin-top: 12px; flex: 1; min-height: 96px; overflow-y: auto; max-height: 300px; cursor: pointer; transition: transform .12s ease; }
+.rec-body { flex: 1; min-height: 96px; overflow-y: auto; max-height: 320px; cursor: pointer; transition: transform .12s ease; }
 .rec-body:empty { min-height: 96px; }
 .rec-body:active { transform: scale(.985); }
 .rec-main { display: flex; gap: 14px; align-items: flex-start; }
