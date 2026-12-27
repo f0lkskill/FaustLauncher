@@ -915,48 +915,47 @@ body.modal-open .res-card {
 .res-dep-state.ok { color: var(--success); background: rgba(46, 160, 67, 0.15); border: 1px solid rgba(46, 160, 67, 0.35); }
 .res-dep-state.missing { color: var(--danger); background: rgba(220, 60, 60, 0.13); border: 1px solid rgba(220, 60, 60, 0.4); }
 .res-dep-state.loading { color: var(--text-3); background: rgba(var(--tint-rgb), .06); border: 1px solid rgba(var(--tint-rgb), .12); }
-/* NEW 标识: 周期性 摇摆+放大+表面泛光 (每 3s 播放一次, 播放约 1.2s) */
+/* NEW 标识: 周期性泛光脉冲 (不改变尺寸/高度, 与其它胶囊标签保持同高) */
 @keyframes res-new-pop {
   0%, 100% {
-    transform: rotate(0deg) scale(1);
     background-color: rgba(29, 221, 0, 0.13);
     color: rgba(17, 255, 0, 0.696);
     border-color: rgba(30, 255, 0, 0.35);
+    box-shadow: 0 0 0 rgba(80, 255, 50, 0);
   }
   8% {
-    transform: rotate(-8deg) scale(1.1);
     background-color: rgba(29, 221, 0, 0.38);
     color: #c8ffc0;
     border-color: rgba(80, 255, 50, 0.85);
+    box-shadow: 0 0 6px rgba(80, 255, 50, 0.28);
   }
   16% {
-    transform: rotate(8deg) scale(1.18);
     background-color: rgba(29, 221, 0, 0.62);
     color: #ffffff;
     border-color: rgba(110, 255, 80, 1);
+    box-shadow: 0 0 10px rgba(110, 255, 80, 0.42);
   }
   24% {
-    transform: rotate(-5deg) scale(1.12);
     background-color: rgba(29, 221, 0, 0.35);
     color: #c0ffb8;
     border-color: rgba(70, 255, 40, 0.7);
+    box-shadow: 0 0 7px rgba(70, 255, 40, 0.3);
   }
   32% {
-    transform: rotate(3deg) scale(1.04);
     background-color: rgba(29, 221, 0, 0.2);
     color: rgba(40, 255, 20, 0.85);
     border-color: rgba(45, 255, 15, 0.5);
+    box-shadow: 0 0 3px rgba(45, 255, 15, 0.18);
   }
   40% {
-    transform: rotate(0deg) scale(1);
     background-color: rgba(29, 221, 0, 0.13);
     color: rgba(17, 255, 0, 0.696);
     border-color: rgba(30, 255, 0, 0.35);
+    box-shadow: 0 0 0 rgba(80, 255, 50, 0);
   }
 }
 .res-state-badge.is-new {
-  display: inline-block;          /* 关键: inline 元素 transform 无效, 必须转 inline-block */
-  transform-origin: 50% 80%;
+  display: inline-flex;           /* 与 .res-state-badge/.res-tag-badge 共用同一套胶囊布局，避免高度/基线漂移 */
   animation: res-new-pop 3s ease-in-out infinite;
 }
 .res-desc {
