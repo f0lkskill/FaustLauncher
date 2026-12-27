@@ -13,6 +13,7 @@ import os
 import subprocess
 import sys
 import threading
+from pathlib import Path
 from typing import Any
 
 # 作为独立脚本由 pythonw 启动时 sys.path[0] 是本文件目录，需要先补上仓库根，
@@ -25,6 +26,46 @@ else:
     )
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
+
+_ELEVATED_CLI_FLAGS = ("--cdn-elevated-hosts", "--cdn-optimizer-elevated-hosts")
+
+
+def _run_elevated_cli_early() -> int:
+    """提权 helper 入口：在加载窗口/UI 依赖前直接执行 hosts 操作。"""
+
+    args = list(sys.argv[1:])
+    flag = next((name for name in _ELEVATED_CLI_FLAGS if name in args), "")
+    index = args.index(flag) if flag else -1
+    if index < 0 or index + 2 >= len(args):
+        return 2
+
+    request_path = args[index + 1]
+    result_path = args[index + 2]
+    try:
+        from functions.web_tool.cdn_optimizer.elevation import (
+            run_elevated_hosts_operation,
+        )
+
+        return run_elevated_hosts_operation(request_path, result_path)
+    except Exception as exc:
+        try:
+            Path(result_path).write_text(
+                json.dumps(
+                    {
+                        "ok": False,
+                        "error": f"提权操作启动失败: {type(exc).__name__}: {exc}",
+                    },
+                    ensure_ascii=False,
+                ),
+                encoding="utf-8",
+            )
+        except OSError:
+            pass
+        return 2
+
+
+if __name__ == "__main__" and any(flag in sys.argv[1:] for flag in _ELEVATED_CLI_FLAGS):
+    raise SystemExit(_run_elevated_cli_early())
 
 from functions.base.common.path_utils import get_app_root, get_web_root
 from functions.base.ui.skin_theme import window_background
