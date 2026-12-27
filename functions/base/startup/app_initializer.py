@@ -236,6 +236,19 @@ def _initialize_cache_manager() -> None:
                 "保留 %d 个，删除 %d 个，未处理 %d 个",
                 len(manager.registrations),
                 len(report.kept), len(report.deleted), len(report.failed))
+            try:
+                from functions.update.version_staging import (
+                    cleanup_staging_on_startup,
+                )
+                staging_result = cleanup_staging_on_startup()
+                logger.info(
+                    "[Updater] 版本暂存清理完成: %s (当前 %s, 目标 %s)",
+                    staging_result.get("action"),
+                    staging_result.get("current_version") or "?",
+                    staging_result.get("target_version") or "-")
+            except Exception as staging_exc:  # noqa: BLE001
+                logger.warn("[Updater] 版本暂存清理失败(忽略): %s: %s",
+                            type(staging_exc).__name__, staging_exc)
         except Exception as exc:  # noqa: BLE001
             try:
                 from functions.base.logging_tools import logger

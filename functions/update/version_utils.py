@@ -11,78 +11,68 @@ from functions.base.config.version_compare import is_newer_version
 
 settings_manager = get_settings_manager()
 
-def download_new_version(dow_root, download_files:list):
-    """下载new版本相关处理。"""
+def download_new_version(dow_root, download_files:list, version_name=None):
+    """下载/复用新版本包并通过更新器安装（Tk 界面路径）。"""
     import os
-    from time import sleep
     print("正在更新启动器版本...")
-    os.makedirs(f"cache/new_version", exist_ok=True)
-    
     download_gui = dow_root
     download_gui.root.deiconify()
-    
-    download_thread = Thread(target=download_and_extract_gui, args=(download_gui,f"cache/new_version", download_files, False))
-    download_thread.start()
-    
-    while download_thread.is_alive():
-        sleep(1)
-    
-    target_exe = os.path.abspath("cache/new_version/FaustLauncher/FaustLauncher.exe")
-    if not os.path.exists(target_exe):
-        print(f"更新下载失败，未找到新版本可执行文件: {target_exe}")
-        download_gui.current_file_var.set("更新失败，请稍后重试")
-        download_gui.root.after(3000, download_gui.root.destroy)
-        return
+    download_gui.is_downloading = True
+    download_files = download_files or []
+    url = str((download_files[0] if download_files else {}).get("url") or "")
+    if not version_name:
+        temp_name = str((download_files[0] if download_files else {}).get(
+            "temp_filename") or "latest")
+        version_name = os.path.splitext(os.path.basename(temp_name))[0] or "latest"
 
-    new_root = os.path.abspath("cache/new_version/FaustLauncher")
-    _web_candidates = (
-        os.path.join(new_root, "_internal", "web", "app", "index.html"),
-        os.path.join(new_root, "web", "app", "index.html"),
+    from functions.update.version_staging import (
+        UpdateError, get_install_root, install_version,
     )
-    if not any(os.path.isfile(p) for p in _web_candidates):
-        print("更新包不完整, 未找到前端页面:\n  " + "\n  ".join(_web_candidates))
-        download_gui.current_file_var.set("更新包不完整，已取消更新")
+
+    def _status(text):
         try:
-            messagebox.showerror(
-                "更新失败",
-                "下载到的更新包不完整（缺少前端页面），已取消本次更新。\n\n"
-                "当前版本仍可正常使用。请稍后重试，或到发布页手动下载完整安装包。")
+            download_gui.current_file_var.set(text)
         except Exception:
             pass
-        download_gui.root.after(3000, download_gui.root.destroy)
-        return
-    
-    print("新版本下载完成，正在准备安装...")
-    
-    from functions.update.sync_setting import sync_settings
-    sync_settings()
-    print("设置项同步完成...")
-    
-    new_version_dir = os.path.abspath("cache/new_version/FaustLauncher")
-    updater_vbs_path = os.path.join(new_version_dir, "updater.vbs")
-    
-    if os.path.exists(updater_vbs_path):
-        print(f"正在启动更新器: {updater_vbs_path}")
-        from functions.update.updater_launcher import launch_updater
-        ok, elevated, error = launch_updater(
-            updater_vbs_path,
-            new_version_dir,
-            os.getpid(),
-            install_root=os.path.abspath(os.path.join(new_version_dir, "..", "..", "..")),
+
+    try:
+        install_version(
+            version_name,
+            url,
+            install_root=get_install_root(),
+            gui=download_gui,
+            on_status=_status,
             logger=print,
         )
-        if not ok:
-            print(f"启动更新器失败: {error}")
-            download_gui.current_file_var.set("启动更新器失败，请检查管理员权限")
-            try:
-                messagebox.showerror("更新失败", error)
-            except Exception:
-                pass
+    except UpdateError as exc:
+        print(f"[Update] 更新失败: {exc}")
+        try:
+            download_gui.current_file_var.set(str(exc))
+        except Exception:
+            pass
+        try:
+            messagebox.showerror("更新失败", str(exc))
+        except Exception:
+            pass
+        try:
             download_gui.root.after(3000, download_gui.root.destroy)
-            return
-        print("[Update] 更新器已启动" + ("（管理员权限）" if elevated else ""))
-    else:
-        print(f"未找到更新器: {updater_vbs_path}，无法继续安装新版本。")
+        except Exception:
+            pass
+        return
+    except Exception as exc:
+        print(f"[Update] 更新准备异常: {type(exc).__name__}: {exc}")
+        try:
+            download_gui.current_file_var.set("更新失败，请稍后重试")
+        except Exception:
+            pass
+        try:
+            messagebox.showerror("更新失败", f"{type(exc).__name__}: {exc}")
+        except Exception:
+            pass
+        try:
+            download_gui.root.after(3000, download_gui.root.destroy)
+        except Exception:
+            pass
         return
 
     os._exit(0)
@@ -98,7 +88,7 @@ def _start_update_download(root, latest_entry, version_name):
         "temp_filename": f"FaustLauncher_{version_name.replace('.','_')}.zip"
     }]
 
-    Thread(target=download_new_version, args=(gui_dow, download_files)).start()
+    Thread(target=download_new_version, args=(gui_dow, download_files, version_name)).start()
 
 def _on_update_choice(root, latest_entry, version_name, action):
     """内部响应更新choice。"""

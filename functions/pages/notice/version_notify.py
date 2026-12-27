@@ -295,95 +295,43 @@ def start_version_download(version_name, url, push):
     return True
 
 def _download_and_install(version_name, url, push):
-    """下载更新包、校验并解压安装到 cache/new_version。"""
-    import shutil
-
-    from functions.web_update.zeroasso_download import (
-        download_file_with_gui, extract_7z_file, verify_download,
+    """通过 LocalAppData 暂存区下载/复用更新包、同步设置并启动更新器。"""
+    from functions.update.version_staging import (
+        UpdateError, get_install_root, install_version,
     )
-    from functions.update.updater_launcher import launch_updater
 
     version_name = str(version_name or "").strip() or "latest"
-    target_root = os.path.join(_PROJECT_ROOT, "cache", "new_version")
-    temp_dir = os.path.join(_PROJECT_ROOT, "cache", "new_version_pkg")
-    os.makedirs(temp_dir, exist_ok=True)
-    temp_file = os.path.join(temp_dir, "FaustLauncher_%s.zip" % version_name.replace(".", "_"))
 
     def fail(text, *, clear_url=True):
         """推送失败状态并让下一次重试重新获取云端最新下载地址。"""
         if clear_url:
             _invalidate_download_url(url)
-        for stale in (temp_file, temp_file + ".part"):
-            try:
-                if os.path.exists(stale):
-                    os.remove(stale)
-            except OSError:
-                pass
         push({"stage": "error", "text": text})
 
-    print(f"[Update] 开始下载新版本 {version_name}: {url}", flush=True)
-    push({"stage": "status", "text": f"正在下载 {version_name} 安装包…"})
+    def status(text):
+        push({"stage": "status", "text": text})
 
-    # 清理上次失败残留的包和 .part，避免换了新 URL 后仍续传旧链接的数据。
-    for stale in (temp_file, temp_file + ".part"):
-        try:
-            if os.path.exists(stale):
-                os.remove(stale)
-        except OSError:
-            pass
+    print(f"[Update] 开始处理新版本 {version_name}: {url}", flush=True)
+    push({"stage": "status", "text": f"正在准备 {version_name} 安装包…"})
 
     gui = _ProgressGui(push)
-    ok = download_file_with_gui(url, temp_file, gui, "正在下载更新包…")
-    if ok is False or not os.path.exists(temp_file):
-        fail("更新包下载失败, 请检查网络后重试")
-        return
-    if not verify_download(temp_file):
-        fail("更新包不完整 (文件校验失败), 请重试")
-        return
-
-    push({"stage": "status", "text": "下载完成, 正在解压安装包…"})
-    shutil.rmtree(target_root, ignore_errors=True)
-    os.makedirs(target_root, exist_ok=True)
-    if not extract_7z_file(temp_file, target_root):
-        fail("更新包解压失败, 请重试")
-        return
     try:
-        os.remove(temp_file)
-    except Exception:
-        pass
-
-    new_dir = os.path.join(target_root, "FaustLauncher")
-    if not os.path.isdir(new_dir):
-        sub = [d for d in os.listdir(target_root) if os.path.isdir(os.path.join(target_root, d))]
-        if len(sub) == 1 and os.path.exists(os.path.join(target_root, sub[0], "FaustLauncher.exe")):
-            new_dir = os.path.join(target_root, sub[0])
-        else:
-            fail("更新包结构异常 (未找到 FaustLauncher 目录)")
-            return
-
-    exe_path = os.path.join(new_dir, "FaustLauncher.exe")
-    if not os.path.exists(exe_path):
-        fail("更新包中未找到 FaustLauncher.exe")
+        install_version(
+            version_name,
+            url,
+            install_root=get_install_root(),
+            gui=gui,
+            on_status=status,
+            logger=print,
+        )
+    except UpdateError as exc:
+        fail(str(exc), clear_url=bool(getattr(exc, "clear_url", False)))
+        return
+    except Exception as exc:
+        from functions.update.version_staging import UpdateError as _UE
+        fail(f"更新失败: {exc}", clear_url=not isinstance(exc, _UE))
         return
 
-    push({"stage": "status", "text": "正在同步设置并准备安装…"})
-    try:
-        from functions.update.sync_setting import sync_settings
-        sync_settings()
-    except Exception as e:
-        print(f"[Update] 设置同步失败 (继续安装): {e}")
-
-    updater = os.path.join(new_dir, "updater.vbs")
-    if not os.path.exists(updater):
-        fail("更新包中未找到更新器 updater.vbs, 请手动解压覆盖")
-        return
-
-    print("[Update] 新版本准备完成, 启动更新器并退出启动器", flush=True)
-    launch_ok, elevated, error = launch_updater(
-        updater, new_dir, os.getpid(), logger=print)
-    if not launch_ok:
-        fail(error or "启动更新器失败，请检查管理员权限", clear_url=False)
-        return
     push({"stage": "ready", "percent": 100, "text": "更新准备完成, 即将重启并安装新版本…"})
     time.sleep(1.2)
     os._exit(0)
