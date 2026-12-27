@@ -249,8 +249,10 @@ def mark_published(index: HookIndex) -> None:
     data = {"size": size, "sha256": sha256,
             "payload_sha1": payload_hash(index.to_publish_json()),
             "at": paths_mod.now_iso()}
+    path = marker_path()
     try:
-        with open(marker_path(), "w", encoding="utf-8") as fh:
+        paths_mod.ensure_cache_dir(os.path.dirname(path))
+        with open(path, "w", encoding="utf-8") as fh:
             json.dump(data, fh, ensure_ascii=False, indent=1)
     except OSError:
         pass
@@ -266,6 +268,7 @@ def already_published(index: HookIndex) -> bool:
 def save_local(index: HookIndex, path: str = "") -> str:
     """保存local。"""
     path = path or paths_mod.local_index_path()
+    paths_mod.ensure_cache_dir(os.path.dirname(path))
     with open(path, "w", encoding="utf-8") as fh:
         fh.write(index.to_json(compact=False))
     return path

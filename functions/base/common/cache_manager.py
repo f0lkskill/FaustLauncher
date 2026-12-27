@@ -27,6 +27,7 @@ import inspect
 import os
 import re
 import shutil
+import stat
 import threading
 import time
 from dataclasses import dataclass, field
@@ -78,6 +79,7 @@ REAL_CACHE_PATHS = (
 
 #: 需要保留研究价值、清理前备份到 ``.local/cache`` 的废弃缓存条目。
 RESEARCH_CACHE_ENTRIES = (
+    "114514",
     "addon_host.lock",
     "cheat_offsets.json",
     "hook",
@@ -881,6 +883,18 @@ class CacheManager:
                 return True
         return False
 
+    @staticmethod
+    def _remove_tree(path: str) -> None:
+        """递归删除目录，并处理 Windows 上只读文件（例如 .git 对象）的权限问题。"""
+        def _on_remove_error(func, target, _exc_info):
+            try:
+                os.chmod(target, stat.S_IWRITE)
+                func(target)
+            except OSError:
+                raise
+
+        shutil.rmtree(path, onerror=_on_remove_error)
+
     def cleanup(self, *, dry_run: bool = False) -> CleanupReport:
         """清理缓存根下未注册的废弃缓存内容。
 
@@ -906,10 +920,14 @@ class CacheManager:
                 if dry_run:
                     report.deleted.append(path)
                 elif os.path.isdir(path) and not os.path.islink(path):
-                    shutil.rmtree(path)
+                    self._remove_tree(path)
                     report.deleted.append(path)
                 elif os.path.isfile(path) or os.path.islink(path):
-                    os.remove(path)
+                    try:
+                        os.remove(path)
+                    except PermissionError:
+                        os.chmod(path, stat.S_IWRITE)
+                        os.remove(path)
                     report.deleted.append(path)
                 else:
                     report.kept.append(path)

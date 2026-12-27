@@ -313,6 +313,7 @@ def dump_from_memory(disk_metadata: str, process_name: str = "LimbusCompany.exe"
             return MetadataResult(False, detail=f"dump 校验失败: {why}")
         if not out_path:
             out_path = paths_mod.cache_path("dump", "memory-global-metadata.dat")
+        paths_mod.ensure_cache_dir(os.path.dirname(out_path))
         with open(out_path, "wb") as fh:
             fh.write(data)
         log(f"[metadata] 运行时 dump 完成: {out_path} ({len(data)} 字节, {why})")

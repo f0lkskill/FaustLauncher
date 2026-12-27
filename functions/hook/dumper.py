@@ -100,6 +100,7 @@ def _download(url: str, dest: str, proxies=(), on_log=None) -> bool:
                 resp.raise_for_status()
                 total = int(resp.headers.get("content-length") or 0)
                 done = 0
+                paths_mod.ensure_cache_dir(os.path.dirname(dest))
                 with open(dest, "wb") as fh:
                     for chunk in resp.iter_content(1 << 16):
                         if not chunk:

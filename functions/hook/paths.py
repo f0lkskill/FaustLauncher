@@ -23,17 +23,17 @@ def project_root() -> str:
     return os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
 def cache_root() -> str:
-    """缓存根。"""
-    path = os.path.join(project_root(), "cache", "hook")
-    os.makedirs(path, exist_ok=True)
-    return path
+    """缓存根路径（只解析路径，不创建目录）。"""
+    return os.path.join(project_root(), "cache", "hook")
 
 def cache_path(*parts: str) -> str:
-    """缓存路径。"""
-    path = os.path.join(cache_root(), *parts)
-    parent = os.path.dirname(path)
-    if parent:
-        os.makedirs(parent, exist_ok=True)
+    """缓存路径（只解析路径，不创建目录；写入方需要目录时显式调用 ensure_cache_dir）。"""
+    return os.path.join(cache_root(), *parts)
+
+def ensure_cache_dir(directory: str = "") -> str:
+    """需要写缓存时显式创建目标目录，避免只读查询产生空目录。"""
+    path = os.path.abspath(directory or cache_root())
+    os.makedirs(path, exist_ok=True)
     return path
 
 def local_index_path() -> str:

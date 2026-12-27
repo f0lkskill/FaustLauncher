@@ -178,9 +178,13 @@ def cmd_symbols(args) -> int:
     paths = paths_mod.game_paths(args.game)
     dump_cs_path = args.dump_cs
     if not dump_cs_path:
-        candidates = [os.path.join(paths_mod.cache_path("dump"), d, "out", "dump.cs")
-                      for d in os.listdir(paths_mod.cache_path("dump"))
-                      if os.path.isdir(os.path.join(paths_mod.cache_path("dump"), d))]
+        dump_root = paths_mod.cache_path("dump")
+        if os.path.isdir(dump_root):
+            candidates = [os.path.join(dump_root, d, "out", "dump.cs")
+                          for d in os.listdir(dump_root)
+                          if os.path.isdir(os.path.join(dump_root, d))]
+        else:
+            candidates = []
         candidates = [c for c in candidates if os.path.isfile(c)]
         if not candidates:
             _print("没找到 dump.cs，先跑 update 或 dump")
