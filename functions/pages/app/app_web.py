@@ -1517,8 +1517,14 @@ def _terminate_now():
     _goodbye_to_console()
     try:
         import ctypes
-        ctypes.windll.kernel32.TerminateProcess(
-            ctypes.windll.kernel32.GetCurrentProcess(), 0)
+        # 显式声明参数类型：64 位下伪句柄 -1 若按 ctypes 默认的 c_int 传递会
+        # 被截断为 0xFFFFFFFF，TerminateProcess 失败后落入 os._exit(0) 的正常
+        # 退出路径（DLL detach 实测额外耗时约 2 秒）。
+        kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+        kernel32.GetCurrentProcess.restype = ctypes.c_void_p
+        kernel32.TerminateProcess.argtypes = [ctypes.c_void_p, ctypes.c_uint]
+        kernel32.TerminateProcess.restype = ctypes.c_int
+        kernel32.TerminateProcess(kernel32.GetCurrentProcess(), 0)
     except Exception:
         pass
     os._exit(0)

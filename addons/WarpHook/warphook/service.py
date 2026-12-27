@@ -794,6 +794,13 @@ class Service:
             self._stop.set()
         except Exception:  # noqa: BLE001
             pass
+        # 唤醒 waiting_game 分支里等待游戏启动通知的 _worker：
+        # `_game_start_event.wait(timeout=2.0)` 不响应 _stop，不唤醒会让
+        # 卸载线程白等最多 2 秒。
+        try:
+            self._game_start_event.set()
+        except Exception:  # noqa: BLE001
+            pass
         # 共享 Host 不能随一个 Service 一起关闭；其他插件仍在读写它。
         thread = getattr(self, "_thread", None)
         if thread is not None and thread.is_alive():

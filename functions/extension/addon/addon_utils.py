@@ -27,6 +27,7 @@ import os
 import json
 import sys
 import threading
+import time
 from types import ModuleType
 from typing import Dict, List, Optional, Any
 from functions.web_update.translation_source import CustomTranslateSource
@@ -1005,6 +1006,7 @@ class AddonManager:
         """
         # 按载入顺序的逆序卸载：依赖方先收尾，WarpHook 这类底层提供方最后
         # 关闭共享内存，避免依赖插件 on_unload 访问已解除映射的视图。
+        total_started = time.perf_counter()
         for name, mod in reversed(list(self.loaded_modules.items())):
             try:
                 on_unload = getattr(mod, 'on_unload', None)
@@ -1017,6 +1019,9 @@ class AddonManager:
                 if key in sys.modules:
                     del sys.modules[key]
             self._purge_addon_modules(name)
+
+        total_ms = (time.perf_counter() - total_started) * 1000
+        print(f"插件卸载完成，耗时 {total_ms:.0f} ms")
 
         self.loaded_modules.clear()
         self.gamestart_funcs.clear()
