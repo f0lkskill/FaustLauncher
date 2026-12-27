@@ -16,6 +16,7 @@ import subprocess
 import sys
 import tempfile
 import time
+import uuid
 from pathlib import Path
 from typing import Any, Optional
 
@@ -66,10 +67,16 @@ def _write_result(result_path: Path, result: dict[str, Any]) -> None:
 def _read_result(result_path: Path) -> Optional[dict[str, Any]]:
     """读取结果 JSON；文件尚未出现或仍在写入时返回 None。"""
 
-    if not result_path.is_file():
-        return None
     try:
+        if not result_path.is_file():
+            return None
         data = json.loads(result_path.read_text(encoding="utf-8"))
+    except PermissionError as exc:
+        # 提权进程写出的文件若 ACL 不兼容，直接报权限错误而不是等到超时。
+        return {
+            "ok": False,
+            "error": f"无法读取管理员 hosts 操作结果（权限不足）: {exc}",
+        }
     except (OSError, json.JSONDecodeError):
         return None
     return data if isinstance(data, dict) else None
@@ -137,15 +144,35 @@ def _elevated_command(
 
 
 def _exchange_root() -> Path:
-    """选择提权父子进程都可访问的交换目录。"""
+    """选择提权父子进程都可访问的交换目录。
 
+    不能用 ``tempfile.mkdtemp``：新版 Python 在 Windows 上会按 0700 创建
+    受限 DACL，提权进程写出的 ``result.json`` 可能只允许管理员组访问，普通
+    权限父进程读不到结果就会表现为一直等到超时。这里用普通 ``os.mkdir``
+    继承公共目录 ACL，保证父子两个令牌都能读写。
+    """
+
+    candidates: list[Path] = []
     public_dir = os.environ.get("PUBLIC") or r"C:\Users\Public"
     if os.path.isdir(public_dir):
-        try:
-            return Path(tempfile.mkdtemp(prefix="faust-cdn-elev-", dir=public_dir))
-        except OSError:
-            pass
-    return Path(tempfile.mkdtemp(prefix="faust-cdn-elev-"))
+        candidates.append(Path(public_dir))
+    temp_dir = tempfile.gettempdir()
+    if temp_dir and Path(temp_dir).is_dir():
+        candidates.append(Path(temp_dir))
+
+    last_error: Optional[OSError] = None
+    for root in candidates:
+        for _attempt in range(5):
+            path = root / f"faust-cdn-elev-{uuid.uuid4().hex[:12]}"
+            try:
+                os.mkdir(path)
+                return path
+            except FileExistsError:
+                continue
+            except OSError as exc:
+                last_error = exc
+                break
+    raise last_error or OSError("无法创建提权交换目录")
 
 
 def _wait_result(result_path: Path, process_handle: int | None) -> dict[str, Any]:
@@ -154,6 +181,8 @@ def _wait_result(result_path: Path, process_handle: int | None) -> dict[str, Any
     kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
     kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, wt.DWORD]
     kernel32.WaitForSingleObject.restype = wt.DWORD
+    kernel32.GetExitCodeProcess.argtypes = [ctypes.c_void_p, ctypes.POINTER(wt.DWORD)]
+    kernel32.GetExitCodeProcess.restype = wt.BOOL
 
     deadline = time.monotonic() + RESULT_TIMEOUT
     while time.monotonic() < deadline:
@@ -165,13 +194,23 @@ def _wait_result(result_path: Path, process_handle: int | None) -> dict[str, Any
         if process_handle:
             wait_code = kernel32.WaitForSingleObject(process_handle, 100)
             if wait_code == _WAIT_OBJECT_0:
-                data = _read_result(result_path)
-                if data is not None:
-                    data["elevated"] = True
-                    return data
+                # 某些 Windows/Python 启动链会先退出外层进程再由子进程写结果，
+                # 进程句柄信号后给结果文件留出短暂落盘时间。
+                grace_deadline = time.monotonic() + 3.0
+                while time.monotonic() < grace_deadline:
+                    data = _read_result(result_path)
+                    if data is not None:
+                        data["elevated"] = True
+                        return data
+                    time.sleep(0.05)
+                exit_code = wt.DWORD(0)
+                kernel32.GetExitCodeProcess(process_handle, ctypes.byref(exit_code))
                 return {
                     "ok": False,
-                    "error": "管理员 hosts 操作进程已退出，未返回结果",
+                    "error": (
+                        "管理员 hosts 操作进程已退出"
+                        f" (exit={int(exit_code.value)})，未返回结果"
+                    ),
                 }
         else:
             time.sleep(0.1)
@@ -254,14 +293,33 @@ def run_hosts_operation_elevated(
 
         return _wait_result(result_path, process_handle)
     finally:
+        kernel32 = None
+        try:
+            kernel32 = ctypes.WinDLL("kernel32")
+        except OSError:
+            kernel32 = None
         if process_handle:
+            if kernel32 is not None:
+                try:
+                    # 结果文件出现时子进程可能还在收尾退出，先等它结束再删交换目录。
+                    kernel32.WaitForSingleObject(
+                        ctypes.c_void_p(process_handle),
+                        2000,
+                    )
+                except OSError:
+                    pass
             try:
-                ctypes.WinDLL("kernel32").CloseHandle(ctypes.c_void_p(process_handle))
-            except OSError:
+                kernel32.CloseHandle(ctypes.c_void_p(process_handle))
+            except (AttributeError, OSError):
                 pass
         if com_initialized:
             try:
                 ctypes.WinDLL("ole32").CoUninitialize()
             except OSError:
                 pass
-        shutil.rmtree(temp_dir, ignore_errors=True)
+        for _attempt in range(5):
+            try:
+                shutil.rmtree(temp_dir)
+                break
+            except OSError:
+                time.sleep(0.1)
