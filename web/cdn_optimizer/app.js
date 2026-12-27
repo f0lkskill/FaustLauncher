@@ -597,6 +597,15 @@
     return el('div', 'cdn-empty', text);
   }
 
+  function makeBusy(text) {
+    var box = el('div', 'cdn-empty cdn-busy');
+    var spinner = el('span', 'cdn-spinner');
+    spinner.setAttribute('aria-hidden', 'true');
+    box.appendChild(spinner);
+    box.appendChild(el('span', '', text));
+    return box;
+  }
+
   function renderCfResult() {
     var s = state.status || {};
     var result = s.cf_result || null;
@@ -627,9 +636,11 @@
     clear(body);
 
     if (!result) {
-      var text = '暂无结果';
-      if (isBusy() && s.stage === 'cloudflare') text = '测速中';
-      body.appendChild(makeEmpty(text));
+      if (isBusy() && s.stage === 'cloudflare') {
+        body.appendChild(makeBusy('正在测速'));
+      } else {
+        body.appendChild(makeEmpty('暂无结果'));
+      }
       return;
     }
 
@@ -720,17 +731,20 @@
       }
 
       if (!result) {
-        var emptyText = '暂无结果';
-        if (isBusy() && s.stage === 'cloudfront') {
-          if (s.progress && s.progress.domain === ep.domain) {
-            emptyText = '探测中';
-          } else {
-            emptyText = '等待探测';
+        var activeProbe = isBusy() && s.stage === 'cloudfront' &&
+          s.progress && s.progress.domain === ep.domain;
+        var waitProbe = isBusy() && s.stage === 'cloudfront' && !activeProbe;
+        if (activeProbe) {
+          body.appendChild(makeBusy('正在检测'));
+        } else if (waitProbe) {
+          body.appendChild(makeEmpty('等待探测'));
+        } else {
+          var emptyText = '暂无结果';
+          if (!isBusy() && s.status && s.status !== 'idle') {
+            emptyText = '无可用节点';
           }
-        } else if (!isBusy() && s.status && s.status !== 'idle') {
-          emptyText = '无可用节点';
+          body.appendChild(makeEmpty(emptyText));
         }
-        body.appendChild(makeEmpty(emptyText));
       } else {
         body.appendChild(makeIpRow(result.ip));
         var attempts = Number(result.attempts) || 0;
