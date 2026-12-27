@@ -221,7 +221,7 @@ def download_file(url, local_filename):
         return False
 
 def extract_with_7zip(archive_path, extract_path):
-    """Prefer the original 7-Zip installation, then Windows' built-in archive reader."""
+    """优先使用随包的 7z.exe，其次使用系统安装的 7-Zip 或 Windows 自带 tar 解压。"""
     archive = Path(archive_path).resolve()
     folder = Path(extract_path).resolve()
     if not archive.is_file():
@@ -439,8 +439,7 @@ def download_file_with_gui(url, local_filename, gui, file_name):
         downloaded_size = state["done"] or os.path.getsize(local_filename)
         if not gui.is_downloading:
             return False
-        # Progress animation belongs to the UI. A completed transfer must not
-        # keep its worker asleep, especially when processing several resources.
+        # 进度动画由界面负责，下载完成后立即收尾，避免批量处理时工作线程空等。
         gui.update_progress(100, downloaded_size, total_size, 0)
         return True
 
@@ -534,7 +533,7 @@ def _find_refer_root() -> str:
     return ""
 
 def _zero_release(gui):
-    """Use the same four source indices as config/settings.json for both clients."""
+    """按设置中的下载源索引获取零协会汉化包信息，索引与旧界面保持一致。"""
     way = get_settings_manager().get_setting("translate_download_way")
     if way == 3:
         for attempt in range(3):
@@ -559,14 +558,20 @@ def _zero_release(gui):
 
 
 def _transfer(gui, url, path, label):
-    return bool(gui.is_downloading and url
-                and download_file_with_gui(url, str(path), gui, label)
-                and gui.is_downloading and verify_download(str(path)))
+    """下载并校验文件；任务已取消或校验失败时返回 False。"""
+    return bool(
+        gui.is_downloading
+        and url
+        and download_file_with_gui(url, str(path), gui, label)
+        and gui.is_downloading
+        and verify_download(str(path))
+    )
 
 
 def _ensure_refer_root(gui) -> str:
-    """Keep the previous reference intact until a complete replacement exists."""
+    """确保参考汉化包可用；先完整下载到暂存目录，再替换已有参考目录。"""
     from functions.base.common.deploy import replace_tree
+
     refer = _find_refer_root()
     if refer:
         return refer
@@ -614,7 +619,7 @@ def _install_ourplay(gui, temp_file, game_path, version, is_god):
         return False
 
     def prepare(target):
-        # Finish the downloaded tree before replacing a usable installation.
+        # 替换正式目录前先清理混入的字体并补写版本信息，避免安装到一半。
         removed_fonts = 0
         for font_dir in ("Font", "Font/Context", "Font/Title"):
             font_path = os.path.join(target, font_dir)
@@ -648,6 +653,7 @@ def _install_ourplay(gui, temp_file, game_path, version, is_god):
             _shutil.rmtree(temp_extract, ignore_errors=True)
 
 def _translation(gui, folder, work):
+    """检查并下载当前平台的汉化包，解压后返回是否得到有效目录。"""
     from functions.web_update.translation_source import (
         is_ourplay_source, is_god_source, get_builtin_dir_name,
     )
@@ -682,6 +688,7 @@ def _translation(gui, folder, work):
 
 
 def _optional_fonts(gui, work):
+    """尝试安装可选字体包；失败只提示用户，不影响汉化流程。"""
     if (Path(_PROJECT_ROOT) / "assets/Font/Context/ChineseFont.ttf").is_file():
         return
     url = "https://lz.qaiu.top/parser?url=https://folkskill.lanzouc.com/irAGt3iha71c"
@@ -689,7 +696,7 @@ def _optional_fonts(gui, work):
     try:
         if _transfer(gui, url, archive, "TTF 字体文件") and _install_fonts(str(archive)):
             return
-    except Exception as exc:
+    except (OSError, ValueError, TypeError) as exc:
         print(f"字体包安装失败 {exc}")
     if gui.is_downloading:
         gui.current_file_var.set("字体未更新，保留当前字体")
@@ -697,7 +704,7 @@ def _optional_fonts(gui, work):
 
 def download_and_extract_gui(gui: DownloadGUI, config_path: str = "", download_files=None,
                              auto_close: bool = True) -> bool:
-    """An optional font can never make a failed translation task succeed."""
+    """下载并解压汉化包或自定义资源；可选字体失败不会让整体任务失败。"""
     try:
         if not config_path or not Path(config_path).is_dir() or not gui.is_downloading:
             return False

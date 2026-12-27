@@ -206,7 +206,8 @@ class _MixerPlayer(threading.Thread):
             with os.fdopen(fd, "wb") as f:
                 f.write(wav_bytes)
             _playsound_wav(path, SND_FILENAME | SND_ASYNC | SND_NODEFAULT)
-        except Exception:
+        except BaseException:
+            # 写入或播放失败时清理临时 WAV，再把原始异常交给调用方。
             try:
                 os.remove(path)
             except OSError:

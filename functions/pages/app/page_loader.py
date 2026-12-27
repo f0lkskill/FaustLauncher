@@ -1254,12 +1254,13 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
             print(f"开始下载汉化包 (平台: {'OurPlay' if is_ourplay else '零协会'})...")
 
             _push_step('download')
-            # Never merge a previous failed attempt or remove unrelated files under lang/.
+            # 每次下载使用独立暂存目录，避免合入上次失败的残留或误删 lang/ 下其他文件。
             with TemporaryDirectory(prefix=".translation-", dir="lang", ignore_cleanup_errors=True) as download_path:
                 gui = download_translation(main_root, download_path)
-
                 finished = getattr(gui, "finished", None)
+
                 def waiting_for_translation():
+                    """优先使用下载线程的完成事件，兼容旧版 GUI 的轮询标记。"""
                     return not finished.is_set() if finished is not None else gui.is_downloading
 
                 while waiting_for_translation():
@@ -1268,6 +1269,7 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
                         if finished is not None:
                             finished.wait()
                         raise _PipelineAborted()
+                    # 等待下载线程通知，避免忙轮询也不强依赖固定 sleep。
                     if finished is not None:
                         finished.wait(0.08)
                     else:

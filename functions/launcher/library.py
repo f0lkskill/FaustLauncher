@@ -1,4 +1,7 @@
-"""Local manifest index. No imports of third-party add-ons or cloud requests on scan."""
+"""本地资源清单索引。
+
+扫描过程不导入第三方插件，也不发起任何云端请求，确保离线时首屏可用。
+"""
 
 from __future__ import annotations
 
@@ -7,42 +10,59 @@ from pathlib import Path
 
 from functions.base.common.json_io import read_json, write_json
 
-KINDS = {"addon": ("addons", "addon_info.json"), "mod": ("mods", "mod_info.json")}
+# 资源类型 -> (本地目录名, 清单文件名)。
+KINDS = {
+    "addon": ("addons", "addon_info.json"),
+    "mod": ("mods", "mod_info.json"),
+}
 
 
 def author_names(authors):
+    """把不同历史格式的作者字段统一成中文顿号分隔的名字。"""
     if isinstance(authors, dict):
         authors = list(authors)
     if not isinstance(authors, list):
         authors = [authors] if authors else []
-    return "、".join(str(a.get("name", "") if isinstance(a, dict) else a) for a in authors)
+    names = []
+    for author in authors:
+        if isinstance(author, dict):
+            names.append(str(author.get("name", "")))
+        else:
+            names.append(str(author))
+    return "、".join(names)
 
 
 def names(values):
+    """把字符串或列表规范成去空白后的字符串列表。"""
     if isinstance(values, str):
         values = [values]
-    return [str(v).strip() for v in values if str(v).strip()] if isinstance(values, list) else []
+    if not isinstance(values, list):
+        return []
+    return [str(value).strip() for value in values if str(value).strip()]
 
 
 def profile(kind, key, data):
+    """把资源清单整理成桌面端和兼容界面共用的摘要字段。"""
     settings = data.get("settings") or {}
     if not isinstance(settings, dict):
         raise ValueError("资源设置格式错误")
+
     permanent = kind == "addon" and bool(data.get("permanent"))
     tags = list(dict.fromkeys(names(data.get("tags"))))
     count = data.get("download_count")
     authors = data.get("authors") or data.get("author")
-    links = (
-        [
-            {
-                "name": str(name),
-                "url": url if isinstance(url, str) and url.startswith("https://") else "",
-            }
-            for name, url in authors.items()
-        ]
-        if isinstance(authors, dict)
-        else []
-    )
+
+    # 新版作者字段是 {名字: 主页}，只保留 HTTPS 主页链接。
+    links = []
+    if isinstance(authors, dict):
+        for name, url in authors.items():
+            links.append(
+                {
+                    "name": str(name),
+                    "url": url if isinstance(url, str) and url.startswith("https://") else "",
+                }
+            )
+
     return {
         "kind": kind,
         "key": key,
@@ -61,11 +81,14 @@ def profile(kind, key, data):
 
 
 class Library:
+    """扫描本地资源目录，并缓存没有变化的清单元数据。"""
+
     def __init__(self, root: Path):
         self.root = root.resolve()
         self._cache = {}
 
     def path(self, kind: str, key: str) -> Path:
+        """校验资源类型与目录名，返回安全的清单路径。"""
         if (
             kind not in KINDS
             or not isinstance(key, str)
@@ -73,6 +96,7 @@ class Library:
             or any(c in key for c in ("/", "\\", ":", "\0"))
         ):
             raise ValueError("无效的资源目录。")
+
         directory, filename = KINDS[kind]
         base = self.root / directory
         path = base / key / filename
@@ -81,37 +105,56 @@ class Library:
         return path
 
     def scan(self) -> list:
+        """扫描全部资源；无法读取的条目以错误项返回，不影响其他条目。"""
         fresh = {}
         items = []
+
         for kind, (directory, filename) in KINDS.items():
             base = self.root / directory
             if not base.is_dir() or base.resolve() != base:
                 continue
+
             for entry in sorted(base.iterdir(), key=lambda p: p.name.casefold()):
                 try:
+                    # 跳过符号链接和目录联接，防止扫描到资源目录之外。
                     if entry.is_symlink() or getattr(entry, "is_junction", lambda: False)():
                         continue
                     if not (entry / filename).is_file():
                         continue
+
                     path = self.path(kind, entry.name)
-                    st = path.stat()
-                    stamp = (path, st.st_mtime_ns, st.st_size, st.st_ino, entry.stat().st_mtime_ns)
+                    stat = path.stat()
+                    stamp = (
+                        path,
+                        stat.st_mtime_ns,
+                        stat.st_size,
+                        stat.st_ino,
+                        entry.stat().st_mtime_ns,
+                    )
                     item = self._cache.get(stamp)
                     if item is None:
                         info = read_json(path)
                         if not isinstance(info, dict):
                             raise ValueError("清单不是 JSON 对象")
                         item = profile(kind, entry.name, info)
+
                         icon = next(
                             (
-                                p
-                                for p in (entry / "icon.png", entry / "icon.jpg", entry / "icon.webp")
-                                if p.is_file() and p.resolve() == p and p.stat().st_size <= 4_194_304
+                                candidate
+                                for candidate in (
+                                    entry / "icon.png",
+                                    entry / "icon.jpg",
+                                    entry / "icon.webp",
+                                )
+                                if candidate.is_file()
+                                and candidate.resolve() == candidate
+                                and candidate.stat().st_size <= 4_194_304
                             ),
                             None,
                         )
                         if icon:
                             item["icon"] = os.fspath(icon)
+
                     fresh[stamp] = item
                     items.append(dict(item))
                 except (ValueError, OSError, TypeError) as error:
@@ -124,37 +167,47 @@ class Library:
                             "enabled": False,
                         }
                     )
+
         self._cache = fresh
+
+        # 建立可用资源名称索引，用于计算每个资源缺少哪些依赖。
         available = {
-            (i["kind"], name.casefold())
-            for i in items
-            if not i.get("error")
-            for name in (i["key"], i["name"])
+            (item["kind"], name.casefold())
+            for item in items
+            if not item.get("error")
+            for name in (item["key"], item["name"])
         }
         for item in items:
             item["missing"] = [
                 name
                 for name in item.get("requires", [])
                 if ("addon", name.casefold()) not in available
-                and (item["kind"] == "addon" or ("mod", name.casefold()) not in available)
+                and (
+                    item["kind"] == "addon"
+                    or ("mod", name.casefold()) not in available
+                )
             ]
         return items
 
     def set_enabled(self, kind, key, enabled, addon_api):
+        """切换资源启用状态；插件复用兼容界面的依赖提醒与热重载流程。"""
         path = self.path(kind, key)
         if type(enabled) is not bool:
             raise ValueError("需要布尔值。")
+
         info = read_json(path)
         if not isinstance(info, dict) or not isinstance(info.get("settings", {}), dict):
             raise ValueError("资源清单格式错误。")
+
         if kind == "addon":
             if info.get("permanent") and not enabled:
                 raise ValueError("依赖库需要保持启用。")
-            # Use the same dependency notifications and hot reload as Web/Tk.
+            # 插件与 Web/Tk 共用同一套依赖通知和热重载逻辑。
             result = addon_api().set_addon_enabled(key, enabled)
             if result.get("error"):
                 raise RuntimeError(result["error"])
         else:
             info.setdefault("settings", {})["enable"] = enabled
             write_json(path, info, indent=4, fsync=True)
+
         return self.scan()

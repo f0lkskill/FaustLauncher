@@ -1,6 +1,5 @@
-"""Isolated offline regression checks. Never start the real game, plugins or login services."""
+"""原生启动器离线回归测试：不启动真实游戏、插件或登录服务。"""
 
-# ruff: noqa: E402 -- allow direct execution from a source checkout
 from __future__ import annotations
 
 import json
@@ -23,20 +22,23 @@ from unittest.mock import patch
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from functions.base.common import deploy, json_io
-from functions.base.config import settings_manager
-from functions.base.player_core import user_status
-from functions.launcher import presentation, workbench
-from functions.launcher.__main__ import LIMIT, Server
-from functions.launcher.preferences import (
+# 直接运行 tests/ 下脚本时把项目根目录加入导入路径。
+from functions.base.common import deploy, json_io  # noqa: E402
+from functions.base.config import settings_manager  # noqa: E402
+from functions.base.player_core import user_status  # noqa: E402
+from functions.launcher import presentation, workbench  # noqa: E402
+from functions.launcher.__main__ import LIMIT, Server  # noqa: E402
+from functions.launcher.preferences import (  # noqa: E402
     desktop_options,
     game_folder,
     save_options,
 )
-from functions.launcher.service import Service
+from functions.launcher.service import Service  # noqa: E402
 
 
 class Isolated(unittest.TestCase):
+    """每个用例都在独立临时目录中运行，并禁止任何真实网络连接。"""
+
     def setUp(self):
         stack = ExitStack()
         self.addCleanup(stack.close)
@@ -451,7 +453,7 @@ class FilesAndProfiles(Isolated):
 
 
 class Pipeline(Isolated):
-    """Use the actual download worker and pipeline with offline file fixtures."""
+    """使用离线文件模拟下载任务，验证真实下载与汉化流水线。"""
 
     def setUp(self):
         super().setUp()

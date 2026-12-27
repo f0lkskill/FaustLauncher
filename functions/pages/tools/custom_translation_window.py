@@ -1042,8 +1042,7 @@ class TranslationEngine:
         original = self.original_data
         base = self._merge_relative(relative, skip_layer=marker)
         target = _deep_copy(original)
-        # Strip edits from the active patch first. Only move an edited field
-        # from another layer when its visible value needs a new override.
+        # 先从当前图层移除改动，只有其他图层的旧值也需要覆盖时才移动字段。
         pending = {}
         for parts in _diff_leaf_paths(edits, original):
             value, _ = _navigate_get(modified, parts)
@@ -1073,7 +1072,7 @@ class TranslationEngine:
             # 即使内存里的补丁没变也要落盘：磁盘文件可能被外部清空或损坏，
             # 保存按钮必须保证编辑目标与内存一致。
             if not self._persist_layer(layer):
-                # Do not remove overrides from other layers when the destination is unwritable.
+                # 目标层写入失败时重新加载磁盘内容，避免误删其他图层的覆盖项。
                 self._load_layers()
                 break
         return count[0]

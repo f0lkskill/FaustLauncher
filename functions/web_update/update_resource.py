@@ -1,4 +1,7 @@
-"""Incremental optional resources. Importing this module must not access the network or disk."""
+"""可选增量资源的下载与更新。
+
+导入本模块时不得访问网络或磁盘，避免拖慢启动或阻塞离线模式。
+"""
 
 from __future__ import annotations
 
@@ -12,6 +15,7 @@ from functions.base.config.web_config import get_webnote
 
 
 def _catalog():
+    """从云端配置读取资源清单；未配置时返回空表。"""
     address, _ = get_webnote("res_info")
     if not address:
         return {}
@@ -26,6 +30,7 @@ def _catalog():
 
 
 def _safe_resource(name):
+    """校验资源目录名，拒绝路径分隔符和保留名称。"""
     return (
         isinstance(name, str)
         and name not in ("", ".", "..", "resource_info.json")
@@ -35,7 +40,7 @@ def _safe_resource(name):
 
 
 def update_resource(dow_root, download_files, res, auto_close=True):
-    """Download into a fresh staging directory. A failed attempt leaves the installed copy alone."""
+    """把资源下载到独立暂存目录后再替换目标，失败时保留已安装版本。"""
     from functions.web_update.zeroasso_download import download_and_extract_gui
 
     if not _safe_resource(res):
@@ -43,6 +48,7 @@ def update_resource(dow_root, download_files, res, auto_close=True):
     root = Path("resources")
     root.mkdir(exist_ok=True)
     try:
+        # 最多尝试三轮；只有下载成功且暂存目录非空时才替换正式目录。
         for _ in range(3):
             if not dow_root.is_downloading:
                 return False
@@ -58,7 +64,7 @@ def update_resource(dow_root, download_files, res, auto_close=True):
 
 
 def check_resource_update(dow_root):
-    """Commit versions only after a successful install. Optional resources never block offline play."""
+    """检查并更新可选资源；仅安装成功后写入版本，离线时直接跳过。"""
     try:
         data = _catalog()
         if not data:
@@ -67,6 +73,7 @@ def check_resource_update(dow_root):
         local = try_read_json(manifest, {})
         if not isinstance(local, dict):
             local = {}
+
         for name, info in data.items():
             if not dow_root.is_downloading:
                 break
@@ -74,6 +81,7 @@ def check_resource_update(dow_root):
                 continue
             if not info.get("url") or "version_info" not in info:
                 continue
+
             installed = local.get(name)
             folder = manifest.parent / name
             if (
@@ -83,13 +91,19 @@ def check_resource_update(dow_root):
                 and any(folder.iterdir())
             ):
                 continue
+
             spec = [
-                {"url": info["url"], "name": info.get("name", name), "temp_filename": f"{name}.zip"}
+                {
+                    "url": info["url"],
+                    "name": info.get("name", name),
+                    "temp_filename": f"{name}.zip",
+                }
             ]
             if update_resource(dow_root, spec, name, auto_close=False):
                 local[name] = {k: v for k, v in info.items() if k != "url"}
                 write_json(manifest, local, fsync=True)
     except Exception as exc:
+        # 可选资源更新失败不应影响离线启动，保留本地已有版本。
         print(f"[Resource] 资源更新失败，保留本地版本。{exc}")
     finally:
         dow_root.is_downloading = False
