@@ -1360,7 +1360,12 @@ def _unload_addons_for_exit(timeout: float = 6.0) -> None:
     def _unload():
         """在后台线程里执行插件卸载。"""
         try:
-            manager.unload_all_addons()
+            lock = getattr(manager, "_reload_lock", None)
+            if lock is not None:
+                with lock:
+                    manager.unload_all_addons()
+            else:
+                manager.unload_all_addons()
         except Exception as exc:  # noqa: BLE001
             print(f"[Exit] 卸载插件时出错: {type(exc).__name__}: {exc}")
 
@@ -4469,7 +4474,8 @@ if %errorlevel% equ 0 (
         return True
 
     def _install_addon_sync(self, name, url, pages, chain=(), log=print,
-                            local_dir=None, download_task=None, gui=None):
+                            local_dir=None, download_task=None, gui=None,
+                            reload_addons=True):
         """同步安装插件，先补齐云端声明的依赖。"""
         if self._dl_was_cancelled(download_task):
             return False
@@ -4488,10 +4494,13 @@ if %errorlevel% equ 0 (
                 return False
             log(f'先安装 {name} 的依赖 {dep}')
             if not self._install_addon_sync(
-                    dep, dep_url, pages, chain, log, download_task=download_task):
+                    dep, dep_url, pages, chain, log, download_task=download_task,
+                    reload_addons=reload_addons):
                 log(f'依赖 {dep} 安装失败，放弃安装 {name}')
                 return False
-        return self._install_cloud_archive('addon', name, url, local_dir, download_task, log, gui=gui)
+        return self._install_cloud_archive(
+            'addon', name, url, local_dir, download_task, log, gui=gui,
+            reload_addons=reload_addons)
 
     def _install_mod_sync(self, name, url, addon_pages, mod_pages,
                           chain=(), log=print, local_dir=None, download_task=None, gui=None):
@@ -4549,7 +4558,8 @@ if %errorlevel% equ 0 (
         if not url:
             print(f'云端没有插件 {want} 的下载地址，跳过自动安装')
             return False
-        ok = bool(self._install_addon_sync(want, url, pages))
+        ok = bool(self._install_addon_sync(
+            want, url, pages, reload_addons=False))
         if ok:
             # 必需插件自动补齐不经过下载抽屉，成功后同样记一次下载。
             try:
@@ -5645,16 +5655,23 @@ def _start_tray(core, window, win32_show):
             _terminate_now()
         threading.Thread(target=_quit, daemon=True).start()
 
+    def _tray_plugin_items():
+        am = getattr(core, 'addon_manager', None)
+        if am is None:
+            return []
+        return am.build_tray_menu_items()
+
     menu = pystray.Menu(
         pystray.MenuItem("显示窗口", show_win, default=True),
         pystray.MenuItem("隐藏", hide_win),
-        pystray.MenuItem("插件", pystray.Menu(
-            lambda: core.addon_manager.build_tray_menu_items())),
+        pystray.MenuItem("插件", pystray.Menu(_tray_plugin_items)),
         pystray.MenuItem("重载插件", lambda icon=None, item=None: core._on_reload_addons()),
         pystray.MenuItem("退出", when_exit),
     )
     tray = pystray.Icon("FaustLauncher", ico, "浮士德启动器", menu)
-    core.addon_manager.app.tray = tray
+    am_for_tray = getattr(core, 'addon_manager', None)
+    if am_for_tray is not None and getattr(am_for_tray, 'app', None) is not None:
+        am_for_tray.app.tray = tray
     tray.on_activate = show_win   # type: ignore # 单击/双击托盘图标时显示窗口
     threading.Thread(target=tray.run, daemon=True).start()
     # 无头模式要靠这些对象把窗口/托盘找回来，进程内不重建。
@@ -5776,43 +5793,64 @@ def run_web_ui(debug: bool = False):
     except Exception:
         pass
 
-    try:
-        from functions.extension.addon import addon_host
-
-        addon_host.stop_host(5.0)
-        addon_host.take_over()
-    except Exception:  # noqa: BLE001
-        pass
-
     from functions.base.player_core.user_system import get_player_manager
     get_player_manager().trigger("startup")
+    core.mod_manager = ModManager()
+    # 构造只做目录扫描，耗时极短；真正的插件脚本/DLL 载入放到后台线程，
+    # 先让主窗口完成创建，避免插件初始化阻塞 WebView 首屏。
     core.addon_manager = AddonManager([], app=type("WebAppShim", (), {"core": core})())
     _ADDON_HANDOFF["manager"] = core.addon_manager # type: ignore
-    try:
-        core.addon_manager.run_all_addon()
-    except Exception as e:
-        print(f"插件初始化失败: {e}")
-    core.mod_manager = ModManager()
-
     api = AppApi(core, window_holder)
-    # 插件载入早于 AppApi，那时还拿不到云端下载器；这里补一次必需插件检查，
-    # 缺 WarpHook 会就地下载并重载全部插件（ensure_required 内部幂等）。
     try:
         core.addon_manager.required_installer = api.install_required_addon
-        core.addon_manager.ensure_required()
     except Exception as e:
-        print(f"必需插件检查失败: {e}")
-    # 永久依赖插件（清单里的 permanent: true，例如 WarpHook）由启动器统一
-    # 维护：启动时强制刷新一次云端目录，把缺失或落后的版本补上。放到后台，
-    # 网络慢时不阻塞主窗口；失败只记日志，已有版本继续可用。
-    try:
-        from functions.pages.app.page_loader import sync_cloud_resources
-        threading.Thread(
-            target=sync_cloud_resources,
-            kwargs={'obj': api, 'force_refresh': True, 'permanent_only': True},
-            name='faust-permanent-sync', daemon=True).start()
-    except Exception as e:
-        print(f"永久依赖插件检查启动失败: {e}")
+        print(f"必需插件检查准备失败: {e}")
+
+    def _init_addons_background():
+        """后台载入插件、必需依赖并启动永久依赖同步，不占用首屏初始化。"""
+        manager = core.addon_manager
+        try:
+            try:
+                from functions.extension.addon import addon_host
+                addon_host.stop_host(5.0)
+                addon_host.take_over()
+            except Exception:  # noqa: BLE001
+                pass
+            try:
+                # 与后续重载/单插件切换共用同一把锁，避免用户刚打开页面就操作时
+                # 与首轮插件载入并发修改管理器状态。
+                with manager._reload_lock:
+                    manager.run_all_addon()
+            except Exception as e:
+                print(f"插件初始化失败: {e}")
+            else:
+                print("插件初始化完成")
+            # 永久依赖插件（清单里的 permanent: true，例如 WarpHook）由启动器统一
+            # 维护：等首轮插件载入结束后再强制刷新云端目录，避免与载入抢重载锁。
+            try:
+                from functions.pages.app.page_loader import sync_cloud_resources
+                threading.Thread(
+                    target=sync_cloud_resources,
+                    kwargs={'obj': api, 'force_refresh': True, 'permanent_only': True},
+                    name='faust-permanent-sync', daemon=True).start()
+            except Exception as e:
+                print(f"永久依赖插件检查启动失败: {e}")
+        finally:
+            # 插件注册的运行入口/汉化源可能晚于资源页首次拉取；等前端就绪后
+            # 补推一次刷新，避免界面停留在未加载插件时的旧状态。
+            deadline = time.time() + 30.0
+            while not page_ready["value"] and time.time() < deadline:
+                time.sleep(0.05)
+            if page_ready["value"]:
+                try:
+                    api._notify_res_changed('addon')
+                except Exception as e:
+                    print(f"插件就绪后刷新资源页失败: {e}")
+                try:
+                    notify_translate_source_changed()
+                except Exception:
+                    pass
+
     try:
         from functions.pages.notice.version_notify import register_web_pusher
         register_web_pusher(api.push_version_modal)
@@ -5843,6 +5881,13 @@ def run_web_ui(debug: bool = False):
         hidden=True,
     )
     window_holder["win"] = window
+    # 主窗口对象创建完成后再启动插件/依赖后台初始化：先保证 WebView 窗口
+    # 尽快创建，插件脚本、DLL、必需依赖下载等耗时业务与页面加载并行执行。
+    threading.Thread(
+        target=_init_addons_background,
+        name='faust-startup-addons',
+        daemon=True,
+    ).start()
     try:
         # before_show 是同步事件，回调必定跑在 pywebview 的 UI 线程上，
         # 正好用来记住那个线程的 ident。
