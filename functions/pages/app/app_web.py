@@ -145,12 +145,47 @@ def _msgbox(title, text, is_error=True):
 MAIN_WINDOW_TITLE = "Faust Launcher"
 
 def _find_main_hwnd():
-    """内部查找主入口hwnd。"""
+    """查找主窗口句柄；包含隐藏到托盘 / headless 状态的不可见顶层窗口。"""
     try:
         import ctypes
-        return int(ctypes.windll.user32.FindWindowW(None, MAIN_WINDOW_TITLE) or 0)
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        # FindWindowW 只查可见窗口，headless / 托盘隐藏时找不到，必须枚举顶层窗口。
+        found = []
+        enum_proc_type = ctypes.WINFUNCTYPE(wintypes.BOOL, wintypes.HWND, wintypes.LPARAM)
+        user32.EnumWindows.argtypes = [enum_proc_type, wintypes.LPARAM]
+        user32.EnumWindows.restype = wintypes.BOOL
+        user32.GetWindowTextLengthW.argtypes = [wintypes.HWND]
+        user32.GetWindowTextLengthW.restype = ctypes.c_int
+        user32.GetWindowTextW.argtypes = [wintypes.HWND, wintypes.LPWSTR, ctypes.c_int]
+        user32.GetWindowTextW.restype = ctypes.c_int
+
+        def _visit(hwnd, _lparam):
+            try:
+                length = user32.GetWindowTextLengthW(hwnd)
+                if length <= 0:
+                    return True
+                buf = ctypes.create_unicode_buffer(length + 1)
+                user32.GetWindowTextW(hwnd, buf, length + 1)
+                if buf.value == MAIN_WINDOW_TITLE:
+                    visible = bool(user32.IsWindowVisible(hwnd))
+                    found.append((visible, int(hwnd)))
+            except Exception:
+                pass
+            return True
+
+        callback = enum_proc_type(_visit)
+        user32.EnumWindows(callback, 0)
+        for visible, hwnd in found:
+            if visible:
+                return hwnd
+        return found[0][1] if found else 0
     except Exception:
-        return 0
+        try:
+            import ctypes
+            return int(ctypes.windll.user32.FindWindowW(None, MAIN_WINDOW_TITLE) or 0)
+        except Exception:
+            return 0
 
 def _window_is_responsive(hwnd, timeout_ms=1000):
     """判断窗口消息循环是否仍能响应；已挂起/超时返回 False。"""
@@ -243,7 +278,7 @@ def _win32_hwnd(window):
                 return int(handle.ToInt64())
             except Exception:
                 return int(handle.ToInt32())
-        return int(ctypes.windll.user32.FindWindowW(None, MAIN_WINDOW_TITLE))
+        return int(_find_main_hwnd())
     except Exception:
         return 0
 
