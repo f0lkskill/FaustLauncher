@@ -3,7 +3,9 @@
 from __future__ import annotations
 
 import asyncio
+import codecs
 import csv
+import inspect
 import re
 import time
 from pathlib import Path
@@ -24,6 +26,159 @@ from .models import CfstResult
 
 
 # ============== Cloudflare CDN 优选（cfst 封装） ==============
+
+_PROGRESS_EVENT_RE = re.compile(
+    r"(开始延迟测速|开始下载测速)|(\d+)\s*/\s*(\d+)\s*\[([^\]]*)\]"
+)
+
+
+def _progress_callback_accepts_phase(callback: Optional[Callable[..., None]]) -> bool:
+    """判断进度回调是否支持 ``(current, total, phase)`` 三参数。"""
+
+    if callback is None:
+        return False
+    try:
+        signature = inspect.signature(callback)
+    except (TypeError, ValueError):
+        return True
+    parameters = list(signature.parameters.values())
+    if any(param.kind == param.VAR_POSITIONAL for param in parameters):
+        return True
+    positional = [
+        param
+        for param in parameters
+        if param.kind in (param.POSITIONAL_ONLY, param.POSITIONAL_OR_KEYWORD)
+    ]
+    return len(positional) >= 3
+
+
+class _CfstOutputParser:
+    """增量解析 cfst 输出。
+
+    cfst 用空格覆盖模拟进度条，整段进度都写在同一行且不换行，必须按
+    ``进度 / 总数 [条形]`` 片段增量解析，不能等换行或进程退出后才更新。
+    """
+
+    def __init__(
+        self,
+        log_callback: Optional[Callable[[str], None]],
+        progress_callback: Optional[Callable[[int, int, str], None]],
+    ) -> None:
+        self._log_callback = log_callback
+        self._progress_callback = progress_callback
+        self._decoder = codecs.getincrementaldecoder("utf-8")("replace")
+        self._text = ""
+        self._log_buf = ""
+        self.phase = "latency"
+        self._last_progress: Optional[tuple[str, int, int]] = None
+        self._last_progress_at = 0.0
+
+    def feed(self, chunk: bytes) -> None:
+        """接收原始输出片段并立即解析其中完整的进度和日志。"""
+
+        self._text += self._decoder.decode(chunk)
+        self._process(final=False)
+
+    def finish(self) -> None:
+        """进程结束时冲刷残留文本与进度。"""
+
+        self._text += self._decoder.decode(b"", final=True)
+        self._process(final=True)
+        if self._log_buf:
+            self._emit_clean_line(self._log_buf)
+            self._log_buf = ""
+
+    def _process(self, final: bool) -> None:
+        """处理缓冲区中已经完整的片段，保留尾部半截进度等待下一块数据。"""
+
+        text = self._text
+        if not text:
+            return
+
+        matches = list(_PROGRESS_EVENT_RE.finditer(text))
+        cut = matches[-1].end() if matches else 0
+        newline = text.rfind("\n")
+        if newline >= cut:
+            cut = newline + 1
+        if final:
+            cut = len(text)
+        if cut <= 0:
+            return
+
+        segment = text[:cut]
+        log_parts: list[str] = []
+        position = 0
+
+        for match in _PROGRESS_EVENT_RE.finditer(segment):
+            if match.group(1):
+                # cfst 的“开始延迟测速 / 开始下载测速”标头决定后续进度所处阶段。
+                self.phase = "download" if "下载" in match.group(1) else "latency"
+                continue
+
+            current = _safe_int(match.group(2))
+            total = _safe_int(match.group(3))
+            log_parts.append(segment[position:match.start()])
+            log_parts.append("\n")
+            position = match.end()
+
+            if total > 0 and 0 <= current <= total:
+                self._emit_progress(current, total, self.phase)
+
+        log_parts.append(segment[position:])
+        self._feed_log("".join(log_parts))
+        self._text = text[cut:]
+
+    def _emit_progress(self, current: int, total: int, phase: str) -> None:
+        """去重相同进度；相同数值超过 1 秒再发心跳，避免动画刷屏又保持反馈。"""
+
+        key = (phase, current, total)
+        now = time.monotonic()
+        if key == self._last_progress and now - self._last_progress_at < 1.0:
+            return
+        self._last_progress = key
+        self._last_progress_at = now
+        _call_callback(self._progress_callback, current, total, phase)
+
+    def _feed_log(self, text: str) -> None:
+        """按换行切分清洗后的日志文本。"""
+
+        self._log_buf += text
+        while "\n" in self._log_buf:
+            line, self._log_buf = self._log_buf.split("\n", 1)
+            self._emit_clean_line(line)
+
+    def _emit_clean_line(self, raw_line: str) -> None:
+        """过滤进度条碎片与交互提示，仅输出 cfst 的数据行。"""
+
+        text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", raw_line)
+        text = text.replace("\b", "").strip()
+        if not text:
+            return
+
+        # 进度条后面残留的“可用: N”与纯条形/百分比碎片不是独立数据行。
+        text = re.sub(r"可用\s*[:：]\s*\d+", "", text).strip()
+        if not text:
+            return
+        if re.fullmatch(r"\[?\s*\d{1,3}%\s*\]?", text):
+            return
+        if "可用" in text or (
+            len(text) >= 3
+            and re.fullmatch(r"[\s\-_=<>\[\]\\/|.·←→↖↗↘↙█]+", text)
+        ):
+            return
+        if any(
+            marker in text
+            for marker in (
+                "完整测速结果已写入",
+                "按下 回车键",
+                "Ctrl+C",
+                "可使用记事本",
+            )
+        ):
+            return
+
+        _emit_log(f"[CFST] {text}", self._log_callback)
+
 
 class CfstRunner:
     """CloudflareSpeedTest 运行器：准备 IP 列表、执行测速并解析结果。"""
@@ -335,34 +490,46 @@ class CfstRunner:
         )
         loop = asyncio.get_running_loop()
         deadline = loop.time() + (120.0 if not quick_mode else 90.0)
-        buffer = b""
         cancelled = False
         timed_out = False
-        last_logged_percent = -1
-        last_log_at = 0.0
+        accepts_phase = _progress_callback_accepts_phase(progress_callback)
+        progress_state = {"phase": "", "percent": -1, "logged_at": 0.0}
 
-        def _report_progress(current: int, total: int) -> None:
-            """转发真实进度，并按 10% 步长写一条简洁数据日志避免界面长时间无输出。"""
-            nonlocal last_logged_percent, last_log_at
-            _call_callback(progress_callback, current, total)
+        def _report_progress(current: int, total: int, phase: str) -> None:
+            """转发分阶段真实进度，并持续输出数据日志避免界面长时间无反馈。"""
+
+            if progress_callback is not None:
+                if accepts_phase:
+                    _call_callback(progress_callback, current, total, phase)
+                else:
+                    _call_callback(progress_callback, current, total)
+
             if total <= 0 or current < 0 or current > total:
                 return
+
             percent = int(current * 100 / total)
             now = time.monotonic()
-            if percent == last_logged_percent:
-                return
+            if phase != progress_state["phase"]:
+                progress_state["phase"] = phase
+                progress_state["percent"] = -1
+                progress_state["logged_at"] = 0.0
+
+            last_percent = int(progress_state["percent"])
+            last_logged_at = float(progress_state["logged_at"])
             if (
-                last_logged_percent < 0
-                or percent >= last_logged_percent + 10
-                or percent >= 100
-                or now - last_log_at >= 5.0
+                last_percent < 0
+                or percent != last_percent
+                or now - last_logged_at >= 5.0
             ):
+                label = "下载测速" if phase == "download" else "延迟测速"
                 _emit_log(
-                    f"[CFST] 进度 {current}/{total} ({percent}%)",
+                    f"[CFST] {label} {current}/{total} ({percent}%)",
                     log_callback,
                 )
-                last_logged_percent = percent
-                last_log_at = now
+                progress_state["percent"] = percent
+                progress_state["logged_at"] = now
+
+        parser = _CfstOutputParser(log_callback, _report_progress)
 
         try:
             while True:
@@ -379,7 +546,7 @@ class CfstRunner:
                 try:
                     assert process.stdout is not None
                     chunk = await asyncio.wait_for(
-                        process.stdout.read(256),
+                        process.stdout.read(512),
                         timeout=min(0.25, remaining),
                     )
                 except asyncio.TimeoutError:
@@ -388,22 +555,16 @@ class CfstRunner:
                 if not chunk:
                     break
 
-                buffer += chunk
-                parts = re.split(rb"[\r\n]+", buffer)
-                buffer = parts.pop()
-
-                for raw_line in parts:
-                    self._handle_output_line(
-                        raw_line,
-                        log_callback,
-                        _report_progress,
-                    )
-
-            if buffer.strip():
-                self._handle_output_line(buffer, log_callback, _report_progress)
+                parser.feed(chunk)
         finally:
-            if cancelled or timed_out or process.returncode is None:
+            parser.finish()
+            if cancelled or timed_out:
                 await _stop_process(process)
+            else:
+                try:
+                    await asyncio.wait_for(process.wait(), timeout=2.0)
+                except asyncio.TimeoutError:
+                    await _stop_process(process)
 
         if cancelled:
             _emit_log("[CFST] 已取消当前测速", log_callback)
@@ -432,7 +593,8 @@ class CfstRunner:
         log_callback: Optional[Callable[[str], None]],
         progress_callback: Optional[Callable[[int, int], None]],
     ) -> None:
-        """处理 cfst 输出：进度条只更新进度，隐藏拟人提示，仅记录数据行。"""
+        """兼容旧接口：处理单行输出，隐藏进度条碎片和拟人提示。"""
+
         text = _decode_bytes(raw_line)
         text = re.sub(r"\x1b\[[0-9;?]*[A-Za-z]", "", text)
         text = text.replace("\b", "").strip()
@@ -440,27 +602,29 @@ class CfstRunner:
         if not text:
             return
 
-        matches = re.findall(r"(\d+)\s*/\s*(\d+)", text)
-        is_progress = bool(matches) and (
-            "可用" in text or "[" in text or "]" in text or "█" in text
-        )
-        if is_progress:
-            for current_text, total_text in reversed(matches):
-                current = _safe_int(current_text)
-                total = _safe_int(total_text)
+        tokens = list(re.finditer(r"(\d+)\s*/\s*(\d+)\s*\[[^\]]*\]", text))
+        if tokens:
+            for match in tokens:
+                current = _safe_int(match.group(1))
+                total = _safe_int(match.group(2))
                 if total > 0 and 0 <= current <= total:
                     _call_callback(progress_callback, current, total)
-                    break
             return
 
-        # 进度条被分块读取时可能只剩纯字符片段，同样不写入日志。
+        if re.search(r"\d+\s*/\s*\d+\s*\[", text):
+            return
+
+        cleaned = re.sub(r"可用\s*[:：]\s*\d+", "", text).strip()
+        if not cleaned:
+            return
+        text = cleaned
+
         if "可用" in text or (
-            len(text) >= 8
+            len(text) >= 3
             and re.fullmatch(r"[\s\-_=<>\[\]\\/|.·←→↖↗↘↙█]+", text)
         ):
             return
 
-        # cfst 末尾的交互提示和“可用记事本查看”不属于测速数据，直接丢弃。
         if any(
             marker in text
             for marker in (

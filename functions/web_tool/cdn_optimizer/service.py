@@ -44,18 +44,20 @@ def _normalize_mode(mode: str, quick: bool = False) -> tuple[bool, bool, bool]:
     raise ValueError(f"不支持的优选模式: {mode}")
 
 
-def _calculate_overall_progress(
+def _calculate_progress_parts(
     mode: str,
     stage: str,
     current: int,
     total: int,
     domain: str,
-) -> float:
-    """按模式权重折算整个任务的总体进度百分比（0-100）。"""
+    phase: str = "",
+) -> tuple[float, float]:
+    """返回 ``(阶段进度百分比, 总体进度百分比)``，统一前后端展示口径。"""
+
     try:
-        run_cf, run_cfront, _quick = _normalize_mode(mode)
+        run_cf, run_cfront, quick = _normalize_mode(mode)
     except ValueError:
-        return 0.0
+        return 0.0, 0.0
 
     if run_cf and run_cfront:
         cf_weight, front_weight = 55.0, 45.0
@@ -66,7 +68,16 @@ def _calculate_overall_progress(
 
     if stage == "cloudflare":
         fraction = (current / total) if total > 0 else 0.0
-        return round(cf_weight * min(1.0, max(0.0, fraction)), 1)
+        fraction = min(1.0, max(0.0, fraction))
+        if phase in ("latency", "download") and not quick:
+            # 完整模式的延迟测速结束后还有下载测速，不能提前把阶段打到 100%。
+            if phase == "download":
+                stage_fraction = 0.6 + fraction * 0.4
+            else:
+                stage_fraction = fraction * 0.6
+        else:
+            stage_fraction = fraction
+        return round(stage_fraction * 100.0, 1), round(cf_weight * stage_fraction, 1)
 
     if stage == "cloudfront":
         domains = [
@@ -82,9 +93,39 @@ def _calculate_overall_progress(
         fraction = (current / total) if total > 0 else 0.0
         fraction = min(1.0, max(0.0, fraction))
         front_progress = (endpoint_index + fraction) / endpoint_count
-        return round(cf_weight + front_weight * min(1.0, front_progress), 1)
+        front_progress = min(1.0, max(0.0, front_progress))
+        return (
+            round(front_progress * 100.0, 1),
+            round(cf_weight + front_weight * front_progress, 1),
+        )
 
-    return 0.0
+    return 0.0, 0.0
+
+
+def _calculate_overall_progress(
+    mode: str,
+    stage: str,
+    current: int,
+    total: int,
+    domain: str,
+    phase: str = "",
+) -> float:
+    """按模式权重折算整个任务的总体进度百分比（0-100）。"""
+
+    return _calculate_progress_parts(mode, stage, current, total, domain, phase)[1]
+
+
+def _calculate_stage_progress(
+    mode: str,
+    stage: str,
+    current: int,
+    total: int,
+    domain: str,
+    phase: str = "",
+) -> float:
+    """折算当前阶段自身的进度百分比（0-100）。"""
+
+    return _calculate_progress_parts(mode, stage, current, total, domain, phase)[0]
 
 
 async def run_optimization(
@@ -113,18 +154,23 @@ async def run_optimization(
             outcome.cancelled = True
             return outcome
 
-        _call_callback(progress_callback, "cloudflare", 0, 0, "")
+        _call_callback(progress_callback, "cloudflare", 0, 0, "", "latency")
         _emit_log("[阶段] Cloudflare", log_callback)
         runner = CfstRunner(cfst_dir=cfst_dir)
 
-        def _cf_progress(current: int, total: int) -> None:
-            """转发 cfst 进度并附带阶段名称。"""
+        def _cf_progress(
+            current: int,
+            total: int,
+            phase: str = "latency",
+        ) -> None:
+            """转发 cfst 分阶段进度并附带阶段名称。"""
             _call_callback(
                 progress_callback,
                 "cloudflare",
                 current,
                 total,
                 "",
+                phase,
             )
 
         cf_result = await runner.run_async(
@@ -157,13 +203,14 @@ async def run_optimization(
             _emit_log("[Cloudflare] 可用节点: 0", log_callback)
         # Cloudflare 阶段一完成就写入服务状态，CloudFront 探测期间前端仍能显示结果。
         _call_callback(partial_callback, outcome)
+        _call_callback(progress_callback, "cloudflare", 100, 100, "", "done")
 
     if run_cfront:
         if cancel.is_set():
             outcome.cancelled = True
             return outcome
 
-        _call_callback(progress_callback, "cloudfront", 0, 0, "")
+        _call_callback(progress_callback, "cloudfront", 0, 0, "", "")
         _emit_log("[阶段] CloudFront", log_callback)
         optimizer = CloudFrontOptimizer()
 
@@ -175,6 +222,7 @@ async def run_optimization(
                 current,
                 total,
                 domain,
+                "",
             )
 
         def _on_cloudfront_result(name: str, item: Any) -> None:
@@ -229,7 +277,14 @@ class CdnOptimizerService:
             "stage": "idle",
             "message": "空闲",
             "error": "",
-            "progress": {"current": 0, "total": 0, "domain": "", "overall": 0.0},
+            "progress": {
+                "current": 0,
+                "total": 0,
+                "domain": "",
+                "phase": "",
+                "stage_progress": 0.0,
+                "overall": 0.0,
+            },
             "cf_result": None,
             "cloudfront_results": {},
             "started_at": None,
@@ -320,7 +375,14 @@ class CdnOptimizerService:
                     "stage": "starting",
                     "message": "准备任务",
                     "error": "",
-                    "progress": {"current": 0, "total": 0, "domain": "", "overall": 0.0},
+                    "progress": {
+                        "current": 0,
+                        "total": 0,
+                        "domain": "",
+                        "phase": "",
+                        "stage_progress": 0.0,
+                        "overall": 0.0,
+                    },
                     "cf_result": None,
                     "cloudfront_results": {},
                     "started_at": time.time(),
@@ -340,12 +402,23 @@ class CdnOptimizerService:
         current: int,
         total: int,
         domain: str,
+        phase: str = "",
     ) -> None:
         """更新阶段与进度，并向前端推送进度事件。"""
 
         with self._lock:
+            mode = str(self._state.get("mode") or "full")
             if stage == "cloudflare":
-                if total > 0:
+                if phase == "latency":
+                    if total > 0:
+                        message = f"Cloudflare 延迟测速 {current}/{total}"
+                    else:
+                        message = "Cloudflare 延迟测速准备"
+                elif phase == "download":
+                    message = f"Cloudflare 下载测速 {current}/{total}"
+                elif phase == "done":
+                    message = "Cloudflare 测速完成"
+                elif total > 0:
                     message = f"Cloudflare 测速 {current}/{total}"
                 else:
                     message = "Cloudflare 测速准备"
@@ -356,21 +429,32 @@ class CdnOptimizerService:
                     else:
                         message = f"{domain} 探测 {current}/{total}"
                 elif domain:
-                    message = f"{domain} 探测准备"
+                    message = f"{domain} 解析 DNS"
                 else:
                     message = "CloudFront API 准备"
 
-            overall = _calculate_overall_progress(
-                str(self._state.get("mode") or "full"),
+            stage_progress = _calculate_stage_progress(
+                mode,
                 stage,
                 int(current),
                 int(total),
                 str(domain or ""),
+                phase,
+            )
+            overall = _calculate_overall_progress(
+                mode,
+                stage,
+                int(current),
+                int(total),
+                str(domain or ""),
+                phase,
             )
             progress = {
                 "current": int(current),
                 "total": int(total),
                 "domain": str(domain or ""),
+                "phase": str(phase or ""),
+                "stage_progress": stage_progress,
                 "overall": overall,
             }
             self._state["stage"] = stage
@@ -382,6 +466,8 @@ class CdnOptimizerService:
                 "current": progress["current"],
                 "total": progress["total"],
                 "domain": progress["domain"],
+                "phase": progress["phase"],
+                "stage_progress": stage_progress,
                 "overall": overall,
                 "message": message,
             }
@@ -428,6 +514,7 @@ class CdnOptimizerService:
             if status == "done":
                 progress = dict(self._state.get("progress") or {})
                 progress["overall"] = 100.0
+                progress["stage_progress"] = 100.0
                 self._state["progress"] = progress
             self._thread = None
 
