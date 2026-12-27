@@ -863,8 +863,6 @@ def run_achievement_hook(debug = False):
 
     _hook_instance = AchievementHook(log_path, log_callback)
     _boot("AchievementHook 构造完成")
-    _start_hook_index_refresh(log_callback)
-    _boot("偏移索引刷新已下发（后台）")
     _hook_instance.start_monitoring()
     _boot("监控线程与战斗观测已启动")
 
@@ -971,20 +969,6 @@ def run_achievement_keepalive(debug=False):
         _cleanup_own_pid_file(pid_file)
     raise SystemExit(code)
 
-
-def _start_hook_index_refresh(log_callback):
-    """内部启动钩子索引refresh。"""
-    refresh = None
-    try:
-        from functions.achievement.memory_reader import refresh_chain_from_cloud as refresh
-    except Exception as exc:  # noqa: BLE001
-        log_callback(f"[AchMonitor] 偏移链刷新模块不可用: {exc}")
-
-    if refresh is not None:
-        try:
-            refresh(background=True, on_log=log_callback)
-        except Exception as exc:  # noqa: BLE001
-            log_callback(f"[AchMonitor] 云端偏移链刷新不可用: {exc}")
 
 def _check_input_achievements(log_callback=None):
     """内部检查输入achievements。"""

@@ -1,4 +1,9 @@
-"""钩子偏移索引：加载、指纹比对与云端发布数据结构。"""
+"""钩子偏移索引：加载、指纹比对与云端发布数据结构。
+
+云端偏移量更新策略已废弃：``pull_cloud`` / ``push_cloud`` /
+``refresh_local_from_cloud`` 及 ``get_index(allow_cloud=True)`` 仅为手动工具与
+旧调用兼容保留，启动器客户端不再主动从云端拉取或刷新偏移索引。
+"""
 
 
 from __future__ import annotations
@@ -275,7 +280,10 @@ def load_local(path: str = "") -> HookIndex | None:
         return None
 
 def pull_cloud(allow_refresh: bool = False, on_log=None) -> HookIndex | None:
-    """拉取cloud。"""
+    """已废弃：从云端笔记拉取偏移索引（云端偏移量更新策略已停止）。
+
+    仅保留给手动工具或旧调用显式使用；启动器客户端不得再调用。
+    """
     log = on_log or (lambda _m: None)
     try:
         from functions.webFunc.Webnote import Note
@@ -301,7 +309,10 @@ def pull_cloud(allow_refresh: bool = False, on_log=None) -> HookIndex | None:
     return index
 
 def push_cloud(index: HookIndex, on_log=None) -> dict:
-    """推送cloud。"""
+    """已废弃：把偏移索引写回云端笔记（云端偏移量更新策略已停止）。
+
+    仅保留给手动发布或旧调用显式使用；启动器客户端不再自动上传。
+    """
     log = on_log or (lambda _m: None)
     try:
         from functions.webFunc.Webnote import Note
@@ -325,7 +336,10 @@ def push_cloud(index: HookIndex, on_log=None) -> dict:
     return {"ok": ok, "error": result.get("error"), "bytes": len(payload), "key": key}
 
 def refresh_local_from_cloud(allow_refresh: bool = True, on_log=None) -> HookIndex | None:
-    """刷新localfromcloud。"""
+    """已废弃：从云端刷新本地偏移索引缓存（云端偏移量更新策略已停止）。
+
+    仅保留给手动工具或旧调用显式使用；客户端预检与成就监测已不再调用。
+    """
     index = pull_cloud(allow_refresh=allow_refresh, on_log=on_log)
     if index is not None:
         save_local(index, paths_mod.cloud_index_path())
@@ -350,7 +364,11 @@ def clear_memo() -> None:
 
 def get_index(allow_cloud: bool = False, allow_refresh: bool = False,
               on_log=None) -> tuple[HookIndex | None, str]:
-    """获取索引。"""
+    """获取索引（优先进程内记忆与本地缓存）。
+
+    ``allow_cloud`` / ``allow_refresh`` 对应的云端获取策略已废弃：仅为兼容旧调用
+    保留，启动器客户端应保持默认值，不得依赖云端拉取来更新偏移。
+    """
     global _MEMO, _MEMO_SOURCE
     if _MEMO is not None:
         return _MEMO, _MEMO_SOURCE

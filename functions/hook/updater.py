@@ -1,8 +1,11 @@
-"""钩子偏移索引的自动更新流程。
+"""钩子偏移索引的更新流程。
 
 游戏更新后 DLL 内的字段偏移会失效：这里负责读取新 metadata/dump、用
-:mod:`functions.hook.locator` 重新定位、与云端已有索引比对，并在必要时
-发布新版。扫描过程降到低优先级、等游戏空闲后再做，避免卡住游戏和 UI。
+:mod:`functions.hook.locator` 重新定位。扫描过程降到低优先级、等游戏空闲后再做，
+避免卡住游戏和 UI。
+
+云端偏移量更新策略已废弃：与云端索引比对/发布仅为手动工具兼容保留，
+启动器客户端不会自动调用本模块刷新或上传云端索引。
 """
 
 
@@ -84,7 +87,7 @@ def low_priority_process():
                 pass
 
 def _cloud_same_as(index: index_mod.HookIndex, log=None) -> tuple[bool, str]:
-    """比对本地索引与云端索引的指纹/载荷，判断是否等价。"""
+    """已废弃：比对本地索引与云端索引的指纹/载荷，供手动发布流程兼容使用。"""
     try:
         cloud = index_mod.pull_cloud(on_log=log)
         if cloud is None:
@@ -608,7 +611,11 @@ def auto_update_async(on_log=None, game_path: str = "", force: bool = False,
                       wait_for_game_idle: bool = True,
                       idle_wait_seconds: float = 900.0,
                       process_name: str = "LimbusCompany.exe") -> bool:
-    """后台自动更新索引；同一时刻只允许一个任务。"""
+    """手动/显式触发的后台更新入口；同一时刻只允许一个任务。
+
+    已废弃的客户端自动更新：启动器与成就监测都不再调用本函数，云端偏移量
+    更新策略也已停止；保留仅为兼容手动脚本。
+    """
     global _auto_updating
     preload(on_log=on_log)
     with PUBLISHED_LOCK:

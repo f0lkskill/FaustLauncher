@@ -1,4 +1,8 @@
-"""成就用的内存读取封装。"""
+"""成就用的内存读取封装。
+
+仅读取本地 hook 索引与内置回退偏移；云端偏移量更新策略已废弃，
+``refresh_chain_from_cloud`` 仅保留作旧调用的显式兼容入口。
+"""
 
 
 from __future__ import annotations
@@ -139,7 +143,11 @@ def _local_index_matches_game() -> bool:
         return False
 
 def refresh_chain_from_cloud(background: bool = True, on_log=print) -> bool:
-    """刷新链fromcloud。"""
+    """已废弃：项目已停止“云端偏移量更新策略”，客户端不再调用本函数。
+
+    保留实现仅用于兼容仍在显式调用它的旧插件/脚本；启动器运行期只读取本地
+    hook 索引（``cache/hook/hook_index.json``），不会主动联网刷新偏移链。
+    """
     global _CLOUD_REFRESHED, _CLOUD_REFRESHING
     hook_index = _hook_index_mod
     if hook_index is None:

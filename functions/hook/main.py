@@ -50,7 +50,7 @@ def cmd_update(args) -> int:
     return 0 if result.status in ("updated", "up-to-date", "partial", "dry-run") else 1
 
 def cmd_pull(args) -> int:
-    """cmdpull相关处理。"""
+    """已废弃：从云端拉取偏移索引到本地缓存（仅保留作手动兼容命令）。"""
     index = index_mod.refresh_local_from_cloud(allow_refresh=True, on_log=_print)
     if index is None:
         _print("云端没有可用索引")
@@ -59,7 +59,7 @@ def cmd_pull(args) -> int:
     return 0
 
 def cmd_push(args) -> int:
-    """cmdpush相关处理。"""
+    """已废弃：把本地偏移索引写回云端笔记（仅保留作手动兼容命令）。"""
     index = index_mod.load_local()
     if index is None:
         _print("本地没有缓存索引，先跑 update")
@@ -214,8 +214,8 @@ def build_parser() -> argparse.ArgumentParser:
     update.add_argument("--focus", action="append", help="额外保留的类名（可多次）")
     update.set_defaults(func=cmd_update)
 
-    sub.add_parser("pull", help="云端笔记 → 本地缓存").set_defaults(func=cmd_pull)
-    sub.add_parser("push", help="本地缓存 → 云端笔记").set_defaults(func=cmd_push)
+    sub.add_parser("pull", help="已废弃：云端笔记 → 本地缓存").set_defaults(func=cmd_pull)
+    sub.add_parser("push", help="已废弃：本地缓存 → 云端笔记").set_defaults(func=cmd_push)
 
     show = sub.add_parser("show", help="打印本地缓存索引")
     show.add_argument("--full", action="store_true", help="打印完整版（含 sig 等）")

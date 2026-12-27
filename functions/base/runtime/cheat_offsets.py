@@ -13,9 +13,11 @@
 
 获取顺序（越靠前越可信）：
 1. **本地 HookIndex**：``hooks["take_attack_dmg_multiplier"]`` / ``hooks["opponent_faction"]``
-   给出的 rva + prologue，游戏指纹来自 ``index.game``。这是启动器动态更新的那一份。
-2. **远端接口**：``https://web.lcta.top/cheat_damage.json``，字段更全但滞后。
-3. **磁盘缓存**：``<app_root>/config/cheat_offsets.json``，离线兜底。
+   给出的 rva + prologue，游戏指纹来自 ``index.game``。只读本地索引，不联网刷新。
+2. **磁盘缓存**：``<app_root>/config/cheat_offsets.json``，新鲜缓存优先、过期缓存兜底。
+
+已废弃：远端接口 ``https://web.lcta.top/cheat_damage.json`` 代表的云端偏移量
+获取/更新策略不再由客户端自动调用；``fetch_offsets`` 仅作旧调用兼容入口保留。
 
 返回结构与远端接口一致::
 
@@ -23,7 +25,7 @@
      "rva_get_take_attack_dmg_multiplier", "rva_get_opponent_faction",
      "prologue", "source"}
 
-``source`` 标记来源：``hook_index`` / ``api`` / ``cache``。
+``source`` 标记来源：``hook_index`` / ``cache``（显式调用废弃接口时仍可能为 ``api``）。
 """
 
 import json
@@ -164,12 +166,16 @@ def offsets_from_hook_index(index: Any) -> Optional[Dict[str, Any]]:
 
 
 # ---------------------------------------------------------------------------
-# 来源 2：远端 API
+# 来源 2：远端 API（已废弃，仅兼容显式调用）
 # ---------------------------------------------------------------------------
 
 
 def fetch_offsets(api_url: str = DEFAULT_API_URL, timeout: int = FETCH_TIMEOUT) -> Dict[str, Any]:
-    """从远端 API 拉取并校验偏移表。"""
+    """已废弃：从远端 API 拉取并校验偏移表。
+
+    云端偏移量获取/更新策略已停止，``get_offsets`` 不再自动调用本函数；
+    保留仅供旧调用显式兼容。
+    """
     req = urllib.request.Request(api_url, headers={"User-Agent": "FaustLauncher/main"})
     try:
         with urllib.request.urlopen(req, timeout=timeout) as resp:
@@ -252,9 +258,11 @@ def get_offsets(force: bool = False, max_age: float = DEFAULT_MAX_AGE,
                 api_url: str = DEFAULT_API_URL) -> Optional[Dict[str, Any]]:
     """拿一份可用偏移表，失败返回 None（不抛异常，方便插件直接 if）。
 
-    默认顺序：HookIndex → 新鲜缓存 → 远端 API → 过期缓存。
-    ``force=True`` 时跳过缓存、强制走 HookIndex 或远端。
+    默认顺序：HookIndex → 新鲜缓存 → 过期缓存。
+    ``force=True`` 时跳过新鲜缓存、强制重新走 HookIndex 或读取磁盘缓存。
+    ``api_url`` 仅为兼容旧签名保留；云端远端接口获取策略已废弃，不再自动联网。
     """
+    del api_url  # 云端远端 API 获取策略已废弃，不再使用
     if not force:
         fresh_cache = load_cached()
         age = _cache_age()
@@ -268,13 +276,8 @@ def get_offsets(force: bool = False, max_age: float = DEFAULT_MAX_AGE,
         save_cached(index_offsets)
         return index_offsets
 
-    try:
-        payload = fetch_offsets(api_url=api_url)
-    except OffsetsError:
-        return load_cached()
-
-    save_cached(payload)
-    return payload
+    # 云端远端接口获取策略已废弃：本地 HookIndex 不可用时只用磁盘缓存兜底
+    return load_cached()
 
 
 # ---------------------------------------------------------------------------
@@ -358,7 +361,7 @@ if __name__ == "__main__":
     print(f"缓存路径: {cache_path()}")
     offs = get_offsets()
     if not offs:
-        print("获取偏移失败（HookIndex、接口与缓存都不可用）")
+        print("获取偏移失败（本地 HookIndex 与缓存都不可用；云端接口获取策略已废弃）")
         raise SystemExit(1)
     print(f"来源    : {offs.get('source')}")
     print(f"游戏版本: {offs['game_version']}")

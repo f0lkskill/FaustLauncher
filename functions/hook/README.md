@@ -12,10 +12,10 @@ GameAssembly.dll + 加密的 global-metadata.dat
    dump.cs（78 MB / 198 万行，含每个方法的 RVA 与每个字段的偏移）
         │  ③ 解析 + 运行时校验（必要时内存里重定位）
         ▼
-   偏移索引 ──④──▶ 云端笔记 FaustLauncher.hook_index
+   偏移索引 ──④──▶ 云端笔记 FaustLauncher.hook_index（云端更新策略已废弃，仅手动兼容）
         │
         ├─ 注入 DLL：取 rva + prologue，prologue 不符就不装钩（防旧偏移打新版本）
-        ├─ 成就模块：取 targets.enkephalin 的指针链（云端 → 本地缓存 → 内置默认）
+        ├─ 成就模块：取 targets.enkephalin 的指针链（本地索引 → 内置默认）
         └─ test/damage_log.py：`--api-url <笔记地址>` 直接切过来（cheat_damage 兼容块）
 ```
 
@@ -326,16 +326,15 @@ GameAssembly.dll + base_offset → +0xB8 → +0x80 → +0x18 → +0x28 → int32
 ### 7.2 读指针链
 
 ```python
-from functions.achievement.memory_reader import memory_target, refresh_chain_from_cloud
+from functions.achievement.memory_reader import memory_target
 
-refresh_chain_from_cloud(background=True)     # 启动时后台拉一次云端笔记
-target = memory_target("enkephalin")          # 索引 → 本地缓存 → 内置默认
+target = memory_target("enkephalin")          # 本地索引 → 内置默认
 reader = LimbusMemoryReader()
 value = reader.read_enkephalin()
 ```
 
 - 拿索引**不联网**（进程内记忆 → `cache/hook/hook_index.json`），所以不会卡读取；
-  云端刷新由后台线程做一次，拿到新链后下次读取自动生效；
+  云端偏移量更新策略已废弃，启动器不再在后台拉取云端笔记刷新指针链；
 - 索引里的 `gameassembly_size` 与本机 GameAssembly.dll 不一致时**拒绝使用**该链
   （那是别的游戏版本的偏移，用了只会读出垃圾），并打印原因；
 - 拿不到索引就回退到代码里的内置常量（`ENKEPHALIN_TARGET`）。
@@ -354,7 +353,7 @@ value = reader.read_enkephalin()
 | `dump_cs.py` | dump.cs 流式解析（类型/方法 RVA/字段偏移，支持 `类::方法` 与 `类$$方法` 查法） |
 | `locator.py` | 运行时重定位：走链校验、按类名找槽位、结构性发现、字段名回填 |
 | `targets.py` | **要盯住什么**（钩子符号 + 数据链的稳定描述），改这里就能加目标 |
-| `index.py` | 索引模型 / 本地缓存 / 云端笔记读写 / 发布体积预算 / C 头文件渲染 |
+| `index.py` | 索引模型 / 本地缓存 / 云端笔记读写（云端策略已废弃，仅兼容）/ 发布体积预算 / C 头文件渲染 |
 | `updater.py` | 编排（指纹快路径 → 解密 → dump → 解析 → 校验 → 落盘 → 上传）+ 后台自动更新 |
 | `main.py` | 命令行（status/update/pull/push/show/gen-header/decrypt/dump/locate/symbols） |
 | `test/hook_index_test.py` | 离线自检（头部布局 / dump.cs 解析 / 索引体积 / locator / 内存 dump）|
@@ -378,12 +377,12 @@ cache/hook/
 
 ## 九、何时会自动更新
 
-- **客户端不会自动重建偏移索引**（2026-10 起按用户要求取消）：成就监测进程在游戏启动时
-  （`functions/achievement/hook.py` → `_start_hook_index_refresh`）只会后台拉一次云端笔记里的
-  指针链；预检发现「手头偏移量对不上本机 DLL」时最多再与云端对照一次，仍对不上就报 `stale`
-  并继续用现有索引，**绝不在本地解密 metadata / 重建**。
+- **客户端不会自动更新偏移索引**（2026-10 取消本地重建；随后“云端偏移量更新策略”也废弃）：
+  成就监测进程启动、注入前预检都不再拉取云端笔记，也不再触发本地重建；
+  只读取本地索引与已有缓存文件，对不上就报 `stale` 并继续用现有索引/内置回退偏移。
 - 需要新偏移时手动跑 CLI：`python -m functions.hook.main update`（解密 + Il2CppDumper，
-  约 1 分钟）。
+  约 1 分钟）；`pull` / `push` 与 `pull_cloud` / `push_cloud` / `refresh_local_from_cloud`
+  等云端获取/发布入口已明确标记为废弃，仅保留作旧调用兼容。
 
 ---
 

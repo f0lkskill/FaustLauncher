@@ -1,4 +1,8 @@
-"""hook 子模块：<preflight>（具体职责见函数文档）。"""
+"""hook 子模块：<preflight>（具体职责见函数文档）。
+
+本地偏移量预检只用磁盘上的本地索引与已有云端缓存文件，不联网。
+云端偏移量更新策略已废弃，预检不再从云端拉取新偏移，也不再触发本地重建。
+"""
 
 
 from __future__ import annotations
@@ -10,7 +14,7 @@ from . import paths as paths_mod
 
 VERDICT_LOCAL_OK = "local-ok"
 VERDICT_CLOUD_CACHED = "cloud-cached"
-VERDICT_CLOUD_UPDATED = "cloud-updated"
+VERDICT_CLOUD_UPDATED = "cloud-updated"  # 历史状态：云端偏移量更新策略已废弃，不再产生
 VERDICT_REBUILT = "rebuilt"
 VERDICT_STALE = "stale"
 VERDICT_NO_INDEX = "no-index"
@@ -112,7 +116,13 @@ def _candidate_score(entry: dict, paths) -> tuple:
 
 def ensure_offsets_ready(on_log=None, game_path: str = "",
                          allow_cloud: bool = True, local_index=None) -> dict:
-    """确保偏移ready。"""
+    """预检本地偏移量与本机 GameAssembly.dll 是否匹配（只读本地文件，不联网）。
+
+    ``allow_cloud`` 仅为兼容旧调用保留（已废弃且不再生效）：云端偏移量更新策略
+    停止后，预检不会访问云端笔记；本地与已有云端缓存都对不上时直接返回
+    ``stale``，由调用方继续使用现有索引/内置回退偏移。
+    """
+    del allow_cloud  # 旧参数：云端偏移量更新策略已废弃，不再生效
     log = on_log or (lambda _m: None)
 
     paths = paths_mod.game_paths(game_path)
@@ -160,31 +170,10 @@ def ensure_offsets_ready(on_log=None, game_path: str = "",
             + " → 不联网、不重建")
         return result
 
-    if not allow_cloud:
-        result["verdict"] = VERDICT_STALE
-        log("[OffsetProbe] 已按要求跳过云端对照")
-        return result
-    log("[OffsetProbe] 手头的索引都对不上本机 DLL → 开始与云端对照"
-        f"（{index_mod.note_key()}）…")
-    cloud = index_mod.refresh_local_from_cloud(allow_refresh=True, on_log=log)
-    if cloud is not None:
-        ccheck = prologue_check(cloud, ga, on_log=log)
-        result["cloud_check"] = ccheck
-        stale, why = index_stale_for_game(cloud, paths)
-        log(f"[OffsetProbe] 云端偏移量 vs 本机 DLL: {ccheck['detail']}；版本: {why}")
-        if ccheck["ok"]:
-            index_mod.use_index(cloud, "cloud")
-            result.update(verdict=VERDICT_CLOUD_UPDATED, index=cloud, source="cloud",
-                          detail=ccheck["detail"])
-            log("[OffsetProbe] 已采用云端索引（云端对得上本机 DLL）")
-            return result
-        log("[OffsetProbe] 云端偏移量也对不上本机 DLL")
-    else:
-        log("[OffsetProbe] 云端没有可用索引（首次使用/读取失败）")
-
     result["verdict"] = VERDICT_STALE
-    result["detail"] = "偏移量与本机 GameAssembly.dll 对不上，且客户端已取消本地重建"
-    log("[OffsetProbe] 本地与云端都对不上本机 DLL → 不再本地重建（客户端已取消该行为）。"
-        "本次钩子可能装不上；需要新偏移请等云端更新，"
-        "或手动跑 python -m functions.hook.main update")
+    result["detail"] = ("偏移量与本机 GameAssembly.dll 对不上，"
+                        "且客户端已停止云端偏移量更新与本地重建")
+    log("[OffsetProbe] 本地与已有云端缓存都对不上本机 DLL → 云端偏移量更新策略已废弃，"
+        "不再联网拉取，也不再本地重建。本次钩子可能装不上；"
+        "需要新偏移请手动跑 python -m functions.hook.main update")
     return result
