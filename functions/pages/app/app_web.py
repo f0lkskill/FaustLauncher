@@ -964,14 +964,23 @@ def _default_project_icon_uri():
     return ""
 
 def _goodbye_to_console():
-    """内部goodbyetoconsole相关处理。"""
+    """退出时输出 GoodBye 横幅：控制台与日志文件分别在独立 try 中处理，互不拖累。"""
     try:
         from functions.base.logging_tools.terminal_banner import get_banner_with_random_style
         banner = get_banner_with_random_style('GoodBye')
-        out = sys.__stdout__
+    except Exception:
+        banner = 'GoodBye'
+
+    # 控制台可能不存在（打包为无控制台 exe）或句柄已失效，失败不能影响日志落盘。
+    try:
+        out = sys.__stdout__ or sys.stdout
         if out is not None:
             out.write('\n\n' + banner + '\n')
             out.flush()
+    except Exception:
+        pass
+
+    try:
         from functions.base.logging_tools import log_manager
         for line in banner.split('\n'):
             log_manager.write_line(line)

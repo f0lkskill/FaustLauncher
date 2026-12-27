@@ -431,6 +431,38 @@ def _stage_set_wave_on(host, slot, enemy_ids, level=-1, sync_level=1,
             'reason': None if changed else '没有可写的 wave/敌人'}
 
 
+def _list_insert_top(host, list_slot, value_slot, timeout=3.0):
+    """把元素插到 List 顶部，必要时先扩容。
+
+    ``host.list_insert`` 只在底层数组有空余容量时成功；直接 append 再
+    insert 常常因为容量刚好用尽而静默失败，元素就留在了末尾。这里先按需
+    append（append 会分配更大的托管数组）撑出容量，再插到 0，最后把
+    count 截断回“原数量 + 1”，去掉扩容时追加的重复元素。
+    """
+    original = host.read(list_slot, [], kind='count', default=0,
+                         timeout=timeout) or 0
+    items = _ptr_at(host, list_slot, 0x10, timeout)
+    if not items:
+        return 'no items array'
+    ok = ('\u5df2\u6267\u884c', '\u6210\u529f')
+    for _ in range(8):
+        count = host.read(list_slot, [], kind='count', default=0,
+                          timeout=timeout) or 0
+        host.put_slot(18, items)
+        capacity = _i32_at(host, 18, 0x18, timeout)
+        if capacity >= count + 1:
+            break
+        appended = host.list_append(list_slot, value_slot, timeout=timeout)
+        if appended not in ok:
+            return appended
+        items = _ptr_at(host, list_slot, 0x10, timeout)
+    inserted = host.list_insert(list_slot, 0, value_slot, timeout=timeout)
+    if inserted not in ok:
+        return inserted
+    host.write_int(list_slot, 0x18, original + 1, timeout=timeout)
+    return '\u5df2\u6267\u884c'
+
+
 def _clone_list_on(host, src_slot, out_slot, clone_items=True, timeout=3.0):
     """克隆一个 List<T>：复制 List 对象、底层数组，可选逐个克隆元素。"""
     result = host.call('System.Object::MemberwiseClone', slot=src_slot,
@@ -754,17 +786,11 @@ def _chapter_add_node_top_on(host, source_ui, source_sub_id, source_node_id,
     host.write_int(5, 0x50, 0, timeout=timeout)
     host.write_int(5, 0x51, 0, timeout=timeout)
     host.write_int(5, 0x78, 0, timeout=timeout)
-    node_before = host.read(24, [], kind='count', default=0,
-                            timeout=timeout) or 0
-    appended = host.list_append(24, 5, timeout=timeout)
-    if appended not in ('\u5df2\u6267\u884c', '\u6210\u529f'):
-        return {'ok': False, 'reason': appended or 'append StageNodeInfo failed'}
-    # The UI is ordered by the node list, not by the UI wrapper list.  Insert
-    # the clone at index 0 and truncate the appended tail so the custom node
-    # shows at the top without duplicating or dropping original nodes.
-    inserted = host.list_insert(24, 0, 5, timeout=timeout)
-    if inserted in ('\u5df2\u6267\u884c', '\u6210\u529f'):
-        host.write_int(24, 0x18, node_before + 1, timeout=timeout)
+    # The UI is ordered by the node list, so the clone must land at index 0
+    # (capacity-safe insert), not at the tail.
+    inserted = _list_insert_top(host, 24, 5, timeout=timeout)
+    if inserted not in ('\u5df2\u6267\u884c', '\u6210\u529f'):
+        return {'ok': False, 'reason': inserted or 'insert StageNodeInfo failed'}
 
     result = host.call('System.Object::MemberwiseClone', slot=source_ui,
                        ret='ref', out_slot=17, via='invoke', timeout=timeout)
@@ -797,14 +823,9 @@ def _chapter_add_node_top_on(host, source_ui, source_sub_id, source_node_id,
     host.write_int(17, 0x20, 1, timeout=timeout)
     host.write_int(17, 0x48, 3, timeout=timeout)
 
-    ui_before = host.read(1, [], kind='count', default=0,
-                          timeout=timeout) or 0
-    appended = host.list_append(1, 17, timeout=timeout)
-    if appended not in ('\u5df2\u6267\u884c', '\u6210\u529f'):
-        return {'ok': False, 'reason': appended or 'append UI failed'}
-    inserted = host.list_insert(1, 0, 17, timeout=timeout)
-    if inserted in ('\u5df2\u6267\u884c', '\u6210\u529f'):
-        host.write_int(1, 0x18, ui_before + 1, timeout=timeout)
+    inserted = _list_insert_top(host, 1, 17, timeout=timeout)
+    if inserted not in ('\u5df2\u6267\u884c', '\u6210\u529f'):
+        return {'ok': False, 'reason': inserted or 'insert UI failed'}
     return {'ok': True, 'source_node_id': int(source_node_id),
             'node_id': int(new_node_id), 'stage_id': int(stage_id),
             'ui_index': 0, 'node_index': 0,

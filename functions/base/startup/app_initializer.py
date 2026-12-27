@@ -31,7 +31,7 @@ def _game_path_from_argv():
     """从命令行里找游戏目录。
 
     Steam 启动项里的 `%command%` 会展开成游戏 exe 的完整路径，所以从 Steam 点
-    启动时 argv 里天然带着它——比让用户事先配好路径可靠得多。
+    启动时 argv 里天然带着，比让用户事先配好路径可靠得多。
     """
     from functions.base.steam.steam_locator import GAME_EXE, resolve_game_dir
 
@@ -437,8 +437,8 @@ def launch_app():
     except Exception as exc:  # noqa: BLE001 - 找回失败不影响正常启动
         print(f"[User] Steam 身份找回失败(忽略): {type(exc).__name__}: {exc}")
 
-    # Steam 启动项核对放在这里：update 窗口 / mod loader 进度窗口 / --launcher-mode
-    # 都已经 return 了，剩下的是「用户真的打开了启动器」这条路径。
+    # Steam 启动项核对放在这里：update 窗口 / mod loader 进度窗口
+    # 都已经 return 了，剩下的是用户真的打开了启动器这条路径。
     _start_steam_binding_reconcile()
 
     if detect_ui_mode():
