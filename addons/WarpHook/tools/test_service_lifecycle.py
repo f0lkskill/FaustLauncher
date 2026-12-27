@@ -74,6 +74,7 @@ class ServiceLifecycleTests(unittest.TestCase):
         service._host = host
         service._closed = False
         service.log = lambda message: state['logs'].append(message)
+        service.debug = lambda message: state['logs'].append(message)
         state['registry'][service.addon_name] = service
         return service
 

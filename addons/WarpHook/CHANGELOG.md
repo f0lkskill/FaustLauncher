@@ -1,3 +1,10 @@
+## 1.0.30 - 修复退出卸载共享内存生命周期与后台 worker 等待（2026-12-27）
+
+- 修复退出或重载插件时访问已解除映射的共享内存可能触发进程级访问冲突的问题：`SharedMap` 记录映射是否仍有效，关闭后访问 `cfg` 抛出可捕获的 `RuntimeError`；`ensure_exports` 跳过已关闭的映射，`Runtime.get_block` 在映射失效后惰性重开，`Runtime.close` 标记关闭并丢弃视图，`Service.stop` 同时关闭非共享宿主映射。
+- `Service.stop` 唤醒 `waiting_game` 分支中等待游戏启动通知的 worker，消除卸载时最多 2 秒的 `join` 等待。
+- 插件卸载改为按载入顺序逆序执行，依赖插件先收尾，WarpHook 最后关闭共享内存；卸载全部插件后输出一次总耗时日志。
+- 协议/ABI 不变；版本 1.0.30，DLL 文件为 `WarpHost_1.0.30.dll`。
+
 ## 1.0.29 - 修复混淆导出下嵌套类短名解析失效（2026-12-24）
 
 - 游戏 1.122.0 将 il2cpp 导出名混淆后，`warp_il2cpp.c` 里嵌套类短名扫描仍用标准名 `GetProcAddress` 取 `il2cpp_image_get_class_count` / `il2cpp_image_get_class`，导致这两个函数指针为空、`SinManager.AutoTargetManager` 等嵌套类解析失败。
