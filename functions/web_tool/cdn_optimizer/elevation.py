@@ -1,13 +1,14 @@
 """Windows UAC 自动提权：用管理员进程执行 hosts 写入或还原。
 
 普通权限窗口不申请常驻管理员权限，只在点击 hosts 写入/还原时通过
-``ShellExecuteW(..., "runas", ...)`` 拉起一次性提权子进程；请求与结果通过
+``ShellExecuteExW(..., "runas", ...)`` 拉起一次性提权子进程；请求与结果通过
 临时目录中的 JSON 文件交换，调用结束后立即清理临时目录。
 """
 
 from __future__ import annotations
 
 import ctypes
+import ctypes.wintypes as wt
 import json
 import os
 import shutil
@@ -22,7 +23,33 @@ from .hosts import HostsManager
 
 ELEVATED_FLAG = "--cdn-optimizer-elevated-hosts"
 DEV_SCRIPT_FLAG = "--cdn-elevated-hosts"
-RESULT_TIMEOUT = 30.0
+RESULT_TIMEOUT = 120.0
+
+_SEE_MASK_NOCLOSEPROCESS = 0x00000040
+_COINIT_APARTMENTTHREADED = 0x2
+_WAIT_OBJECT_0 = 0x00000000
+
+
+class _SHELLEXECUTEINFOW(ctypes.Structure):
+    """SHELLEXECUTEINFOW 结构，用于拿到提权子进程句柄避免盲等。"""
+
+    _fields_ = [
+        ("cbSize", wt.DWORD),
+        ("fMask", wt.ULONG),
+        ("hwnd", wt.HWND),
+        ("lpVerb", ctypes.c_wchar_p),
+        ("lpFile", ctypes.c_wchar_p),
+        ("lpParameters", ctypes.c_wchar_p),
+        ("lpDirectory", ctypes.c_wchar_p),
+        ("nShow", ctypes.c_int),
+        ("hInstApp", ctypes.c_void_p),
+        ("lpIDList", ctypes.c_void_p),
+        ("lpClass", ctypes.c_wchar_p),
+        ("hkeyClass", ctypes.c_void_p),
+        ("dwHotKey", wt.DWORD),
+        ("hIconOrMonitor", ctypes.c_void_p),
+        ("hProcess", ctypes.c_void_p),
+    ]
 
 
 def _write_result(result_path: Path, result: dict[str, Any]) -> None:
@@ -34,6 +61,18 @@ def _write_result(result_path: Path, result: dict[str, Any]) -> None:
         encoding="utf-8",
     )
     os.replace(str(temp_path), str(result_path))
+
+
+def _read_result(result_path: Path) -> Optional[dict[str, Any]]:
+    """读取结果 JSON；文件尚未出现或仍在写入时返回 None。"""
+
+    if not result_path.is_file():
+        return None
+    try:
+        data = json.loads(result_path.read_text(encoding="utf-8"))
+    except (OSError, json.JSONDecodeError):
+        return None
+    return data if isinstance(data, dict) else None
 
 
 def run_elevated_hosts_operation(
@@ -97,6 +136,49 @@ def _elevated_command(
     ]
 
 
+def _exchange_root() -> Path:
+    """选择提权父子进程都可访问的交换目录。"""
+
+    public_dir = os.environ.get("PUBLIC") or r"C:\Users\Public"
+    if os.path.isdir(public_dir):
+        try:
+            return Path(tempfile.mkdtemp(prefix="faust-cdn-elev-", dir=public_dir))
+        except OSError:
+            pass
+    return Path(tempfile.mkdtemp(prefix="faust-cdn-elev-"))
+
+
+def _wait_result(result_path: Path, process_handle: int | None) -> dict[str, Any]:
+    """等待提权子进程写回结果；子进程提前退出时立即报错而不是空等。"""
+
+    kernel32 = ctypes.WinDLL("kernel32", use_last_error=True)
+    kernel32.WaitForSingleObject.argtypes = [ctypes.c_void_p, wt.DWORD]
+    kernel32.WaitForSingleObject.restype = wt.DWORD
+
+    deadline = time.monotonic() + RESULT_TIMEOUT
+    while time.monotonic() < deadline:
+        data = _read_result(result_path)
+        if data is not None:
+            data["elevated"] = True
+            return data
+
+        if process_handle:
+            wait_code = kernel32.WaitForSingleObject(process_handle, 100)
+            if wait_code == _WAIT_OBJECT_0:
+                data = _read_result(result_path)
+                if data is not None:
+                    data["elevated"] = True
+                    return data
+                return {
+                    "ok": False,
+                    "error": "管理员 hosts 操作进程已退出，未返回结果",
+                }
+        else:
+            time.sleep(0.1)
+
+    return {"ok": False, "error": "等待管理员 hosts 操作结果超时"}
+
+
 def run_hosts_operation_elevated(
     operation: str,
     *,
@@ -109,9 +191,11 @@ def run_hosts_operation_elevated(
     if os.name != "nt":
         return {"ok": False, "error": "自动提权仅支持 Windows"}
 
-    temp_dir = Path(tempfile.mkdtemp(prefix="faust-cdn-elev-"))
+    temp_dir = _exchange_root()
     request_path = temp_dir / "request.json"
     result_path = temp_dir / "result.json"
+    process_handle: int | None = None
+    com_initialized = False
 
     try:
         request = {
@@ -129,50 +213,55 @@ def run_hosts_operation_elevated(
         params = subprocess.list2cmdline(arguments)
 
         try:
-            shell32 = ctypes.windll.shell32
-            shell32.ShellExecuteW.argtypes = [
-                ctypes.c_void_p,
-                ctypes.c_wchar_p,
-                ctypes.c_wchar_p,
-                ctypes.c_wchar_p,
-                ctypes.c_wchar_p,
-                ctypes.c_int,
-            ]
-            shell32.ShellExecuteW.restype = ctypes.c_void_p
-            code = shell32.ShellExecuteW(
-                None,
-                "runas",
-                executable,
-                params,
-                str(temp_dir),
-                0,
-            )
-            code_value = int(code or 0)
+            ole32 = ctypes.WinDLL("ole32")
+            ole32.CoInitializeEx.argtypes = [ctypes.c_void_p, wt.DWORD]
+            ole32.CoInitializeEx.restype = ctypes.c_long
+            co_result = ole32.CoInitializeEx(None, _COINIT_APARTMENTTHREADED)
+            com_initialized = co_result in (0, 1)
+
+            shell32 = ctypes.WinDLL("shell32", use_last_error=True)
+            shell32.ShellExecuteExW.argtypes = [ctypes.POINTER(_SHELLEXECUTEINFOW)]
+            shell32.ShellExecuteExW.restype = wt.BOOL
+
+            info = _SHELLEXECUTEINFOW()
+            info.cbSize = ctypes.sizeof(info)
+            info.fMask = _SEE_MASK_NOCLOSEPROCESS
+            info.hwnd = None
+            info.lpVerb = "runas"
+            info.lpFile = executable
+            info.lpParameters = params
+            info.lpDirectory = str(temp_dir)
+            info.nShow = 0
+            ok = shell32.ShellExecuteExW(ctypes.byref(info))
+            if not ok:
+                error_code = ctypes.get_last_error()
+                if error_code in (5, 1223):
+                    return {"ok": False, "error": "管理员授权已取消或拒绝"}
+                try:
+                    detail = ctypes.FormatError(error_code).strip()
+                except (ValueError, OSError):
+                    detail = str(error_code)
+                return {
+                    "ok": False,
+                    "error": f"发起管理员提权失败: {detail} (code={error_code})",
+                }
+            process_handle = int(info.hProcess) if info.hProcess else None
         except OSError as exc:
             return {
                 "ok": False,
                 "error": f"发起管理员提权失败: {type(exc).__name__}: {exc}",
             }
 
-        if code_value <= 32:
-            return {
-                "ok": False,
-                "error": f"管理员提权失败或已取消 (code={code_value})",
-            }
-
-        deadline = time.monotonic() + RESULT_TIMEOUT
-        while time.monotonic() < deadline:
-            if result_path.is_file():
-                try:
-                    data = json.loads(result_path.read_text(encoding="utf-8"))
-                except (OSError, json.JSONDecodeError):
-                    time.sleep(0.1)
-                    continue
-                if isinstance(data, dict):
-                    data["elevated"] = True
-                    return data
-            time.sleep(0.1)
-
-        return {"ok": False, "error": "等待管理员 hosts 操作结果超时"}
+        return _wait_result(result_path, process_handle)
     finally:
+        if process_handle:
+            try:
+                ctypes.WinDLL("kernel32").CloseHandle(ctypes.c_void_p(process_handle))
+            except OSError:
+                pass
+        if com_initialized:
+            try:
+                ctypes.WinDLL("ole32").CoUninitialize()
+            except OSError:
+                pass
         shutil.rmtree(temp_dir, ignore_errors=True)
