@@ -15,6 +15,17 @@ import sys
 import threading
 from typing import Any
 
+# 作为独立脚本由 pythonw 启动时 sys.path[0] 是本文件目录，需要先补上仓库根，
+# 否则下面的 functions.* 导入在隐藏控制台的子进程里会直接失败（表现为点击无反应）。
+if getattr(sys, "frozen", False):
+    _PROJECT_ROOT = os.path.dirname(os.path.abspath(sys.executable))
+else:
+    _PROJECT_ROOT = os.path.abspath(
+        os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", "..")
+    )
+if _PROJECT_ROOT not in sys.path:
+    sys.path.insert(0, _PROJECT_ROOT)
+
 from functions.base.common.path_utils import get_app_root, get_web_root
 from functions.base.ui.skin_theme import window_background
 from functions.base.ui.window_chrome import (
@@ -294,4 +305,8 @@ def open_cdn_optimizer_window(root: str | None = None) -> bool | None:
 
 
 if __name__ == "__main__":
+    if "--check" in sys.argv:
+        # 供回归测试验证独立脚本能正确补全 sys.path 并完成模块导入。
+        print("cdn_optimizer_window ready")
+        raise SystemExit(0)
     run_cdn_optimizer_window(debug="--debug" in sys.argv)

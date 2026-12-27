@@ -2,6 +2,7 @@
 
 import asyncio
 import ssl
+import subprocess
 import sys
 import tempfile
 import threading
@@ -559,6 +560,21 @@ def check_window_frontend_and_api():
 
 def check_window_process_launch():
     from functions.pages.tools import cdn_optimizer_window as win
+
+    # 独立脚本由 pythonw 启动时不在仓库根目录，必须自行补全 sys.path；
+    # 用临时 cwd 直接执行脚本，覆盖「点击后子进程导入失败导致无反应」的回归。
+    script_path = Path(win.__file__).resolve()
+    with tempfile.TemporaryDirectory() as temp_dir:
+        observed = subprocess.run(
+            [sys.executable, "-X", "utf8", str(script_path), "--check"],
+            cwd=temp_dir,
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            timeout=30,
+        )
+    assert observed.returncode == 0, observed.stderr
+    assert "cdn_optimizer_window ready" in observed.stdout
 
     fake_proc = object()
     with patch.object(win.subprocess, "Popen", return_value=fake_proc) as popen:
