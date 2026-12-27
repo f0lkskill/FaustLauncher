@@ -65,8 +65,10 @@ DEFAULT_CACHE_NAME_PATTERNS = (
 #: 清理时保留；未登记的路径视为废弃并删除。
 REAL_CACHE_PATHS = (
     "achievement",
+    "addon_host.lock",
     "artifacts",
     "icons",
+    "il2cpp_exports",
     "lanzou_cooldown.json",
     "lanzou_links.json",
     "new_version",
@@ -80,10 +82,8 @@ REAL_CACHE_PATHS = (
 #: 需要保留研究价值、清理前备份到 ``.local/cache`` 的废弃缓存条目。
 RESEARCH_CACHE_ENTRIES = (
     "114514",
-    "addon_host.lock",
     "cheat_offsets.json",
     "hook",
-    "il2cpp_exports",
 )
 
 #: 真实缓存业务模块登记表：``(模块名, 指定函数名, 缓存目录)``。
@@ -534,8 +534,7 @@ class CacheManager:
 
         默认按 :data:`CACHE_BUSINESS_SPECS` 导入并注册真实缓存函数/类方法，
         再按 :data:`REAL_CACHE_PATHS` 登记真实缓存目录。已废弃的 ``hook``、
-        ``cheat_offsets.json``、``addon_host.lock``、``il2cpp_exports`` 等
-        不注册，清理时会被删除。
+        ``cheat_offsets.json`` 等不注册，清理时会被删除。
 
         Returns:
             注册成功的业务名列表。
