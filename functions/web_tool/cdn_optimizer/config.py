@@ -16,9 +16,10 @@ _PROJECT_ROOT = (
     else Path(__file__).resolve().parents[3]
 )
 
-#: cfst 工具目录候选：优先随 Python 包放置的目录，再回退到资源目录。
+#: cfst 工具目录候选：优先独立资源目录，再回退到包内目录与旧版目录。
 _WEB_TOOL_DIR = Path(__file__).resolve().parents[1]
 _CFST_DIR_CANDIDATES = (
+    _PROJECT_ROOT / "resources" / "cfst",
     _WEB_TOOL_DIR / "cfst",
     _PROJECT_ROOT / "resources" / "llc_babel" / "CFST",
 )

@@ -417,7 +417,7 @@ def run_worker(package_dir, debug: bool = False) -> int:
 
     api.attach(window)
     apply_window_chrome(window, title="打包 - " + name, kind="yisang",
-                        show_when_ready=True, fallback_ms=1500,
+                        show_when_ready=True,
                         resizable=False)
     try:
         webview.start(debug=debug, icon=window_icon_path("yisang"))

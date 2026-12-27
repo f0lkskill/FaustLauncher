@@ -226,6 +226,8 @@ class ModLoaderApi(WindowChromeBridge):
         self._last_change = time.time()
         self._last_raw = None
         self._hidden = bool(start_hidden)
+        self._page_ready = threading.Event()
+        self._page_ready.set()
         self._finished = False
         self._watch_started = False
         self._lock = threading.Lock()
@@ -238,6 +240,21 @@ class ModLoaderApi(WindowChromeBridge):
         self._log_key = None
         self._log_items = []
         self._log_read_at = 0.0
+
+    def hold_until_ready(self):
+        """在页面加载并注入主题前不允许显示窗口。"""
+        self._page_ready.clear()
+        return True
+
+    def mark_page_ready(self):
+        """页面加载且主题注入完成：补一次窗口状态同步。"""
+        self._page_ready.set()
+        try:
+            _state, raw, _threads, kind, _no, _text, alive = self._read_runtime()
+            self._sync_window(raw, kind, alive)
+        except Exception as e:
+            print(f"[Mod加载器] 页面就绪同步窗口失败: {e}")
+        return True
 
     def attach(self, window):
         """绑定窗口并启动窗口状态看护线程。"""
@@ -343,8 +360,11 @@ class ModLoaderApi(WindowChromeBridge):
             elif kind in ("stage", "restore", "error") and self._hidden:
                 # 有真实进度才把窗口显示出来。以隐藏状态启动的窗口在
                 # 「清单未变化 → 跳过加载 → LAUNCH」这条快速路径上一直不显示。
-                self._hidden = False
-                action = "show"
+                # 页面加载与主题注入完成前先保持隐藏，等 mark_page_ready 再显示，
+                # 避免先露出默认 CSS 再切主题。
+                if self._page_ready.is_set():
+                    self._hidden = False
+                    action = "show"
             elif (self._pid <= 0 and kind in ("", "launch", "unknown")
                   and time.time() - self._last_change > NO_PID_IDLE_TIMEOUT):
                 action = "finish"
@@ -468,6 +488,7 @@ def run_mod_loader_web(loader_pid=0, debug=False):
     # 先隐藏创建：frontend 只在出现真实加载进度时由 ModLoaderApi 显示，
     # 避免「清单未变化 → 直接启动游戏」时窗口闪一下就消失。
     api = ModLoaderApi(loader_pid, start_hidden=True)
+    api.hold_until_ready()
     win_w, win_h = child_window_size(440, 540)
     min_w, min_h = child_window_size(440, 480)
     try:
@@ -492,8 +513,8 @@ def run_mod_loader_web(loader_pid=0, debug=False):
 
     api.attach(window)
     apply_window_chrome(window, title="Mod 加载器", kind="yisang",
-                        show_when_ready=False, fallback_ms=1500,
-                        resizable=False)
+                        show_when_ready=False,
+                        resizable=False, on_ready=api.mark_page_ready)
     try:
         webview.start(debug=debug, icon=window_icon_path("yisang"))
     except Exception as e:

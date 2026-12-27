@@ -13,6 +13,7 @@ import json
 import os
 import sys
 import threading
+import time
 
 from functions.base.ui.skin_theme import SkinBridge, full_theme_css
 
@@ -554,9 +555,9 @@ def theme_revision() -> str:
 
 def apply_window_chrome(window, *, title: str = "", kind: str = "launcher",
                         icon: str = "", icon_path: str = "",
-                        show_when_ready: bool = False, fallback_ms: int = 1500,
+                        show_when_ready: bool = False, fallback_ms: int = 8000,
                         poll_ms: int = 1200, on_skin_change: str = "",
-                        resizable: bool = True) -> bool:
+                        resizable: bool = True, on_ready=None) -> bool:
     """页面加载完成后注入主题/CSS/JS，启用自绘标题栏；可延迟显示窗口。"""
     if icon_path and not icon:
         icon = icon_data_uri(icon_path)
@@ -568,8 +569,15 @@ def apply_window_chrome(window, *, title: str = "", kind: str = "launcher",
         except Exception:
             title = ""
 
+    applied = {"done": False}
+    apply_lock = threading.Lock()
+
     def _apply():
         """注入主题与标题栏资源，并在需要时安全显示窗口。"""
+        with apply_lock:
+            if applied["done"]:
+                return
+            applied["done"] = True
         theme = ""
         try:
             theme = full_theme_css()
@@ -584,11 +592,21 @@ def apply_window_chrome(window, *, title: str = "", kind: str = "launcher",
             _inject_js(CHROME_STYLE_ID, chrome_css()),
             "window.__FL_CHROME__=%s;" % json.dumps(cfg, ensure_ascii=False),
             chrome_js(),
+            # 强制同步一次样式计算，避免显示第一帧仍是未套用主题的默认样式。
+            "try{void document.documentElement.offsetHeight;}catch(e){}",
         ])
         try:
             window.evaluate_js(js)
         except Exception as e:
             print(f"[Chrome] 注入失败: {e}")
+        # loaded 回调由 pywebview 在独立线程触发；留一点时间让 WebView2
+        # 完成主题样式重算与合成，再显示/淡入窗口，避免默认 CSS 闪现。
+        time.sleep(0.05)
+        if callable(on_ready):
+            try:
+                on_ready()
+            except Exception as e:
+                print(f"[Chrome] 就绪回调失败: {e}")
         if show_when_ready:
             _safe_show(window)
 
@@ -600,7 +618,10 @@ def apply_window_chrome(window, *, title: str = "", kind: str = "launcher",
         print(f"[Chrome] 无法监听 loaded 事件: {e}")
 
     if show_when_ready:
-        t = threading.Timer(max(0.2, fallback_ms / 1000.0), lambda: _safe_show(window))
+        # 兜底只用于 loaded 事件异常不触发的极端情况；不能早于页面加载，
+        # 否则会先露出未注入主题的默认样式。
+        t = threading.Timer(max(0.2, fallback_ms / 1000.0),
+                            lambda: _safe_show(window))
         t.daemon = True
         t.start()
     return ok

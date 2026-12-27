@@ -496,7 +496,7 @@ class BuildApi(WindowChromeBridge):
         self._step(6, "done")
         self._progress(62)
 
-        # ---- 7. 复制资源（仅 7-zip） ----
+        # ---- 7. 复制资源（7-zip、cfst） ----
         self._step(7, "running")
         self._status("复制资源文件…")
         try:
@@ -505,6 +505,11 @@ class BuildApi(WindowChromeBridge):
                 shutil.copytree("resources/7-zip",
                                 os.path.join(build_dir, "resources", "7-zip"),
                                 dirs_exist_ok=True)
+            cfst_exe = os.path.join("resources", "cfst", "cfst.exe")
+            if os.path.isfile(cfst_exe):
+                cfst_dir = os.path.join(build_dir, "resources", "cfst")
+                os.makedirs(cfst_dir, exist_ok=True)
+                shutil.copy2(cfst_exe, os.path.join(cfst_dir, "cfst.exe"))
         except Exception as exc:  # noqa: BLE001
             self._fail(7, f"复制 resources 失败：{exc}")
             self._building = False

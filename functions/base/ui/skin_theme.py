@@ -6,6 +6,7 @@ import json
 import os
 import re
 import threading
+import time
 
 SKIN_SETTING_KEY = "skin"
 IMAGE_EXTS = (".png", ".jpg", ".jpeg", ".webp", ".gif", ".bmp")
@@ -202,16 +203,34 @@ def _inject_js(css: str) -> str:
         "s.textContent=%s;})();" % (json.dumps(THEME_STYLE_ID), json.dumps(css))
     )
 
-def apply_theme_to_window(window, *, show_when_ready: bool = False, fallback_ms: int = 1500) -> bool:
+def apply_theme_to_window(window, *, show_when_ready: bool = False,
+                          fallback_ms: int = 8000, on_ready=None) -> bool:
     """应用主题to窗口。"""
+    applied = {"done": False}
+    apply_lock = threading.Lock()
+
     def _apply():
         """内部应用相关操作。"""
+        with apply_lock:
+            if applied["done"]:
+                return
+            applied["done"] = True
         css = full_theme_css()
         if css:
             try:
-                window.evaluate_js(_inject_js(css))
+                window.evaluate_js(
+                    _inject_js(css) +
+                    "try{void document.documentElement.offsetHeight;}catch(e){}"
+                )
             except Exception as e:
                 print(f"[Theme] 注入失败: {e}")
+        # 等样式重算/合成完成再显示，避免首帧还是默认 CSS。
+        time.sleep(0.05)
+        if callable(on_ready):
+            try:
+                on_ready()
+            except Exception as e:
+                print(f"[Theme] 就绪回调失败: {e}")
         if show_when_ready:
             _safe_show(window)
 
@@ -222,7 +241,8 @@ def apply_theme_to_window(window, *, show_when_ready: bool = False, fallback_ms:
     except Exception as e:
         print(f"[Theme] 无法监听 loaded 事件: {e}")
     if show_when_ready:
-        t = threading.Timer(max(0.2, fallback_ms / 1000.0), lambda: _safe_show(window))
+        t = threading.Timer(max(0.2, fallback_ms / 1000.0),
+                            lambda: _safe_show(window))
         t.daemon = True
         t.start()
     return ok

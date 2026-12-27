@@ -6,6 +6,7 @@
 from __future__ import annotations
 
 import json
+import shutil
 from pathlib import Path
 from tempfile import TemporaryDirectory
 
@@ -37,6 +38,18 @@ def _safe_resource(name):
         and name == name.rstrip(". ")
         and not any(c in name for c in "\0:/\\")
     )
+
+
+def _remove_resource_tree(path):
+    """删除已废弃的资源目录或文件；拒绝删除链接，失败时抛出 OSError。"""
+    if not path.exists():
+        return
+    if path.is_symlink() or getattr(path, "is_junction", lambda: False)():
+        raise OSError(f"资源路径是链接，拒绝删除: {path}")
+    if path.is_dir():
+        shutil.rmtree(path)
+    else:
+        path.unlink()
 
 
 def update_resource(dow_root, download_files, res, auto_close=True):
@@ -73,6 +86,27 @@ def check_resource_update(dow_root):
         local = try_read_json(manifest, {})
         if not isinstance(local, dict):
             local = {}
+
+        # 以云端清单为准：云端已不存在的条目，删除本地映射目录并移除
+        # resource_info.json 中的对应条目（仅处理本地清单登记过的目录）。
+        cloud_names = set(data.keys())
+        cleaned = False
+        for name in list(local.keys()):
+            if name in cloud_names:
+                continue
+            folder = None
+            if _safe_resource(name):
+                folder = manifest.parent / name
+                try:
+                    _remove_resource_tree(folder)
+                except OSError as exc:
+                    print(f"[Resource] 删除已废弃资源目录失败，保留条目 {name}: {exc}")
+                    continue
+            local.pop(name, None)
+            cleaned = True
+            print(f"[Resource] 已清理云端不存在的资源条目: {name}")
+        if cleaned:
+            write_json(manifest, local, fsync=True)
 
         for name, info in data.items():
             if not dow_root.is_downloading:

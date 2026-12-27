@@ -353,7 +353,6 @@ def run_cdn_optimizer_window(debug: bool = False) -> bool:
             window,
             title="零协会 CDN 优选",
             show_when_ready=True,
-            fallback_ms=1500,
             resizable=True,
         )
         webview.start(debug=debug, icon=window_icon_path())

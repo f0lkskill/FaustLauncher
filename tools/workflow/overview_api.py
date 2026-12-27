@@ -294,7 +294,7 @@ def run_overview(debug: bool = False) -> int:
         window = webview.create_window(**kwargs) # type: ignore
         api.attach(window)
         apply_window_chrome(window, title="YisangMirrorFlow", kind="yisang",
-                            show_when_ready=True, fallback_ms=1500,
+                            show_when_ready=True,
                             resizable=True)
         webview.start(debug=debug, icon=window_icon_path("yisang"))
         return 0
