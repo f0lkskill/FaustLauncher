@@ -424,22 +424,15 @@ class FaustLauncherUI:
         version_label.pack(side='right', padx=12)
 
 def check_single_instance():
-    """检查singleinstance。"""
+    """已有可响应的主窗口时激活它并返回 True；窗口挂起或不存在返回 False。"""
     try:
         from functions.pages.app.app_web import (
-            activate_existing_window, _find_main_hwnd,
+            activate_existing_window, _find_main_hwnd, _request_show_existing,
         )
         hwnd = _find_main_hwnd()
-        if not hwnd:
-            hwnd = ctypes.windll.user32.FindWindowA(
-                None, "Faust Launcher".encode('utf-8'))
         if hwnd:
-            activate_existing_window(hwnd)
-            return True
+            _request_show_existing()
+            return bool(activate_existing_window(hwnd))
         return False
     except Exception:
-        pass
-    user32 = ctypes.windll.user32
-    hwnd = user32.FindWindowA(None, "Faust Launcher".encode('utf-8'))
-
-    return bool(hwnd)
+        return False

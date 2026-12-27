@@ -152,13 +152,44 @@ def _find_main_hwnd():
     except Exception:
         return 0
 
+def _window_is_responsive(hwnd, timeout_ms=1000):
+    """判断窗口消息循环是否仍能响应；已挂起/超时返回 False。"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        try:
+            user32.IsHungAppWindow.argtypes = [wintypes.HWND]
+            user32.IsHungAppWindow.restype = wintypes.BOOL
+            if bool(user32.IsHungAppWindow(hwnd)):
+                return False
+        except Exception:
+            pass
+        try:
+            result = ctypes.c_size_t()
+            user32.SendMessageTimeoutW.argtypes = [
+                wintypes.HWND, wintypes.UINT, wintypes.WPARAM, wintypes.LPARAM,
+                wintypes.UINT, wintypes.UINT, ctypes.POINTER(ctypes.c_size_t)]
+            user32.SendMessageTimeoutW.restype = ctypes.c_ssize_t
+            ok = user32.SendMessageTimeoutW(
+                hwnd, 0, 0, 0, 0x0002 | 0x0001, int(timeout_ms),
+                ctypes.byref(result))
+            return bool(ok)
+        except Exception:
+            return True
+    except Exception:
+        return True
+
+
 def activate_existing_window(hwnd):
-    """activateexisting窗口相关处理。"""
+    """尝试显示/聚焦已有主窗口；窗口已挂起或激活失败时返回 False。"""
     if not hwnd:
         return False
     try:
         import ctypes
         user32 = ctypes.windll.user32
+        if not _window_is_responsive(hwnd):
+            return False
         SW_SHOWNORMAL, SW_RESTORE = 1, 9
         HWND_TOPMOST, HWND_NOTOPMOST = -1, -2
         SWP_NOMOVE, SWP_NOSIZE, SWP_SHOWWINDOW = 0x0002, 0x0001, 0x0040
@@ -194,12 +225,11 @@ def activate_existing_window(hwnd):
         return False
 
 def check_single_instance():
-    """检查singleinstance。已有进程时请求它恢复托盘/窗口，然后本进程退出。"""
+    """已有可响应的主窗口时请求它恢复托盘/窗口并退出本进程；挂起窗口返回 False。"""
     hwnd = _find_main_hwnd()
     if hwnd:
         _request_show_existing()
-        activate_existing_window(hwnd)
-        return True
+        return bool(activate_existing_window(hwnd))
     return False
 
 def _win32_hwnd(window):

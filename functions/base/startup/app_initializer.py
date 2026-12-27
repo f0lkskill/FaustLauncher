@@ -18,7 +18,7 @@ from functions.pages.tools.cdn_optimizer_window import (
     run_cdn_optimizer_window,
 )
 from functions.pages.app.app_core import FaustLauncherCore
-from functions.pages.app.app_ui import FaustLauncherUI, check_single_instance
+from functions.pages.app.app_ui import FaustLauncherUI
 from functions.pages.notice.loading_info import create_simple_splash
 from functions.base.config.settings_manager import get_settings_manager
 from functions.base.ui.sound_utils import play_sound
@@ -307,9 +307,10 @@ def _start_steam_binding_reconcile():
 
 
 def _kill_other_faust_instances() -> list[int]:
-    """初始化时单向查询并结束其它 FaustLauncher 实例，确保最后只剩当前进程。
+    """兜底清理无法唤回/已挂起的其它 FaustLauncher 实例。
 
-    只查一次；不通知旧实例、不等待其配合。打包版按镜像名匹配
+    正常多开时先由 :func:`_handle_existing_launcher_instance` 聚焦已有窗口；
+    只有旧界面无响应或无法激活时才调用这里强杀。打包版按镜像名匹配
     ``FaustLauncher.exe``，开发版按项目根目录 / 同一 Python 目录下的
     ``main.py`` 匹配，避免误杀其它项目的同名脚本进程。
     """
@@ -376,15 +377,31 @@ Get-CimInstance Win32_Process | Where-Object {
     return pids
 
 
+def _handle_existing_launcher_instance() -> bool:
+    """进入主界面前先尝试唤回已有启动器。
+
+    已有窗口能正常显示/聚焦时返回 True，由新进程退出；只有窗口已挂起/无法
+    激活时才把清理其它 FaustLauncher 实例作为兜底。
+    """
+    try:
+        from functions.pages.app.app_web import check_single_instance
+        if check_single_instance():
+            return True
+    except Exception as exc:  # noqa: BLE001
+        print(f"[Launcher] 唤回已有启动器失败(忽略): {type(exc).__name__}: {exc}")
+    _kill_other_faust_instances()
+    return False
+
+
 def detect_ui_mode() -> bool:
     """检测界面mode。"""
     from functions.base.config.settings_manager import get_settings_manager
     if "--tk-ui" in sys.argv:
         pass
     elif "--web-ui" in sys.argv or get_settings_manager().get_setting("ui_mode") != 0:
-        from functions.pages.app.app_web import run_web_ui, check_single_instance
-        if check_single_instance():
+        if _handle_existing_launcher_instance():
             os._exit(0)
+        from functions.pages.app.app_web import run_web_ui
         run_web_ui(debug="--debug" in sys.argv)
         return True
     return False
@@ -421,10 +438,6 @@ def launch_app():
         except OSError:
             pass
 
-    # 只在正常启动器初始化路径执行一次：先把旧实例清掉，再由下方单实例检查
-    # 接管（旧窗口若尚未完全退出也不会反过来把新实例挡掉）。
-    _kill_other_faust_instances()
-
     # 本地没有登录态文件时，先用 Steam 身份找回旧账号，避免复制启动器
     # 到别的机器后直接注册一个新空号。
     try:
@@ -449,7 +462,7 @@ def launch_app():
 def initialize_tk():
 
     """initializetk相关处理。"""
-    if check_single_instance():
+    if _handle_existing_launcher_instance():
         os._exit(0)
 
     from functions.base.logging_tools.log_manager import init_logger
