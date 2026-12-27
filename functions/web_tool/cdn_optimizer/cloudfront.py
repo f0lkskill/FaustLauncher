@@ -178,12 +178,25 @@ class CloudFrontOptimizer:
             f"[CloudFront] {domain} 候选 IP: {len(candidates)}",
             log,
         )
-        _call_callback(progress_callback, domain, 0, len(candidates))
+
+        def _qualification_progress(_domain: str, current: int, total: int) -> None:
+            """资格赛占单个端点的前 80%，转换为 0-100 的端点进度。"""
+            frac = (current / total) if total > 0 else 0.0
+            frac = min(1.0, max(0.0, frac))
+            _call_callback(progress_callback, domain, int(frac * 80), 100)
+
+        def _finals_progress(completed: int, total: int) -> None:
+            """决赛占单个端点的后 20%，保证进度条在决赛阶段继续推进。"""
+            frac = (completed / total) if total > 0 else 0.0
+            frac = min(1.0, max(0.0, frac))
+            _call_callback(progress_callback, domain, int(80 + frac * 20), 100)
+
+        _call_callback(progress_callback, domain, 0, 100)
         qualification = await self._run_qualification(
             domain=domain,
             probe_url=probe_url,
             candidates=candidates,
-            progress_callback=progress_callback,
+            progress_callback=_qualification_progress,
             log_callback=log,
             cancel_event=cancel_event,
         )
@@ -196,24 +209,31 @@ class CloudFrontOptimizer:
                 f"[CloudFront] {domain} 通过资格赛 IP: 0",
                 log,
             )
+            _call_callback(progress_callback, domain, 100, 100)
             return None
 
         qualification.sort(key=lambda item: item.latency_ms)
         finalists = qualification[: self.finalist_count]
         _emit_log(
-            f"[CloudFront] {domain} 有 {len(finalists)} 个 IP 进入决赛",
+            f"[CloudFront] {domain} 通过资格赛 IP: {len(qualification)}，进入决赛: {len(finalists)}",
             log,
         )
+        _call_callback(progress_callback, domain, 80, 100)
         best = await self._run_finals(
             name=name,
             domain=domain,
             probe_url=probe_url,
             finalists=finalists,
+            progress_callback=_finals_progress,
             log_callback=log,
             cancel_event=cancel_event,
         )
+        _call_callback(progress_callback, domain, 100, 100)
 
         if best is None:
+            if cancel_event is not None and cancel_event.is_set():
+                return None
+            _emit_log(f"[CloudFront] {domain} 通过决赛 IP: 0", log)
             return None
 
         _emit_log(
@@ -249,6 +269,7 @@ class CloudFrontOptimizer:
         successes: list[ProbeResult] = []
         completed = 0
         cancelled = False
+        log_step = max(1, len(candidates) // 4)
 
         try:
             for future in asyncio.as_completed(tasks):
@@ -262,6 +283,11 @@ class CloudFrontOptimizer:
                 if result.success:
                     successes.append(result)
 
+                if completed == len(candidates) or completed % log_step == 0:
+                    _emit_log(
+                        f"[CloudFront] {domain} 资格赛 {completed}/{len(candidates)} 可用={len(successes)}",
+                        log_callback,
+                    )
                 _call_callback(progress_callback, domain, completed, len(candidates))
 
                 if cancel_event is not None and cancel_event.is_set():
@@ -288,12 +314,15 @@ class CloudFrontOptimizer:
         domain: str,
         probe_url: str,
         finalists: list[ProbeResult],
+        progress_callback: Optional[Callable[[int, int], None]],
         log_callback: Optional[Callable[[str], None]],
         cancel_event: Optional[threading.Event],
     ) -> Optional[CloudFrontSelection]:
         """对入围 IP 多次探测，按中位延迟选出最优节点。"""
         required_success = min(2, self.final_attempts)
         final_results: list[CloudFrontSelection] = []
+        total_finalists = max(1, len(finalists))
+        completed = 0
 
         for candidate in finalists:
             if cancel_event is not None and cancel_event.is_set():
@@ -316,23 +345,35 @@ class CloudFrontOptimizer:
                 latencies.append(result.latency_ms)
                 success_count += 1
 
-            if success_count < required_success or not latencies:
-                continue
-
-            final_results.append(
-                CloudFrontSelection(
-                    domain=domain,
-                    ip=candidate.ip,
-                    median_latency_ms=statistics.median(latencies),
-                    worst_latency_ms=max(latencies),
-                    success_count=success_count,
-                    endpoint=name,
-                    attempts=self.final_attempts,
+            completed += 1
+            median_ms = statistics.median(latencies) if latencies else 0.0
+            if success_count >= required_success and latencies:
+                final_results.append(
+                    CloudFrontSelection(
+                        domain=domain,
+                        ip=candidate.ip,
+                        median_latency_ms=median_ms,
+                        worst_latency_ms=max(latencies),
+                        success_count=success_count,
+                        endpoint=name,
+                        attempts=self.final_attempts,
+                    )
                 )
-            )
+                _emit_log(
+                    f"[CloudFront] {domain} 决赛 {completed}/{total_finalists} "
+                    f"IP={candidate.ip} 中位延迟={median_ms:.1f}ms "
+                    f"成功={success_count}/{self.final_attempts}",
+                    log_callback,
+                )
+            else:
+                _emit_log(
+                    f"[CloudFront] {domain} 决赛 {completed}/{total_finalists} "
+                    f"IP={candidate.ip} 成功={success_count}/{self.final_attempts}",
+                    log_callback,
+                )
+            _call_callback(progress_callback, completed, total_finalists)
 
         if not final_results:
-            _emit_log(f"[CloudFront] {domain} 通过决赛 IP: 0", log_callback)
             return None
 
         final_results.sort(
@@ -349,6 +390,7 @@ class CloudFrontOptimizer:
         progress_callback: Optional[Callable[[str, int, int], None]] = None,
         cancel_event: Optional[threading.Event] = None,
         log_callback: Optional[Callable[[str], None]] = None,
+        result_callback: Optional[Callable[[str, CloudFrontSelection], None]] = None,
     ) -> dict[str, CloudFrontSelection]:
         """逐个优选全部 CloudFront 端点。"""
         log = log_callback or self.log_callback
@@ -376,5 +418,6 @@ class CloudFrontOptimizer:
 
             if result is not None:
                 results[name] = result
+                _call_callback(result_callback, name, result)
 
         return results

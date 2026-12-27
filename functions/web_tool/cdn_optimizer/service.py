@@ -96,6 +96,7 @@ async def run_optimization(
     ] = None,
     cancel_event: Optional[threading.Event] = None,
     cfst_dir: Optional[Path | str] = None,
+    partial_callback: Optional[Callable[[OptimizationOutcome], None]] = None,
 ) -> OptimizationOutcome:
     """执行一次完整或部分 CDN 优选，失败时保留已完成阶段的结果。"""
     run_cf, run_cfront, quick_mode = _normalize_mode(mode, quick)
@@ -136,6 +137,7 @@ async def run_optimization(
         if cancel.is_set():
             outcome.cf_result = cf_result
             outcome.cancelled = True
+            _call_callback(partial_callback, outcome)
             _emit_log("[CDN] Cloudflare 阶段已取消", log_callback)
             return outcome
 
@@ -153,6 +155,8 @@ async def run_optimization(
             )
         else:
             _emit_log("[Cloudflare] 可用节点: 0", log_callback)
+        # Cloudflare 阶段一完成就写入服务状态，CloudFront 探测期间前端仍能显示结果。
+        _call_callback(partial_callback, outcome)
 
     if run_cfront:
         if cancel.is_set():
@@ -173,15 +177,22 @@ async def run_optimization(
                 domain,
             )
 
+        def _on_cloudfront_result(name: str, item: Any) -> None:
+            """单个 CloudFront 端点完成后立即回写服务状态与前端。"""
+            outcome.cloudfront_results[name] = item
+            _call_callback(partial_callback, outcome)
+
         cloudfront_results = await optimizer.optimize_all(
             progress_callback=_cfront_progress,
             cancel_event=cancel,
             log_callback=log_callback,
+            result_callback=_on_cloudfront_result,
         )
         outcome.cloudfront_results = cloudfront_results
 
         if cancel.is_set():
             outcome.cancelled = True
+            _call_callback(partial_callback, outcome)
             _emit_log("[CDN] CloudFront 阶段已取消", log_callback)
             return outcome
 
@@ -340,7 +351,10 @@ class CdnOptimizerService:
                     message = "Cloudflare 测速准备"
             else:
                 if domain and total > 0:
-                    message = f"{domain} 探测 {current}/{total}"
+                    if total == 100:
+                        message = f"{domain} 探测 {current}%"
+                    else:
+                        message = f"{domain} 探测 {current}/{total}"
                 elif domain:
                     message = f"{domain} 探测准备"
                 else:
@@ -386,6 +400,15 @@ class CdnOptimizerService:
                 for name, item in outcome.cloudfront_results.items()
             }
 
+    def _on_partial_outcome(self, outcome: OptimizationOutcome) -> None:
+        """阶段或端点完成时立即更新状态并推送，避免前端长时间停留在旧结果。"""
+
+        self._store_outcome(outcome)
+        self._emit_event(
+            "cdn_optimizer_state",
+            self.snapshot(include_hosts=False),
+        )
+
     def _finish(
         self,
         status: str,
@@ -425,6 +448,7 @@ class CdnOptimizerService:
                     progress_callback=self._on_progress,
                     cancel_event=self._cancel_event,
                     cfst_dir=self._cfst_dir,
+                    partial_callback=self._on_partial_outcome,
                 )
             )
             self._store_outcome(outcome)
