@@ -178,6 +178,14 @@
     }, 200);
   }
 
+  function setElevationModal(open) {
+    var modal = $('elevation-modal');
+    if (!modal) return;
+    modal.setAttribute('aria-hidden', open ? 'false' : 'true');
+    if (open) requestAnimationFrame(function () { modal.classList.add('open'); });
+    else modal.classList.remove('open');
+  }
+
   // ============================================================
   // 日志渲染
   // ============================================================
@@ -821,8 +829,8 @@
     if (state.pendingHosts) return;
     state.pendingHosts = true;
     renderButtons();
-    var hosts = state.hosts || {};
-    if (hosts.is_admin === false) toast('请求管理员权限', 'warn');
+    var needElevation = (state.hosts || {}).is_admin === false;
+    if (needElevation) setElevationModal(true);
     try {
       var res = await callApi('apply_hosts');
       if (!res || res.ok === false) {
@@ -834,6 +842,7 @@
     } catch (e) {
       toast('写入 hosts 失败: ' + errText(e), 'error');
     } finally {
+      if (needElevation) setElevationModal(false);
       state.pendingHosts = false;
       renderButtons();
     }
@@ -843,8 +852,8 @@
     if (state.pendingHosts) return;
     state.pendingHosts = true;
     renderButtons();
-    var hosts = state.hosts || {};
-    if (hosts.is_admin === false) toast('请求管理员权限', 'warn');
+    var needElevation = (state.hosts || {}).is_admin === false;
+    if (needElevation) setElevationModal(true);
     try {
       var res = await callApi('restore_hosts');
       if (!res || res.ok === false) {
@@ -856,6 +865,7 @@
     } catch (e) {
       toast('还原 hosts 失败: ' + errText(e), 'error');
     } finally {
+      if (needElevation) setElevationModal(false);
       state.pendingHosts = false;
       renderButtons();
     }
