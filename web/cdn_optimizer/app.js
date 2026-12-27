@@ -311,6 +311,8 @@
         current: Number(payload.current) || 0,
         total: Number(payload.total) || 0,
         domain: payload.domain || '',
+        phase: payload.phase || '',
+        stage_progress: Number(payload.stage_progress),
         overall: Number(payload.overall)
       }
     });
@@ -370,7 +372,10 @@
     overall = Math.max(0, Math.min(100, overall));
 
     var stageKey = s.stage || 'idle';
+    var phase = p.phase || '';
     var stageText = STAGE_LABEL[stageKey] || stageKey || '空闲';
+    if (stageKey === 'cloudflare' && phase === 'latency') stageText = 'Cloudflare 延迟测速';
+    else if (stageKey === 'cloudflare' && phase === 'download') stageText = 'Cloudflare 下载测速';
     var title = '空闲';
     if (s.status === 'starting') title = '准备';
     else if (s.status === 'running') title = stageText;
@@ -434,7 +439,10 @@
           cls = 'active';
           label = '进行中';
           var p = s.progress || {};
-          if (Number(p.total) > 0) {
+          var stagePct = Number(p.stage_progress);
+          if (isFinite(stagePct)) {
+            label = Math.round(stagePct) + '%';
+          } else if (Number(p.total) > 0) {
             label = Math.round(Number(p.current) / Number(p.total) * 100) + '%';
           }
         } else if (isDone) {
@@ -620,7 +628,7 @@
 
     if (!result) {
       var text = '暂无结果';
-      if (isBusy() && s.stage === 'cloudflare') text = '测速中';
+      if (isBusy() && s.stage === 'cloudflare') text = s.message || '测速中';
       body.appendChild(makeEmpty(text));
       return;
     }
@@ -710,8 +718,15 @@
 
       if (!result) {
         var emptyText = '暂无结果';
-        if (isBusy() && s.stage === 'cloudfront') emptyText = '探测中';
-        else if (!isBusy() && s.status && s.status !== 'idle') emptyText = '无可用节点';
+        if (isBusy() && s.stage === 'cloudfront') {
+          if (s.progress && s.progress.domain === ep.domain) {
+            emptyText = s.message || '探测中';
+          } else {
+            emptyText = '等待探测';
+          }
+        } else if (!isBusy() && s.status && s.status !== 'idle') {
+          emptyText = '无可用节点';
+        }
         body.appendChild(makeEmpty(emptyText));
       } else {
         body.appendChild(makeIpRow(result.ip));
@@ -794,7 +809,14 @@
         stage: 'starting',
         message: '准备',
         error: '',
-        progress: { current: 0, total: 0, domain: '', overall: 0 },
+        progress: {
+          current: 0,
+          total: 0,
+          domain: '',
+          phase: '',
+          stage_progress: 0,
+          overall: 0
+        },
         cf_result: null,
         cloudfront_results: {},
         started_at: Date.now() / 1000,

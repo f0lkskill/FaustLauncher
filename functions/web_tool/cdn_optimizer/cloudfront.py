@@ -163,6 +163,8 @@ class CloudFrontOptimizer:
         """优选单个 CloudFront 域名，返回延迟最稳定的 IP。"""
         log = log_callback or self.log_callback
         _emit_log(f"[CloudFront] 端点 {name}: {domain}", log)
+        _call_callback(progress_callback, domain, 0, 100)
+        _emit_log(f"[CloudFront] {domain} 解析 DNS", log)
 
         candidates = await self.resolver.resolve(domain, log_callback=log)
 
@@ -191,7 +193,6 @@ class CloudFrontOptimizer:
             frac = min(1.0, max(0.0, frac))
             _call_callback(progress_callback, domain, int(80 + frac * 20), 100)
 
-        _call_callback(progress_callback, domain, 0, 100)
         qualification = await self._run_qualification(
             domain=domain,
             probe_url=probe_url,
