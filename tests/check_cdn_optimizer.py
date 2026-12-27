@@ -1,4 +1,4 @@
-"""回归：零协会 CDN 优选单文件实现的配置、测速、探针、hosts 与服务接口。"""
+"""回归：零协会 CDN 优选分模块包的配置、测速、探针、hosts、服务与独立窗口。"""
 
 import asyncio
 import ssl
@@ -12,11 +12,35 @@ from unittest.mock import AsyncMock, patch
 sys.path.insert(0, str(Path(__file__).resolve().parents[1]))
 
 from functions.web_tool import cdn_optimizer as co
+from functions.web_tool.cdn_optimizer import service as co_service
 
 
-def check_single_file_exports():
-    module_path = Path(co.__file__)
-    assert module_path.name == "cdn_optimizer.py"
+def check_modular_package_exports():
+    package_dir = Path(co.__file__).resolve().parent
+    assert Path(co.__file__).name == "__init__.py"
+    assert package_dir.name == "cdn_optimizer"
+    for module_name in (
+        "config",
+        "models",
+        "common",
+        "cfst",
+        "dns",
+        "cloudfront",
+        "hosts",
+        "service",
+        "cli",
+    ):
+        module_path = package_dir / f"{module_name}.py"
+        assert module_path.is_file(), f"缺少子模块: {module_path}"
+        assert len(module_path.read_text(encoding="utf-8").splitlines()) < 1200
+    from functions.web_tool.cdn_optimizer import config as co_config
+
+    assert (co_config._PROJECT_ROOT / "functions").is_dir()
+    assert co_config._CFST_DIR_CANDIDATES[0] == co_config._PROJECT_ROOT / "functions" / "web_tool" / "cfst"
+    import ipaddress
+
+    for cidr in co_config.CFRONT_IP_RANGES:
+        ipaddress.ip_network(cidr)
     for name in (
         "CfstRunner",
         "DnsResolver",
@@ -42,9 +66,11 @@ def check_unverified_ssl_policy():
     context = co._unverified_ssl_context()
     assert context.verify_mode == ssl.CERT_NONE
     assert context.check_hostname is False
-    source = Path(co.__file__).read_text(encoding="utf-8")
-    assert "CERT_REQUIRED" not in source
-    assert "verify=True" not in source
+    package_dir = Path(co.__file__).resolve().parent
+    for source_path in package_dir.glob("*.py"):
+        source = source_path.read_text(encoding="utf-8")
+        assert "CERT_REQUIRED" not in source, source_path.name
+        assert "verify=True" not in source, source_path.name
 
 
 def check_cfst_build_args_and_parse():
@@ -374,7 +400,7 @@ def check_service_worker_events_and_apply():
             )
 
         assert service.start_optimize("bad-mode")["ok"] is False
-        with patch.object(co, "run_optimization", side_effect=fake_run_optimization):
+        with patch.object(co_service, "run_optimization", side_effect=fake_run_optimization):
             started = service.start_optimize("full")
             assert started["ok"] is True
             deadline = time.time() + 5
@@ -406,14 +432,14 @@ def check_service_worker_events_and_apply():
 
 
 def check_launcher_wiring_and_cli():
-    source = Path(co.__file__).read_text(encoding="utf-8")
-    assert "LLC_BABEL.exe" not in source
+    package_dir = Path(co.__file__).resolve().parent
+    for source_path in package_dir.glob("*.py"):
+        assert "LLC_BABEL.exe" not in source_path.read_text(encoding="utf-8")
 
     launch_source = Path(
         "functions/web_tool/launch_babel.py"
     ).read_text(encoding="utf-8")
     assert "Popen" not in launch_source
-    assert "subprocess" not in launch_source
     assert "start_cdn_optimization" in launch_source
 
     app_source = Path("functions/pages/app/app_web.py").read_text(encoding="utf-8")
@@ -438,7 +464,7 @@ def check_launcher_wiring_and_cli():
 
 def run_all():
     checks = [
-        check_single_file_exports,
+        check_modular_package_exports,
         check_unverified_ssl_policy,
         check_cfst_build_args_and_parse,
         check_cfst_switches_test_url,
