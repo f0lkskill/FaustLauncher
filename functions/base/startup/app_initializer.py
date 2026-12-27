@@ -2,6 +2,7 @@
 
 
 import sys, os
+import subprocess
 import traceback
 import tkinter as tk
 
@@ -271,6 +272,76 @@ def _start_steam_binding_reconcile():
                      name="steam-binding-reconcile").start()
 
 
+def _kill_other_faust_instances() -> list[int]:
+    """初始化时单向查询并结束其它 FaustLauncher 实例，确保最后只剩当前进程。
+
+    只查一次；不通知旧实例、不等待其配合。打包版按镜像名匹配
+    ``FaustLauncher.exe``，开发版按项目根目录 / 同一 Python 目录下的
+    ``main.py`` 匹配，避免误杀其它项目的同名脚本进程。
+    """
+    if os.name != "nt":
+        return []
+
+    frozen = bool(getattr(sys, "frozen", False))
+    env = dict(os.environ)
+    env["FAUST_SELF_PID"] = str(os.getpid())
+    env["FAUST_PARENT_PID"] = str(os.getppid())
+    env["FAUST_FROZEN"] = "1" if frozen else "0"
+    env["FAUST_TARGET_NAME"] = os.path.basename(os.path.abspath(sys.executable))
+    env["FAUST_PY_DIR"] = os.path.dirname(os.path.abspath(sys.executable))
+    env["FAUST_ROOT"] = (
+        os.path.dirname(os.path.abspath(sys.executable))
+        if frozen
+        else os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", "..", ".."))
+    )
+
+    script = r"""
+$ErrorActionPreference='SilentlyContinue';
+$me=[int]$env:FAUST_SELF_PID;
+$parent=[int]$env:FAUST_PARENT_PID;
+Get-CimInstance Win32_Process | Where-Object {
+  $_.ProcessId -ne $me -and $_.ProcessId -ne $parent -and (
+    ($env:FAUST_FROZEN -eq '1' -and $_.Name -ieq $env:FAUST_TARGET_NAME) -or
+    ($env:FAUST_FROZEN -ne '1' -and $_.Name -match '^pythonw?\.exe$' -and $_.CommandLine -and (
+      $_.CommandLine.IndexOf($env:FAUST_ROOT,[StringComparison]::OrdinalIgnoreCase) -ge 0 -or
+      ($_.ExecutablePath -and
+        ((Split-Path -Path $_.ExecutablePath -Parent) -ieq $env:FAUST_PY_DIR) -and
+        $_.CommandLine -match '(?i)(^|\W)main\.py(\W|$)')
+    ))
+  )
+} | ForEach-Object {
+  $proc = Get-Process -Id $_.ProcessId;
+  if ($proc) {
+    try { Stop-Process -Id $proc.Id -Force -ErrorAction Stop } catch {}
+    try { $proc.WaitForExit(3000) | Out-Null } catch {}
+    [int]$proc.Id
+  }
+}
+"""
+    try:
+        proc = subprocess.run(
+            ["powershell.exe", "-NoProfile", "-NonInteractive", "-Command", script],
+            capture_output=True,
+            text=True,
+            encoding="utf-8",
+            errors="replace",
+            timeout=8,
+            env=env,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+    except (OSError, subprocess.SubprocessError) as exc:
+        print(f"[Launcher] 查询其它 FaustLauncher 实例失败(忽略): {type(exc).__name__}: {exc}")
+        return []
+
+    excluded = {os.getpid(), os.getppid()}
+    pids = [int(line.strip()) for line in (proc.stdout or "").splitlines()
+            if line.strip().isdigit() and int(line.strip()) not in excluded]
+    if pids:
+        print("[Launcher] 已尝试结束其它 FaustLauncher 实例: "
+              + ", ".join(str(pid) for pid in pids))
+    return pids
+
+
 def detect_ui_mode() -> bool:
     """检测界面mode。"""
     from functions.base.config.settings_manager import get_settings_manager
@@ -315,6 +386,10 @@ def launch_app():
             os.remove(_old_updater)
         except OSError:
             pass
+
+    # 只在正常启动器初始化路径执行一次：先把旧实例清掉，再由下方单实例检查
+    # 接管（旧窗口若尚未完全退出也不会反过来把新实例挡掉）。
+    _kill_other_faust_instances()
 
     # 本地没有登录态文件时，先用 Steam 身份找回旧账号，避免复制启动器
     # 到别的机器后直接注册一个新空号。
