@@ -143,7 +143,8 @@ def _get_once(target: str, timeout: float) -> Optional[bytes]:
     headers = {"Accept": "image/avif,image/webp,image/png,image/*,*/*;q=0.8"}
     try:
         resp = _http().get(target, headers=headers, stream=True,
-                           timeout=(CONNECT_TIMEOUT, min(READ_TIMEOUT, timeout)))
+                           timeout=(CONNECT_TIMEOUT, min(READ_TIMEOUT, timeout)),
+                           verify=False)
     except Exception:  # noqa: BLE001
         return None
     try:
