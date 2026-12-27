@@ -1147,6 +1147,27 @@ def sync_cloud_resources(obj=None, force_refresh=False, permanent_only=False,
                             continue
                         found = _find_local_dep(directory, 'addon')
                         target = (found or {}).get('dir') or directory
+                        is_permanent = False
+                        helper = getattr(
+                            resource_api, '_is_live_permanent_addon', None)
+                        if callable(helper):
+                            try:
+                                is_permanent = bool(helper(target))
+                            except Exception:
+                                is_permanent = False
+                        if not is_permanent:
+                            try:
+                                loaded = getattr(manager, 'loaded_modules', {}) or {}
+                                if target in loaded:
+                                    info = manager.get_addon_info(target) or {}
+                                    is_permanent = bool(info.get('permanent'))
+                            except Exception:
+                                is_permanent = False
+                        if is_permanent:
+                            # 永久依赖（如 WarpHook）不能热卸载：它共享的
+                            # 共享内存正被其它插件线程使用，运行中重载会
+                            # 解除映射并触发 ctypes 访问冲突。
+                            continue
                         try:
                             manager.reload_addon(target)
                         except Exception as exc:

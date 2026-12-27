@@ -3511,6 +3511,33 @@ class AppApi:
             pass
         return path
 
+    def _is_live_permanent_addon(self, name):
+        """判断插件是否是当前进程里仍在运行的永久依赖插件。
+
+        WarpHook 这类 permanent 插件给其它插件提供进程内共享内存和命名空间；
+        运行中把它 unload 会解除所有插件共用的共享映射，其它插件的后台线程
+        下一次通过 ctypes 访问字段就会直接触发进程级访问冲突。更新这类插件
+        只落盘新文件，保留当前运行实例，等下次启动启动器再加载新版本。
+        """
+        try:
+            manager = getattr(getattr(self, 'core', None), 'addon_manager', None)
+            if manager is None:
+                return False
+            key = str(name or '').strip()
+            if not key:
+                return False
+            loaded = getattr(manager, 'loaded_modules', {}) or {}
+            if key not in loaded:
+                canonical = getattr(manager, '_canonical_addon_name', None)
+                if callable(canonical):
+                    key = str(canonical(key) or key)
+                if key not in loaded:
+                    return False
+            info = manager.get_addon_info(key) or {}
+            return bool(info.get('permanent'))
+        except Exception:
+            return False
+
     def _install_staged_resource(self, kind, target, local_dir, *, replace=True, cancelled=None):
         """切换已验证的目录。如果提交失败，把原目录移回原处。"""
         import shutil
@@ -3555,22 +3582,28 @@ class AppApi:
                 dir=self._cache_temp_dir('resource_backup'))
             backup = os.path.join(backup_root, local_dir)
             addon_stopped = False
+            defer_reload = (kind == 'addon'
+                            and self._is_live_permanent_addon(local_dir))
             try:
                 if kind == 'addon':
-                    addon_stopped = True
-                    manager = getattr(self.core, 'addon_manager', None)
-                    if manager is not None and hasattr(manager, 'unload_addon'):
-                        manager.unload_addon(local_dir)
-                        # 插件 on_unload 里可能还有线程在收尾；先等它退出，
-                        # 再停宿主/子进程，避免目录刚被替换又被旧实例重建。
-                        for _ in range(10):
-                            loaded = getattr(manager, 'loaded_modules', {}) or {}
-                            if local_dir not in loaded:
-                                break
-                            time.sleep(0.1)
-                        if local_dir in (getattr(manager, 'loaded_modules', {}) or {}):
+                    if defer_reload:
+                        print(f'插件 {local_dir} 是运行中的永久依赖，'
+                              f'保留当前运行实例，更新将在重启启动器后生效')
+                    else:
+                        addon_stopped = True
+                        manager = getattr(self.core, 'addon_manager', None)
+                        if manager is not None and hasattr(manager, 'unload_addon'):
                             manager.unload_addon(local_dir)
-                    self._release_addon_dir(local_dir)
+                            # 插件 on_unload 里可能还有线程在收尾；先等它退出，
+                            # 再停宿主/子进程，避免目录刚被替换又被旧实例重建。
+                            for _ in range(10):
+                                loaded = getattr(manager, 'loaded_modules', {}) or {}
+                                if local_dir not in loaded:
+                                    break
+                                time.sleep(0.1)
+                            if local_dir in (getattr(manager, 'loaded_modules', {}) or {}):
+                                manager.unload_addon(local_dir)
+                        self._release_addon_dir(local_dir)
                 if kind == 'mod':
                     # 卸载脚本必须在原目录里跑：它可能用 %~dp0/.. 或相对路径
                     # 定位游戏资源，挪到随机备份目录后这些路径会失效。
@@ -3587,19 +3620,25 @@ class AppApi:
                             self._reload_addons_async(notify=False)
                     return False
                 merged = False
-                try:
-                    _replace_with_retry(dest, backup)
-                except OSError as exc:
-                    if kind == 'addon' and _is_sharing_violation(exc):
-                        # 旧目录里的 DLL 正被游戏加载，整目录换不掉。新版本
-                        # DLL 使用新文件名，可以逐文件落盘；旧 DLL 保留到
-                        # 游戏退出后的下一次注入前清理。
-                        print(f'插件 {local_dir} 的目录被占用，改为增量更新'
-                              f'（重启游戏后生效）')
-                        self._merge_staged_into_existing(dest, target)
-                        merged = True
-                    else:
-                        raise
+                if defer_reload:
+                    # 运行中的永久依赖不能热替换目录：旧实例的日志/线程仍
+                    # 持有目录内文件。逐文件覆盖新版本，下次启动时加载。
+                    self._merge_staged_into_existing(dest, target)
+                    merged = True
+                else:
+                    try:
+                        _replace_with_retry(dest, backup)
+                    except OSError as exc:
+                        if kind == 'addon' and _is_sharing_violation(exc):
+                            # 旧目录里的 DLL 正被游戏加载，整目录换不掉。新版本
+                            # DLL 使用新文件名，可以逐文件落盘；旧 DLL 保留到
+                            # 游戏退出后的下一次注入前清理。
+                            print(f'插件 {local_dir} 的目录被占用，改为增量更新'
+                                  f'（重启游戏后生效）')
+                            self._merge_staged_into_existing(dest, target)
+                            merged = True
+                        else:
+                            raise
                 if not merged:
                     try:
                         _replace_with_retry(target, dest)
@@ -3696,7 +3735,7 @@ class AppApi:
                     return {'ok': False, 'error': f'压缩包中未找到 {info_name}'}
                 name = self._resource_package(target, kind)
                 self._install_staged_resource(kind, target, name, replace=kind == 'mod')
-            if kind == 'addon':
+            if kind == 'addon' and not self._is_live_permanent_addon(name):
                 reload_one = getattr(self, '_reload_addon_async', None)
                 if reload_one is not None:
                     reload_one(name, notify=False)
@@ -3830,6 +3869,11 @@ class AppApi:
         """
         name = str(name or '').strip()
         if not name:
+            return
+        if self._is_live_permanent_addon(name):
+            # 运行中的底层依赖（WarpHook）不能热卸载/重载：其它插件的线程
+            # 仍在使用其共享映射与命名空间，设置改动留到下次启动生效。
+            print(f'插件 {name} 是运行中的永久依赖，不热重载；改动将在重启启动器后生效')
             return
         with _ADDON_ONE_RELOAD_LOCK:
             _ADDON_ONE_RELOAD_STATE['names'].add(name)
@@ -4542,7 +4586,9 @@ if %errorlevel% equ 0 (
                 return False
             finally:
                 self._dl_release(gui)
-        if kind == 'addon' and reload_addons:
+        deferred = (kind == 'addon'
+                    and self._is_live_permanent_addon(local_dir or name))
+        if kind == 'addon' and reload_addons and not deferred:
             # 只重载新插件，并连带重载依赖它的插件；不再全量卸载重跑。
             reload_one = getattr(self, '_reload_addon_async', None)
             if reload_one is not None:
@@ -4550,6 +4596,8 @@ if %errorlevel% equ 0 (
                 reload_one(local_dir or name, notify=False)
             else:
                 self._reload_addons_async(notify=False)
+        elif deferred:
+            log(f'{name} 是运行中的底层依赖插件，更新已落盘，重启启动器后生效')
         log(f'{name} 安装完成')
         return True
 

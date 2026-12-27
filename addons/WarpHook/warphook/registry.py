@@ -383,6 +383,17 @@ def on_unload():
         except Exception:  # noqa: BLE001
             log(f'关闭共享 Host 失败\n{traceback.format_exc()}')
             return False
+    # 其它插件还在运行时不直接 UnmapViewOfFile：PaneLib 外绘、子插件状态
+    # 线程等可能持有旧映射引用，正在跑的 ctypes 字段访问落到已解除映射的
+    # 地址会直接 0xc0000005 结束启动器（更新 WarpHook 时实测）。映射留在
+    # manager._warphook_maps 里给新一代码复用，进程退出时由系统回收。
+    loaded = getattr(manager, 'loaded_modules', None) if manager is not None else None
+    others = ([name for name in loaded if name != env.ADDON_NAME]
+              if loaded else [])
+    if others:
+        log(f'仍有 {len(others)} 个插件在用共享映射，保留映射不解除'
+            f'（避免在途 ctypes 访问失效）')
+        return False
     from .base import _maps
     close_ok = True
     for name, block in list(_maps.items()):
