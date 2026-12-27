@@ -306,7 +306,16 @@ def __main__() -> int:  # pragma: no cover - 手工测速入口
     except Exception:  # noqa: BLE001
         pass
 
-    target = sys.argv[1] if len(sys.argv) > 1 else "https://lz.qaiu.top/parser?url=https://folkskill.lanzouc.com/irAGt3iha71c"
+    if len(sys.argv) > 1:
+        target = sys.argv[1]
+    else:
+        # 命令行手工测速时不再硬编码字体地址，默认复用云端配置里的字体包链接。
+        from functions.base.config.web_config import get_webnote
+
+        target = get_webnote("font")[0]
+        if not target:
+            print("未配置字体包地址（web_config.json -> webnote.font.address），请传入下载链接")
+            return 2
     out = os.path.join(os.getcwd(), "test", "_speed_dl.7z")
 
     begin = time.time()
