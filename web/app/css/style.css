@@ -1331,8 +1331,8 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 }
 /* 整句显示完成后: 每个字按 --i 依次起跳, 循环形成波浪 */
 #greetings.wave .greet-ch {
-  animation: greetWave 1.5s ease-in-out infinite;
-  animation-delay: calc(var(--i, 0) * 70ms);
+  animation: greetWave 2.8s ease-in-out infinite;
+  animation-delay: calc(var(--i, 0) * 100ms);
 }
 @keyframes greetCharIn {
   from { opacity: 0; transform: translateY(6px); }
@@ -1340,7 +1340,7 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 }
 @keyframes greetWave {
   0%, 46%, 100% { transform: translateY(0); }
-  16% { transform: translateY(-5px); }
+  16% { transform: translateY(-3px); }
   30% { transform: translateY(0); }
 }
 .hero-actions { display: flex; gap: 12px; align-items: center; }
@@ -1356,7 +1356,7 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
   pointer-events: none;
 }
 .hero-clock {
-  position: absolute; bottom: 22px; right: 20px; left: auto; text-align: right;
+  position: absolute; bottom: 12px; right: 20px; left: auto; text-align: right;
   pointer-events: none; z-index: 1;
   font-variant-numeric: tabular-nums;
   text-shadow: 0 2px 12px rgba(0,0,0,.8);
