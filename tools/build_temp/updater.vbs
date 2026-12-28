@@ -48,8 +48,20 @@ If fso.FolderExists(rootDir) Then
     WshShell.CurrentDirectory = rootDir
 End If
 
-stageRoot = fso.BuildPath(stageBase, "update_tmp")
-bakRoot = fso.BuildPath(stageBase, "update_bak")
+' Transactional work dirs (stage/backup) must live on the same volume as the
+' install root: FileSystemObject.MoveFolder cannot move folders across drives
+' (error 70 "Permission denied"), which broke commit when downloads/extraction
+' were staged under LOCALAPPDATA (C:) while the launcher was installed on
+' another volume (e.g. D:). Keep the archive/extract cache in stageBase and
+' place only these work dirs next to the install root when needed.
+Dim workBase
+If IsSameVolume(stageBase, rootDir) Then
+    workBase = stageBase
+Else
+    workBase = fso.BuildPath(rootDir, "cache")
+End If
+stageRoot = fso.BuildPath(workBase, "update_tmp")
+bakRoot = fso.BuildPath(workBase, "update_bak")
 If logPath = "" Then logPath = fso.BuildPath(stageBase, "updater.log")
 If resultFile = "" Then resultFile = fso.BuildPath(stageBase, "updater_result.txt")
 
@@ -505,6 +517,15 @@ Function FindSelfPid()
             End If
         End If
     Next
+End Function
+
+Function IsSameVolume(pathA, pathB)
+    On Error Resume Next
+    Dim a, b
+    IsSameVolume = False
+    a = LCase(SafeStr(fso.GetDriveName(fso.GetAbsolutePathName(CStr(pathA)))))
+    b = LCase(SafeStr(fso.GetDriveName(fso.GetAbsolutePathName(CStr(pathB)))))
+    If a <> "" And a = b Then IsSameVolume = True
 End Function
 
 Function TrimTrailingSlash(path)
@@ -966,17 +987,46 @@ End Function
 
 Function MoveFolderRetry(src, dst, maxTry)
     On Error Resume Next
-    Dim n, done
+    Dim n, done, copied
     done = False
+    copied = False
     For n = 1 To maxTry
-        Err.Clear
-        fso.MoveFolder src, dst
-        If Err.Number = 0 Then
-            done = True
-            Exit For
+        If Not IsSameVolume(src, dst) Then
+            ' FSO.MoveFolder cannot move folders across drives (error 70), so
+            ' do copy-then-delete: only drop the source after a complete copy,
+            ' so a failed move never loses the original folder.
+            If Not copied Then
+                Err.Clear
+                fso.CopyFolder src, dst, True
+                If Err.Number = 0 Then
+                    copied = True
+                Else
+                    lastErrNumber = Err.Number
+                    lastErrDesc = Err.Description
+                    Err.Clear
+                    If fso.FolderExists(dst) Then fso.DeleteFolder dst, True
+                End If
+            End If
+            If copied Then
+                Err.Clear
+                fso.DeleteFolder src, True
+                If Err.Number = 0 Or Not fso.FolderExists(src) Then
+                    done = True
+                    Exit For
+                End If
+                lastErrNumber = Err.Number
+                lastErrDesc = Err.Description
+            End If
+        Else
+            Err.Clear
+            fso.MoveFolder src, dst
+            If Err.Number = 0 Then
+                done = True
+                Exit For
+            End If
+            lastErrNumber = Err.Number
+            lastErrDesc = Err.Description
         End If
-        lastErrNumber = Err.Number
-        lastErrDesc = Err.Description
         If (n Mod 12) = 0 Then KillTargetProcesses "move folder lock"
         WScript.Sleep 250
     Next
