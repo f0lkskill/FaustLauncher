@@ -1317,6 +1317,14 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 .hero h1 { font-size: 35px; font-weight: 800; letter-spacing: .5px;}
 .hero-greet { font-size: 28px; font-weight: 700; margin-right: 6px; }
 .hero-sub { color: var(--text-2); margin: 5px 0 32px; font-size: 14px; }
+/* 主页随机提示: 纯文本打字机; 点击可随机换一条重新播放 */
+#greetings {
+  display: block; width: fit-content; max-width: 100%; min-height: 1.5em;
+  cursor: pointer; white-space: pre-wrap; overflow-wrap: anywhere;
+  transition: color .18s ease;
+}
+#greetings:hover { color: var(--text); }
+#greetings:focus-visible { outline: 1px solid rgba(var(--accent-rgb), .6); outline-offset: 4px; border-radius: 4px; }
 .hero-actions { display: flex; gap: 12px; align-items: center; }
 .hero-mid { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
 

@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>FaustLauncher 浮士德启动器</title>
-<link rel="stylesheet" href="css/style.css?v=291">
+<link rel="stylesheet" href="css/style.css?v=292">
 </head>
 <body>
 <div id="titlebar">
@@ -56,7 +56,7 @@
         <div class="hero-bg" id="hero-bg"></div>
         <div class="hero-content">
           <h1><span class="hero-greet">您好</span>, <span id="hero-user">但丁</span></h1>
-          <p class="hero-sub" id="greetings">676767</p>
+          <p class="hero-sub" id="greetings" role="button" tabindex="0" title="点击换一条"><span class="greet-text" id="greetings-text"></span></p>
           <div class="hero-actions">
             <button class="btn btn-primary" id="btn-launch">
               <span class="btn-ico" id="btn-launch-ico"><svg class="ico" data-icon="power.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg></span> <span id="btn-launch-text">启动游戏</span>
@@ -350,7 +350,7 @@
 <!-- 图标仓库: 内联 SVG (assets/icon/*.svg), 取代此前的 emoji 图标 -->
 <script src="js/core/icons.js?v=173"></script>
 <script src="js/core/bridge.js?v=183"></script>
-<script src="js/core/events.js?v=186"></script>
+<script src="js/core/events.js?v=187"></script>
 <!-- ui: 通用界面件(外观/反馈/装饰) -->
 <script src="js/ui/theme.js?v=171"></script>
 <script src="js/ui/sound.js?v=171"></script>
@@ -368,7 +368,7 @@
 <script src="js/features/resources.js?v=188"></script>
 <script src="js/features/downloads.js?v=188"></script>
 <script src="js/features/tools.js?v=172"></script>
-<script src="js/features/home.js?v=171"></script>
+<script src="js/features/home.js?v=172"></script>
 <script src="js/features/settings.js?v=186"></script>
 <script src="js/features/about.js?v=171"></script>
 <!-- 玻璃窗 (皮肤系统) -->

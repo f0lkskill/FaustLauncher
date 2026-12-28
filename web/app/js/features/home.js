@@ -6,7 +6,7 @@
  *   · 更新内容(changelog)的极简 Markdown 渲染 mdToHtml
  *   · 随机推荐: 候选池、抽取、渲染与刷新
  * 本文件提供:
- *  函数: render / mdToHtml / loadHomeExtras / pickRecItem / loadRecommend / refreshRecommend / renderRecommend
+ *  函数: render / mdToHtml / loadHomeExtras / initHeroGreeting / playHeroGreeting / pickRecItem / loadRecommend / refreshRecommend / renderRecommend
  *  状态/常量: recPool
  * 依赖: 依赖 bootstrap/state/utils/theme/features.* (运行时调用)
  * 加载顺序: 19/22    (拆分自原 app.js 行 1771-1971)
@@ -39,6 +39,9 @@ function render() {
   updatePathChip();
   // 主页称呼 (玩家名) + 快捷方式 & 工具
   updateHeroUser();
+  // 随机提示: 打字机动画 (文本来自 config/loadingText.json)
+  initHeroGreeting();
+  playHeroGreeting();
   updateSourceChip();
   // 项目图标: 拿到 bootstrap 的 data URI 后, 把所有标记过的项目图标重挂一遍
   refreshProjectIcons();
@@ -56,6 +59,106 @@ function render() {
   else if (typeof syncLaunchButtons === 'function') syncLaunchButtons();
   // 欢迎音效提示
   if (IS_BROWSER) toast('浏览器预览模式, 部分功能不可用', 'warn', 4000);
+}
+
+// ---------------- 主页: 随机提示 (打字机动画) ----------------
+// 文本来源: 后端 get_loading_texts() 读取 config/loadingText.json。
+// 点击文本随机换一条重播; 切回主页时也会重播。
+const HERO_TIP_FALLBACK = '让每一个但丁都解放双手，专心坐牢';
+let _heroTipTexts = null;    // 已拉取的提示列表 (null 表示尚未成功拿到)
+let _heroTipLoading = null;  // 正在进行的拉取 Promise (去重)
+let _heroTipTimer = null;    // 当前逐字定时器
+let _heroTipSeq = 0;         // 播放令牌: 新播放/点击打断旧动画
+let _heroTipLast = -1;       // 上一条索引, 尽量避免连续重复
+
+async function loadHeroGreetingTexts() {
+  if (Array.isArray(_heroTipTexts)) return _heroTipTexts;
+  if (_heroTipLoading) return _heroTipLoading;
+  if (typeof api === 'undefined' || !api || typeof api.get_loading_texts !== 'function') {
+    return [];
+  }
+  _heroTipLoading = withTimeout(api.get_loading_texts(), 6000, null)
+    .then(list => {
+      if (!Array.isArray(list)) return [];
+      // 过滤空串/非字符串, 保留原始文本内容 (包括零宽字符)
+      _heroTipTexts = list.filter(t => typeof t === 'string' && t.trim());
+      return _heroTipTexts;
+    })
+    .catch(() => [])
+    .finally(() => { _heroTipLoading = null; });
+  return _heroTipLoading;
+}
+
+function pickHeroTip(list) {
+  if (!list || !list.length) return '';
+  let idx = Math.floor(Math.random() * list.length);
+  // 多条时避开上一条, 避免点击后看起来"没换"
+  if (list.length > 1 && idx === _heroTipLast) {
+    idx = (idx + 1 + Math.floor(Math.random() * (list.length - 1))) % list.length;
+  }
+  _heroTipLast = idx;
+  return list[idx];
+}
+
+// 逐字停顿: 标点处停顿更长, 空白处更快, 其余带轻微随机抖动, 模拟自然书写节奏
+function heroTipDelay(ch) {
+  if (/[，。！？；：、,.!?;:…]/.test(ch)) return 150 + Math.random() * 140;
+  if (/[—～~]/.test(ch)) return 90 + Math.random() * 70;
+  if (/[“”"'‘’《》「」『』（）()【】]/.test(ch)) return 55 + Math.random() * 45;
+  if (/\s/.test(ch)) return 22 + Math.random() * 26;
+  return 46 + Math.random() * 60;
+}
+
+function typeHeroGreeting(text, seq) {
+  const box = document.getElementById('greetings');
+  const textEl = document.getElementById('greetings-text');
+  if (!box || !textEl) return;
+  textEl.textContent = '';
+  box.setAttribute('aria-label', text);
+  box.title = text + '（点击换一条）';
+  const chars = Array.from(text);
+  let i = 0;
+  const step = () => {
+    if (seq !== _heroTipSeq) return;
+    if (i >= chars.length) {
+      _heroTipTimer = null;
+      return;
+    }
+    textEl.textContent += chars[i++];
+    const delay = i === 1 ? 160 + Math.random() * 120 : heroTipDelay(chars[i - 1]);
+    _heroTipTimer = setTimeout(step, delay);
+  };
+  _heroTipTimer = setTimeout(step, 180 + Math.random() * 140);
+}
+
+async function playHeroGreeting() {
+  const box = document.getElementById('greetings');
+  const textEl = document.getElementById('greetings-text');
+  if (!box || !textEl) return;
+  // 递增令牌: 旧的逐字定时器或未完成的拉取立即失效
+  const seq = ++_heroTipSeq;
+  if (_heroTipTimer) { clearTimeout(_heroTipTimer); _heroTipTimer = null; }
+  textEl.textContent = '';
+  const list = await loadHeroGreetingTexts();
+  if (seq !== _heroTipSeq) return;
+  // 没有可用配置时退回原主页标语, 不让英雄区空着
+  const text = (list && list.length) ? pickHeroTip(list) : HERO_TIP_FALLBACK;
+  typeHeroGreeting(text, seq);
+}
+
+function initHeroGreeting() {
+  const box = document.getElementById('greetings');
+  if (!box || box.dataset.greetBound === '1') return;
+  box.dataset.greetBound = '1';
+  box.addEventListener('click', () => { playHeroGreeting(); });
+  box.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter' || e.key === ' ') {
+      e.preventDefault();
+      playHeroGreeting();
+    }
+  });
+  // 提前拉取, 首次播放时无需等待
+  loadHeroGreetingTexts();
 }
 
 // ---------------- 主页: 更新内容 / 随机推荐 ----------------

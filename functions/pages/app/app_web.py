@@ -2524,6 +2524,25 @@ class AppApi:
             print(f"读取角色问候语失败: {e}")
         return {}
 
+    def get_loading_texts(self):
+        """获取主页随机提示文本 (config/loadingText.json)。"""
+        try:
+            for root in (
+                os.path.join(_PROJECT_ROOT, "config"),
+                os.path.join(_PROJECT_ROOT, "_internal", "config"),
+            ):
+                p = os.path.join(root, "loadingText.json")
+                if os.path.isfile(p):
+                    with open(p, "r", encoding="utf-8") as f:
+                        data = json.load(f)
+                    texts = data.get("loadingTexts") if isinstance(data, dict) else None
+                    if isinstance(texts, list):
+                        return [t for t in texts if isinstance(t, str) and t.strip()]
+                    return []
+        except Exception as e:
+            print(f"读取主页提示文本失败: {e}")
+        return []
+
     def get_terminal(self):
         """获取terminal。"""
         with _log_lock:

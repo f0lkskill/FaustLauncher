@@ -29,6 +29,10 @@ function switchPage(name) {
   if (name === 'home') {
     // 回到主页: 重新问一次后端状态 (用户可能在这期间自己开关了游戏 / 流程已结束)
     if (typeof syncLaunchButtons === 'function') syncLaunchButtons();
+    // 切回主页: 重新播放随机提示打字机动画 (启动阶段的首次切换由 render 播放)
+    if (typeof playHeroGreeting === 'function' && (typeof APP_READY === 'undefined' || APP_READY)) {
+      playHeroGreeting();
+    }
   }
   if (name === 'mod_addon') {
     // 首次进入: 强制插件模式 (之后保持用户选择)
