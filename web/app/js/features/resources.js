@@ -692,11 +692,11 @@ function fillDepList(panel, item) {
       const lack = known && missing.indexOf(d) >= 0;
       const cls = known ? (lack ? 'missing' : 'ok') : 'loading';
       const label = known ? (lack ? '未安装' : '已安装') : '读取中…';
-      // 加载中: 整卡流光动画 + CSS 既有图标转圈 + 文本骨架;
+      // 加载中: 整卡流光动画 + 复用全局 frame-spinner 圆环 + 文本骨架;
       // 未加载完成的状态/版本/描述文本全部隐藏 (不显示"读取中")
       return '<div class="res-card dep-loading" data-dep-name="' + esc(d) + '">' +
         '<div class="res-card-main">' +
-        '<img class="res-icon icon-loading" src="' + ICON_BLANK + '" alt="">' +
+        '<div class="res-icon dep-icon-slot" aria-hidden="true"><div class="frame-spinner"><span></span></div></div>' +
         '<div class="res-info">' +
           '<div class="res-title-row">' +
             '<span class="res-title">' + esc(d) + '</span>' +
@@ -714,9 +714,18 @@ function fillDepList(panel, item) {
     const row = rows[i];
     if (!row) return;
     const fill = function (info) {
-      const img = row.querySelector('.res-icon');
-      if (img) {
-        img.classList.remove('icon-loading');
+      // 加载态图标槽是 frame-spinner 圆环容器: 数据回来后替换成真正的 <img>,
+      // 随后由 .dep-enter 驱动图标弹入动画
+      const slot = row.querySelector('.dep-icon-slot');
+      let img = row.querySelector('.res-icon');
+      if (slot) {
+        const real = document.createElement('img');
+        real.className = 'res-icon';
+        real.alt = '';
+        real.src = (info && info.icon) ? info.icon : PROJECT_ICON;
+        slot.replaceWith(real);
+        img = real;
+      } else if (img) {
         img.src = (info && info.icon) ? info.icon : PROJECT_ICON;
       }
       const ver = row.querySelector('.res-dep-ver');

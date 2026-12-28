@@ -910,8 +910,16 @@ body.modal-open .res-card {
   animation: depCardShine 1.5s ease-in-out infinite;
   pointer-events: none;
 }
-/* 加载中: 图标由 img.icon-loading 的圆环转圈表示;
+/* 加载中图标位: 直接复用全局 .frame-spinner 圆环组件, 只把遮罩底改为透明;
    尚未返回的版本/状态槽位隐藏, 描述位置显示一条微光骨架条 */
+.res-dep-list .res-card .res-icon.dep-icon-slot {
+  position: relative;
+  display: flex; align-items: center; justify-content: center;
+  filter: none;
+}
+.res-dep-list .res-card .res-icon.dep-icon-slot .frame-spinner {
+  display: flex; background: transparent;
+}
 .res-dep-list .res-card.dep-loading .res-dep-ver:empty,
 .res-dep-list .res-card.dep-loading .res-dep-state:empty { display: none; }
 .res-dep-list .res-card.dep-loading .res-dep-desc {
@@ -1307,7 +1315,7 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 }
 .hero-content { position: relative; padding: 30px 28px; flex: 1; min-width: 0; }
 .hero h1 { font-size: 30px; font-weight: 800; letter-spacing: .5px;}
-.hero-sub { color: var(--text-2); margin: 10px 0 12px; font-size: 14px; }
+.hero-sub { color: var(--text-2); margin: 12px 0 22px; font-size: 14px; }
 .hero-actions { display: flex; gap: 12px; align-items: center; }
 .hero-mid { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
 
