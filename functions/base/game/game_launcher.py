@@ -176,11 +176,23 @@ class GameLauncher:
             print(f"[Locale] 汉化包目录不存在: {self._lang_dir}, 跳过汉化文件复制")
             return
         from functions.base.common.deploy import replace_tree
+        from functions.base.common.perm_utils import repair_readable_tree
         lang_root = os.path.abspath(os.path.join(self._game_path, "LimbusCompany_Data", "Lang"))
         # 目标必须位于游戏 Lang 目录下一层，防止异常配置把汉化替换到其他目录。
         if os.path.dirname(os.path.abspath(target)) != lang_root:
             raise ValueError("汉化目录无效。")
-        replace_tree(self._lang_dir, target)
+        # 源汉化目录的 ACL 可能因提权更新写回而受损（无所有者/仅管理员可读），
+        # 先尝试恢复可读，避免后续复制因读不到源目录而失败。
+        repair_readable_tree(self._lang_dir)
+        try:
+            replace_tree(self._lang_dir, target)
+        except Exception:
+            # 复制/替换失败时，尽力让既有目标目录恢复可读，游戏仍能读到已有汉化。
+            repair_readable_tree(target)
+            raise
+        # 归一化目标 ACL：游戏以普通用户权限读取汉化目录，必须显式授予读取权限，
+        # 否则继承自受损父目录的“仅管理员/无所有者”ACL 会导致汉化静默失败。
+        repair_readable_tree(target)
 
     @staticmethod
     def _list_changes_files(dir_path, primary_last=False):

@@ -1322,6 +1322,10 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
                     if os.path.isdir(src_lang):
                         from functions.base.common.deploy import replace_tree
                         replace_tree(src_lang, lang_path)
+                        # 归一化汉化目录 ACL：提权更新写回可能使目录变成无所有者/
+                        # 仅管理员可读，导致游戏（普通用户）读不到汉化，静默失败。
+                        from functions.base.common.perm_utils import repair_readable_tree
+                        repair_readable_tree(lang_path)
                     elif not os.path.isdir(lang_path):
                         raise RuntimeError("未找到汉化文件，请重新检查汉化下载源。")
 

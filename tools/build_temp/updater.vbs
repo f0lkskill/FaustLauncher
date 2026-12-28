@@ -227,6 +227,7 @@ If Not modeNew Then CleanupSource
 If modeNew Then CleanupNewSource
 WriteResult "success", "done", ""
 LogLine "update success, launching " & fso.BuildPath(rootDir, "FaustLauncher.exe")
+NormalizeInstallAcl rootDir
 LaunchLauncher
 QuitClean 0
 
@@ -1060,3 +1061,28 @@ Function DeleteFileRetry(path, maxTry)
     Next
     DeleteFileRetry = False
 End Function
+
+' ==================== ACL normalization ====================
+' After an elevated update write-back, files under the install dir may inherit
+' an admin-only / owner-less ACL (parent inheritance disabled, or the writer
+' identity differs from the game/launcher user). Then the relaunched
+' non-elevated launcher cannot read lang translation pack. Normalize the lang
+' folder ACL here so the launcher can always read it. Best-effort, never blocks.
+Sub NormalizeInstallAcl(rootPath)
+    On Error Resume Next
+    Dim langPath
+    langPath = fso.BuildPath(rootPath, "lang")
+    If Not fso.FolderExists(langPath) Then Exit Sub
+    Dim ace, cmd
+    ace = "*S-1-5-32-545:(OI)(CI)M *S-1-1-0:(OI)(CI)RX *S-1-5-32-544:(OI)(CI)F *S-1-5-18:(OI)(CI)F"
+    cmd = "icacls.exe """ & langPath & """ /grant:r " & ace & " /T /C /Q"
+    Dim sh
+    Set sh = WshShell.Exec("cmd.exe /c " & cmd)
+    Dim t0
+    t0 = Timer
+    Do While sh.Status = 0
+        If Timer - t0 > 90 Then Exit Do
+        WScript.Sleep 100
+    Loop
+    LogLine "normalize lang ACL done (exit=" & sh.ExitCode & ")"
+End Sub
