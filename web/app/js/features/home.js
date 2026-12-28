@@ -113,6 +113,7 @@ function typeHeroGreeting(text, seq) {
   const box = document.getElementById('greetings');
   const textEl = document.getElementById('greetings-text');
   if (!box || !textEl) return;
+  box.classList.remove('wave');
   textEl.textContent = '';
   box.setAttribute('aria-label', text);
   const chars = Array.from(text);
@@ -121,14 +122,18 @@ function typeHeroGreeting(text, seq) {
     if (seq !== _heroTipSeq) return;
     if (i >= chars.length) {
       _heroTipTimer = null;
+      // 整句打完后进入循环波浪弹跳, 每个字按索引错开延迟依次起跳
+      box.classList.add('wave');
       return;
     }
-    // 每个字符独立成 span, 由 CSS 播位移 + 淡入动画, 新字符落位更自然
+    // 每个字符独立成 span, 进入时播位移 + 淡入; --i 供波浪动画错峰
+    const idx = i++;
     const span = document.createElement('span');
     span.className = 'greet-ch';
-    span.textContent = chars[i++];
+    span.style.setProperty('--i', String(idx));
+    span.textContent = chars[idx];
     textEl.appendChild(span);
-    _heroTipTimer = setTimeout(step, heroTipDelay(chars[i - 1]));
+    _heroTipTimer = setTimeout(step, heroTipDelay(chars[idx]));
   };
   _heroTipTimer = setTimeout(step, 120 + Math.random() * 80);
 }
@@ -140,6 +145,7 @@ async function playHeroGreeting() {
   // 递增令牌: 旧的逐字定时器或未完成的拉取立即失效
   const seq = ++_heroTipSeq;
   if (_heroTipTimer) { clearTimeout(_heroTipTimer); _heroTipTimer = null; }
+  box.classList.remove('wave');
   textEl.textContent = '';
   const list = await loadHeroGreetingTexts();
   if (seq !== _heroTipSeq) return;
