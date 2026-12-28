@@ -907,7 +907,7 @@ body.modal-open .res-card {
     rgba(var(--tint-rgb), .05) 68%,
     transparent 84%);
   transform: translateX(-100%);
-  animation: depCardShine 1.5s ease-in-out infinite;
+  animation: depCardShine 3.5s ease-in-out infinite;
   pointer-events: none;
 }
 /* 加载中图标位: 直接复用全局 .frame-spinner 圆环组件, 只把遮罩底改为透明;
@@ -1331,8 +1331,7 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 }
 /* 整句显示完成后: 每个字按 --i 依次起跳, 循环形成波浪 */
 #greetings.wave .greet-ch {
-  /* 每 1.5s 触发下一轮波浪: 长句上一轮还没传到末尾时下一轮就已开始, 允许叠加 */
-  animation: greetWave 1.5s ease-in-out infinite;
+  animation: greetWave 3.5s ease-in-out infinite;
   animation-delay: calc(var(--i, 0) * 100ms);
 }
 @keyframes greetCharIn {
@@ -1340,7 +1339,6 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
   to   { opacity: 1; transform: translateY(0); }
 }
 @keyframes greetWave {
-  /* 起落仍占约 0.84s (与 2.8s 周期时一致), 其余时间停在原位等待下一轮 */
   0%, 56%, 100% { transform: translateY(0); }
   30% { transform: translateY(-3px); }
 }
@@ -2830,7 +2828,7 @@ body.no-hw .ver-card { animation: verCardInLite .38s cubic-bezier(.22, .9, .24, 
 /* ── 头部: 品牌图标 + 标题 + 版本跨度 ── */
 .ver-head { display: flex; align-items: center; gap: 14px; padding: 22px 24px 14px; }
 .ver-mark {
-  width: 40px; height: 40px; flex-shrink: 0;
+  width: 64px; height: 64px; flex-shrink: 0;
   object-fit: contain; object-position: center;
   background: transparent; border-radius: 0; box-shadow: none;
   filter: drop-shadow(0 4px 10px rgba(0, 0, 0, .4));
