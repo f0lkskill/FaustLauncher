@@ -1621,26 +1621,45 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 /* 推荐卡右下角资源图标水印: 仿 Hero 时间戳后的图标层, 缩放+透明度渐入;
    径向蒙版让边缘融进卡片, 位于内容下方且不挡点击 */
 .rec-watermark {
+  /* 水印柔和系数: 越大边缘衰减越长、越柔和 (建议 >= 1) */
+  --rec-wm-softness: 1.35;
   position: absolute; right: -22px; bottom: -30px;
   width: 220px; height: 220px;
   z-index: 0; pointer-events: none; user-select: none;
   opacity: 0;
-  /* 明确半径的圆形蒙版: 核心区保持清晰可辨, 边缘在到达元素上/左边界前
-     完全衰减到透明, 既清晰可见又不留方形直线边框 */
-  -webkit-mask-image: radial-gradient(circle 120px at 58% 58%, #000 0%, rgba(0,0,0,.96) 46%, rgba(0,0,0,.72) 70%, rgba(0,0,0,.3) 86%, transparent 100%);
-  mask-image: radial-gradient(circle 120px at 58% 58%, #000 0%, rgba(0,0,0,.96) 46%, rgba(0,0,0,.72) 70%, rgba(0,0,0,.3) 86%, transparent 100%);
+  /* 明确半径的圆形蒙版: 中心保持可辨, 透明度随柔和系数长距离平滑衰减,
+     在到达元素上/左边界前完全透明, 不产生圆盘硬边或方形直边 */
+  -webkit-mask-image: radial-gradient(circle 124px at 58% 58%,
+    #000 0%,
+    rgba(0,0,0,.95) calc(12% / var(--rec-wm-softness)),
+    rgba(0,0,0,.82) calc(28% / var(--rec-wm-softness)),
+    rgba(0,0,0,.62) calc(45% / var(--rec-wm-softness)),
+    rgba(0,0,0,.4) calc(62% / var(--rec-wm-softness)),
+    rgba(0,0,0,.2) calc(78% / var(--rec-wm-softness)),
+    rgba(0,0,0,.06) calc(91% / var(--rec-wm-softness)),
+    transparent 100%);
+  mask-image: radial-gradient(circle 124px at 58% 58%,
+    #000 0%,
+    rgba(0,0,0,.95) calc(12% / var(--rec-wm-softness)),
+    rgba(0,0,0,.82) calc(28% / var(--rec-wm-softness)),
+    rgba(0,0,0,.62) calc(45% / var(--rec-wm-softness)),
+    rgba(0,0,0,.4) calc(62% / var(--rec-wm-softness)),
+    rgba(0,0,0,.2) calc(78% / var(--rec-wm-softness)),
+    rgba(0,0,0,.06) calc(91% / var(--rec-wm-softness)),
+    transparent 100%);
 }
 .rec-watermark.show { animation: recWmFade .34s cubic-bezier(.22, 1, .36, 1) both; }
 .rec-watermark img {
   display: block; width: 100%; height: 100%; object-fit: contain;
   transform-origin: 68% 74%;
   opacity: 0;
-  filter: drop-shadow(0 12px 28px rgba(0,0,0,.42)) saturate(1.08);
+  filter: blur(calc(var(--rec-wm-softness) * .35px))
+          drop-shadow(0 12px 28px rgba(0,0,0,.38)) saturate(1.08);
 }
 .rec-watermark.show img {
   animation: recWmIcon .5s cubic-bezier(.34, 1.56, .64, 1) both;
 }
-@keyframes recWmFade { from { opacity: 0; } to { opacity: .32; } }
+@keyframes recWmFade { from { opacity: 0; } to { opacity: .3; } }
 @keyframes recWmIcon {
   from { opacity: 0; transform: scale(.66); }
   to   { opacity: 1; transform: scale(1); }
