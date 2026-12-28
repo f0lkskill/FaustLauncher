@@ -1623,13 +1623,13 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 .rec-watermark {
   /* 水印柔和系数: 越大边缘衰减越长、越柔和 (建议 >= 1) */
   --rec-wm-softness: 1.35;
-  position: absolute; right: -22px; bottom: -30px;
-  width: 220px; height: 220px;
+  position: absolute; right: -28px; bottom: -36px;
+  width: 260px; height: 260px;
   z-index: 0; pointer-events: none; user-select: none;
   opacity: 0;
   /* 明确半径的圆形蒙版: 中心保持可辨, 透明度随柔和系数长距离平滑衰减,
      在到达元素上/左边界前完全透明, 不产生圆盘硬边或方形直边 */
-  -webkit-mask-image: radial-gradient(circle 124px at 58% 58%,
+  -webkit-mask-image: radial-gradient(circle 146px at 58% 58%,
     #000 0%,
     rgba(0,0,0,.95) calc(12% / var(--rec-wm-softness)),
     rgba(0,0,0,.82) calc(28% / var(--rec-wm-softness)),
@@ -1638,7 +1638,7 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
     rgba(0,0,0,.2) calc(78% / var(--rec-wm-softness)),
     rgba(0,0,0,.06) calc(91% / var(--rec-wm-softness)),
     transparent 100%);
-  mask-image: radial-gradient(circle 124px at 58% 58%,
+  mask-image: radial-gradient(circle 146px at 58% 58%,
     #000 0%,
     rgba(0,0,0,.95) calc(12% / var(--rec-wm-softness)),
     rgba(0,0,0,.82) calc(28% / var(--rec-wm-softness)),
@@ -1650,7 +1650,9 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 }
 .rec-watermark.show { animation: recWmFade .34s cubic-bezier(.22, 1, .36, 1) both; }
 .rec-watermark img {
-  display: block; width: 100%; height: 100%; object-fit: contain;
+  display: block; width: 100%; height: 100%;
+  /* cover: 不同原始尺寸/宽高比的图标统一铺满同一画框, 视觉缩放一致 */
+  object-fit: cover; object-position: center;
   transform-origin: 68% 74%;
   opacity: 0;
   filter: blur(calc(var(--rec-wm-softness) * .35px))
@@ -1659,7 +1661,7 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 .rec-watermark.show img {
   animation: recWmIcon .5s cubic-bezier(.34, 1.56, .64, 1) both;
 }
-@keyframes recWmFade { from { opacity: 0; } to { opacity: .3; } }
+@keyframes recWmFade { from { opacity: 0; } to { opacity: .4; } }
 @keyframes recWmIcon {
   from { opacity: 0; transform: scale(.66); }
   to   { opacity: 1; transform: scale(1); }
