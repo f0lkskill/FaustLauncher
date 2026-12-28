@@ -1617,7 +1617,33 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 .changelog-empty { color: var(--text-3); font-size: 12.5px; }
 
 /* ---------- 主页: 随机推荐 ---------- */
-.rec-card { display: flex; flex-direction: column; min-width: 0; }
+.rec-card { display: flex; flex-direction: column; min-width: 0; overflow: hidden; }
+/* 推荐卡右下角资源图标水印: 仿 Hero 时间戳后的图标层, 缩放+透明度渐入;
+   径向蒙版让边缘融进卡片, 位于内容下方且不挡点击 */
+.rec-watermark {
+  position: absolute; right: -26px; bottom: -34px;
+  width: 210px; height: 210px;
+  z-index: 0; pointer-events: none; user-select: none;
+  opacity: 0;
+  -webkit-mask-image: radial-gradient(circle at 58% 58%, #000 0%, rgba(0,0,0,.92) 34%, rgba(0,0,0,.38) 62%, transparent 78%);
+  mask-image: radial-gradient(circle at 58% 58%, #000 0%, rgba(0,0,0,.92) 34%, rgba(0,0,0,.38) 62%, transparent 78%);
+}
+.rec-watermark.show { animation: recWmFade .62s cubic-bezier(.22, 1, .36, 1) both; }
+.rec-watermark img {
+  display: block; width: 100%; height: 100%; object-fit: contain;
+  transform-origin: 68% 74%;
+  opacity: 0;
+  filter: drop-shadow(0 14px 30px rgba(0,0,0,.55)) saturate(1.1);
+}
+.rec-watermark.show img {
+  animation: recWmIcon .86s cubic-bezier(.34, 1.56, .64, 1) both;
+}
+@keyframes recWmFade { from { opacity: 0; } to { opacity: .2; } }
+@keyframes recWmIcon {
+  from { opacity: 0; transform: scale(.66) rotate(-8deg); }
+  to   { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+.rec-body, .rec-foot { position: relative; z-index: 1; }
 .rec-body { flex: 1; min-height: 96px; overflow-y: auto; max-height: 320px; cursor: pointer; transition: transform .12s ease; }
 .rec-body:empty { min-height: 96px; }
 .rec-body:active { transform: scale(.985); }

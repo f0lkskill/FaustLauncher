@@ -116,10 +116,46 @@ function pickRecItem(x) {
 }
 
 let recPool = [];
+let _recWatermarkSeq = 0;
+
+// 清掉推荐卡右下角水印 (出错/空推荐时)
+function clearRecommendWatermark() {
+  _recWatermarkSeq++;
+  const wm = $('#rec-watermark');
+  if (wm) wm.classList.remove('show');
+  const img = $('#rec-watermark-img');
+  if (img) img.removeAttribute('src');
+}
+
+// 推荐卡右下角资源图标水印: 缩放 + 透明度渐入 (与 Hero 图标蒙版同一思路)
+function setRecommendWatermark(rec) {
+  const wm = $('#rec-watermark');
+  const img = $('#rec-watermark-img');
+  if (!wm || !img) return;
+  const it = rec && rec.item;
+  const url = it && it.icon_url;
+  if (!url) { clearRecommendWatermark(); return; }
+  // 令牌: 快速刷新推荐时丢弃过期的图标解析结果
+  const token = ++_recWatermarkSeq;
+  wm.classList.remove('show');
+  img.removeAttribute('src');
+  resolveIconUri(url, it.name || '').then(uri => {
+    if (token !== _recWatermarkSeq) return;
+    img.src = uri || PROJECT_ICON;
+    void img.offsetWidth;   // 重排, 让动画每次都能从缩放状态重播
+    wm.classList.add('show');
+  }).catch(() => {
+    if (token !== _recWatermarkSeq) return;
+    img.src = PROJECT_ICON;
+    void img.offsetWidth;
+    wm.classList.add('show');
+  });
+}
 
 async function loadRecommend() {
   const frame = $('#rec-card');
   const setMsg = (t) => {
+    clearRecommendWatermark();
     $('#rec-body').innerHTML = '<span class="changelog-empty">' + t + '</span>';
     setFrameLoading($('#rec-card'), false);
   };
@@ -168,6 +204,7 @@ function refreshRecommend() {
 function renderRecommend(rec) {
   const body = $('#rec-body');
   if (!rec || !rec.item) {
+    clearRecommendWatermark();
     body.innerHTML = '<span class="changelog-empty">' + esc((rec && rec.error) || '暂无推荐') + '</span>';
     return;
   }
@@ -192,6 +229,7 @@ function renderRecommend(rec) {
     '</div>' +
     '<div class="rec-desc">' + esc(it.desc || '暂无描述') + '</div>' +
     (authorHtml ? '<div class="rec-authors">' + authorHtml + '</div>' : '');
+  setRecommendWatermark(rec);
   // 图标全部加载完成后才移除推荐卡圆圈 (推荐"完整"显示后才消失, 不提前)
   const _recCard = $('#rec-card');
   Promise.all(hydrateIcons(body)).finally(() => {
