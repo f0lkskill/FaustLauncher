@@ -1314,8 +1314,9 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
     radial-gradient(420px 260px at 92% 24%, rgba(var(--info-rgb),.08), transparent 70%);
 }
 .hero-content { position: relative; padding: 30px 28px; flex: 1; min-width: 0; }
-.hero h1 { font-size: 30px; font-weight: 800; letter-spacing: .5px;}
-.hero-sub { color: var(--text-2); margin: 12px 0 22px; font-size: 14px; }
+.hero h1 { font-size: 35px; font-weight: 800; letter-spacing: .5px;}
+.hero-greet { font-size: 28px; font-weight: 700; margin-right: 6px; }
+.hero-sub { color: var(--text-2); margin: 5px 0 32px; font-size: 14px; }
 .hero-actions { display: flex; gap: 12px; align-items: center; }
 .hero-mid { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
 
@@ -1372,7 +1373,7 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 .btn-danger { background: rgba(239, 68, 68, 0.16); color: var(--danger); border: 1px solid rgba(239, 68, 68, 0.4); font-weight: 600; }
 .btn-danger:hover { background: rgba(239, 68, 68, 0.26); color: #ff8a8a; border-color: rgba(239, 68, 68, 0.55); }
 
-.status-chips { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 22px; }
+.status-chips { display: flex; gap: 10px; flex-wrap: wrap; margin-top: 12px; }
 .chip {
   display: inline-flex; align-items: center; gap: 7px;
   font-size: 12px; color: var(--text-2);
