@@ -988,15 +988,23 @@ Function MoveFileRetry(src, dst, maxTry)
     done = False
     For n = 1 To maxTry
         ClearReadOnlyFile src
-        ClearReadOnlyFile dst
-        Err.Clear
-        fso.MoveFile src, dst
-        If Err.Number = 0 Then
-            done = True
-            Exit For
+        If fso.FolderExists(dst) Then
+            ' A directory where a file is expected means the old layout is
+            ' unexpected; never let MoveFile silently drop the new file into
+            ' that directory (that would corrupt the install layout).
+            lastErrNumber = 5
+            lastErrDesc = "destination is a directory: " & dst
+        Else
+            ClearReadOnlyFile dst
+            Err.Clear
+            fso.MoveFile src, dst
+            If Err.Number = 0 Then
+                done = True
+                Exit For
+            End If
+            lastErrNumber = Err.Number
+            lastErrDesc = Err.Description
         End If
-        lastErrNumber = Err.Number
-        lastErrDesc = Err.Description
         If (n Mod 12) = 0 Then KillTargetProcesses "move file lock"
         WScript.Sleep 250
     Next
