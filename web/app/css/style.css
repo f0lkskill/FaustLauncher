@@ -1408,12 +1408,15 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
   transform: translateX(-180%) skewX(-18deg);
   opacity: 0; pointer-events: none;
 }
-#btn-launch:hover::after {
+/* 仅正常可用态触发: 禁用态或已切换为中止操作(.btn-danger)时不播放流光 */
+#btn-launch:not(:disabled):not(.btn-danger):hover::after,
+#btn-translate:not(:disabled):not(.btn-danger):hover::after {
   animation: heroBtnSheen .85s cubic-bezier(.22, .7, .28, 1) both;
 }
-#btn-translate:hover::after {
-  animation: heroBtnSheen .85s cubic-bezier(.22, .7, .28, 1) both;
-}
+#btn-launch:disabled::after,
+#btn-launch.btn-danger::after,
+#btn-translate:disabled::after,
+#btn-translate.btn-danger::after { display: none; }
 @keyframes heroBtnSheen {
   0%   { transform: translateX(-180%) skewX(-18deg); opacity: 0; }
   16%  { opacity: 1; }
