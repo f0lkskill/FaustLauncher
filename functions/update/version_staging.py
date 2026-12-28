@@ -30,6 +30,9 @@ PHASE_WRITEBACK = "writeback_started"
 PHASE_INSTALLED = "installed"
 PHASE_FAILED = "failed"
 
+#: 同一目标版本累计尝试写回达到该次数仍未成功时，删除本地已有包并重新完整下载。
+MAX_UPDATE_ATTEMPTS = 3
+
 
 class UpdateError(RuntimeError):
     """更新准备阶段的可展示错误。``clear_url`` 表示需要让下次重试刷新下载地址。"""
@@ -176,7 +179,7 @@ def format_update_failure(result):
     if stage:
         hint = f"{hint}（阶段：{stage}）"
     raw_error = str(result.get("error") or "").strip() or "未知错误"
-    body = hint + "\n\n原始错误：" + raw_error
+    body = hint + "\n\n错误：" + raw_error
     return hint, body
 
 
@@ -465,6 +468,27 @@ def _clean_other_versions(paths):
         pass
 
 
+def _attempt_count(state):
+    """读取状态里的尝试次数，异常值按 0 处理。"""
+    try:
+        return max(0, int((state or {}).get("attempts") or 0))
+    except (TypeError, ValueError):
+        return 0
+
+
+def _reset_staging_for_fresh_download(paths):
+    """删除当前暂存目录并完全重置更新信息，供下一轮完整重新下载。
+
+    清空压缩包、解压目录、结果/日志与 ``state.json``，把 ``attempts`` 归零；
+    返回新的初始状态。随后正常流程会重新下载、校验、解压并写入新状态。
+    """
+    _rmtree_retry(paths.root, attempts=20)
+    paths.ensure_dirs()
+    state = {"target_version": paths.version, "attempts": 0}
+    save_state(paths, state)
+    return state
+
+
 def _read_current_version(install_root):
     """从安装目录配置里读取当前版本号。"""
     try:
@@ -614,7 +638,16 @@ def install_version(version_name, url, *, install_root=None, gui=None,
                previous_result.get("stage", "?"),
                previous_result.get("error", "")))
 
-    if str(state.get("target_version") or "") != version:
+    same_target = str(state.get("target_version") or "") == version
+    attempts = _attempt_count(state)
+    if same_target and attempts >= MAX_UPDATE_ATTEMPTS:
+        # 同一版本已经连续尝试 MAX_UPDATE_ATTEMPTS 次仍未成功：不再复用可能
+        # 损坏的旧包，而是删除现有包、完全重置更新状态（attempts 归零）后触发
+        # 一次完整重新下载；强制更新流程继续，不因失败次数而放弃。
+        status(f"已连续 {attempts} 次更新未成功，删除本地更新包并重新完整下载…")
+        state = _reset_staging_for_fresh_download(paths)
+        previous_result = {}
+    elif not same_target:
         _clean_other_versions(paths)
         state = {"target_version": version, "attempts": 0}
         save_state(paths, state)
