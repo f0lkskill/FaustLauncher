@@ -9,19 +9,19 @@
   background: linear-gradient(180deg,
     var(--titlebar-from, rgba(38, 58, 99, .88)),
     var(--titlebar-to, rgba(24, 38, 70, .76)));
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  /* 去掉 backdrop-filter: WebView2 下合成层会禁用子像素抗锯齿, 导致标题文字发虚 */
   border-bottom: 1px solid var(--titlebar-border, rgba(var(--accent-rgb), .2));
   -webkit-user-select: none; user-select: none;
   -webkit-app-region: no-drag;
 }
 .tb-drag { display: flex; align-items: center; gap: 8px; padding: 0 12px; height: 100%; flex: 1; cursor: default; -webkit-app-region: no-drag; }
 .tb-icon { width: 20px; height: 20px; object-fit: contain; border-radius: 5px; }
-.tb-title { font-size: 13px; font-weight: 600; color: var(--text-2); letter-spacing: .3px; }
+.tb-title { font-size: 13px; font-weight: 600; color: var(--text-2); letter-spacing: .3px; -webkit-font-smoothing: auto; }
 .tb-actions { display: flex; height: 100%; }
 .tb-btn {
   width: 46px; height: 100%; border: none; background: transparent;
   color: var(--text-2); font-size: 14px; cursor: pointer; outline: none;
+  -webkit-font-smoothing: auto;
   appearance: none; -webkit-appearance: none; box-shadow: none;
   -webkit-app-region: no-drag;
   display: inline-flex; align-items: center; justify-content: center;

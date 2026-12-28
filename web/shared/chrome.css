@@ -17,8 +17,7 @@
   background: linear-gradient(180deg,
     var(--titlebar-from, rgba(38, 58, 99, .927)),
     var(--titlebar-to, rgba(24, 38, 70, .867)));
-  backdrop-filter: blur(14px);
-  -webkit-backdrop-filter: blur(14px);
+  /* 去掉 backdrop-filter: WebView2 下合成层会禁用子像素抗锯齿, 导致标题文字发虚 */
   border-bottom: 1px solid var(--titlebar-border, rgba(var(--accent-rgb, 55, 148, 255), .2));
   -webkit-user-select: none; user-select: none;
   -webkit-app-region: no-drag;
@@ -38,6 +37,8 @@
 #fl-titlebar .tb-title {
   font-size: 13px; font-weight: 600; letter-spacing: .3px;
   color: var(--text-2, #b0b7c3);
+  /* 子窗口主题层全局开启了 antialiased, 标题栏恢复默认字体平滑以保持清晰 */
+  -webkit-font-smoothing: auto;
   overflow: hidden; text-overflow: ellipsis; white-space: nowrap;
 }
 
@@ -50,6 +51,7 @@
   display: inline-flex; align-items: center; justify-content: center;
   transition: background-color .15s ease, color .15s ease;
   font-family: inherit;
+  -webkit-font-smoothing: auto;
 }
 #fl-titlebar .tb-btn:focus,
 #fl-titlebar .tb-btn:focus-visible,
