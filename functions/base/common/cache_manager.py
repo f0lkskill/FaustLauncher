@@ -71,14 +71,11 @@ REAL_CACHE_PATHS = (
     "il2cpp_exports",
     "lanzou_cooldown.json",
     "lanzou_links.json",
-    "new_version",
-    "new_version_pkg",
     "res_icons",
     "theme_icons",
     "update_bak",
     "update_choice.json",
     "update_tmp",
-    "updater.log",
     "webnote",
     "workshop",
 )
@@ -90,7 +87,6 @@ CACHE_BUSINESS_SPECS = (
     ("functions.base.ui.skin_store", None, "theme_icons"),
     ("functions.webFunc.Webnote", None, "webnote"),
     ("functions.web_update.lanzou_utils", None, "lanzou_links.json"),
-    ("functions.update.version_utils", None, "new_version"),
     ("functions.pages.app.app_web", None, "res_icons"),
     ("functions.pages.download.download_center", None, "icons"),
     ("functions.launcher.icons", None, "icons"),
@@ -498,8 +494,6 @@ class CacheManager:
             return "lanzou_links.json"
         if "icon" in joined or "icon_cache" in module_lower:
             return "icons"
-        if "version_utils" in module_lower or "sync_setting" in module_lower:
-            return "new_version"
         if "addon_host" in module_lower:
             return "addon_host.lock"
         if "mod_utils" in module_lower:
