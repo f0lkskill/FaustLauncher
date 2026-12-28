@@ -109,6 +109,9 @@ function syncResActions() {
   const a = $('#res-actions-addon'), m = $('#res-actions-mod');
   if (a) a.hidden = kind !== 'addon';
   if (m) m.hidden = kind !== 'mod';
+  // 强卸载全部 Mod 只与 Mod 分区相关, 插件分区下不显示该入口
+  const forceBtn = $('#btn-force-uninstall-mods');
+  if (forceBtn) forceBtn.hidden = kind !== 'mod';
 }
 
 // 绝对依赖库由启动器维护，不允许用户手动重装（例如 WarpHook）。
