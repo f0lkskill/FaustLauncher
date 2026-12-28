@@ -406,6 +406,22 @@ def _handle_existing_launcher_instance() -> bool:
     return False
 
 
+def detect_acquire_steam_ticket() -> bool:
+    """检测取票子进程入口（打包版专用参数）。
+
+    取票子进程必须走独立短命进程：主进程绝不加载 ``steam_api64.dll``，
+    否则 Steam 会把启动器登记为运行中的游戏，导致 ``steam://rungameid``
+    等待旧进程而不真正拉起游戏。这里必须在 :func:`base_load` 与单实例
+    检查之前分流，否则子进程会按普通启动器启动、被单实例逻辑以 0 退出，
+    给父进程空输出。
+    """
+    if "--acquire-steam-ticket" not in sys.argv:
+        return False
+    from functions.base.player_core.steam_ticket import run_ticket_process
+
+    raise SystemExit(run_ticket_process())
+
+
 def detect_ui_mode() -> bool:
     """检测界面mode。"""
     from functions.base.config.settings_manager import get_settings_manager
@@ -422,6 +438,8 @@ def detect_ui_mode() -> bool:
 def launch_app():
 
     """启动app。"""
+    detect_acquire_steam_ticket()
+
     base_load()
 
     for arg in sys.argv:
