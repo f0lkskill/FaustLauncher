@@ -4993,17 +4993,13 @@ if %errorlevel% equ 0 (
         return True
 
     def get_changelog(self):
-        """获取changelog。"""
+        """获取changelog（等待最新 version_info，失败时回退本地 CHANGELOG）。"""
         try:
-            from functions.base.config.web_config import get_webnote
-            from functions.webFunc.Webnote import Note
+            from functions.pages.notice.version_notify import load_version_info_text
             from json import loads
-            note = Note("version_info", get_webnote('version_info')[0])
-            # 首页更新内容只读缓存：启动更新检查时已拉取并写入 memo/磁盘，
-            # 打开主页不应再次完整请求 version_info。
-            note.read_cached_note_info()
-            if note.note_content.strip():
-                info = loads(note.note_content)
+            text, _used_cache = load_version_info_text()
+            if text.strip():
+                info = loads(text)
                 versions = info.get('versions', {})
                 if versions:
                     def _ver_key(v):
@@ -5108,17 +5104,15 @@ if %errorlevel% equ 0 (
     def check_update(self):
         """检查更新。"""
         try:
-            from functions.base.config.web_config import get_webnote
-            from functions.webFunc.Webnote import Note
             from json import loads
             from functions.base.config.settings_manager import get_settings_manager
+            from functions.pages.notice.version_notify import load_version_info_text
             sm = get_settings_manager()
             current = str(sm.get_setting('version_info') or '')
-            note = Note("version_info", get_webnote('version_info')[0])
-            note.fetch_note_info(allow_refresh=True)
-            if not note.note_content.strip():
+            text, _used_cache = load_version_info_text(allow_refresh=True)
+            if not text.strip():
                 return {'current': current, 'has_update': False, 'error': '未配置版本信息'}
-            info = loads(note.note_content)
+            info = loads(text)
             latest = str(info.get('latest_release_version') or '').strip()
             from functions.base.config.version_compare import (
                 is_newer_version, lookup_version_entry,
@@ -5167,7 +5161,7 @@ if %errorlevel% equ 0 (
             return False
 
     def get_version_modal(self):
-        """获取版本modal（手动打开时只读缓存，不重新请求云端）。"""
+        """获取版本modal（手动打开时等待最新 version_info，失败回退本地缓存）。"""
         try:
             from functions.pages.notice.version_notify import manual_payload
             payload = manual_payload()

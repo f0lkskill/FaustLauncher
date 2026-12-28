@@ -29,6 +29,33 @@ _DOWNLOAD_STATE = {"running": False}
 
 _MEM = {"info": None, "payload": None, "t": 0.0}
 
+#: 保护 ``version_info`` 的读取：并发调用（首页更新内容、启动更新检查、版本弹窗）
+#: 只让一个线程走网络，其余等待并复用刚拿到的最新内容。
+_VERSION_NOTE_LOCK = Lock()
+
+
+def load_version_info_text(cache_only=False, allow_refresh=False):
+    """读取云端 ``version_info`` 笔记原文。
+
+    默认优先等待/读取最新内容：本次启动内已从云端拿到的 memo（30 秒内）直接
+    复用，过期或没有时走网络；网络失败由 Webnote 回退磁盘缓存（``used_cache``
+    为 True）。并发调用串行化，避免启动时多个入口重复请求。``cache_only=True``
+    仅读本地缓存，不发起网络请求。
+
+    Returns:
+        tuple[str, bool]: ``(笔记原文, 是否来自本地缓存)``。
+    """
+    from functions.base.config.web_config import get_webnote
+    from functions.webFunc.Webnote import Note
+
+    with _VERSION_NOTE_LOCK:
+        note = Note("version_info", get_webnote("version_info")[0])
+        if cache_only:
+            note.read_cached_note_info()
+        else:
+            note.fetch_note_info(allow_refresh=bool(allow_refresh))
+        return str(note.note_content or ""), bool(getattr(note, "used_cache", False))
+
 def remember_version_info(info):
     """把最近一次版本信息放进进程内缓存。"""
     if not isinstance(info, dict):
@@ -129,19 +156,14 @@ def collect_version_info(allow_refresh=False, cache_only=False):
     current = str(get_settings_manager().get_setting("version_info") or "")
     result = {"current": current, "latest": "", "has_update": False, "entry": {}, "error": None}
     try:
-        from functions.base.config.web_config import get_webnote
-        from functions.webFunc.Webnote import Note
         from json import loads
 
-        note = Note("version_info", get_webnote("version_info")[0])
-        if cache_only:
-            note.read_cached_note_info()
-        else:
-            note.fetch_note_info(allow_refresh=bool(allow_refresh))
-        if not note.note_content.strip():
+        text, used_cache = load_version_info_text(
+            cache_only=cache_only, allow_refresh=bool(allow_refresh))
+        if not text.strip():
             result["error"] = "未配置版本信息 (云端不可用)"
             return result
-        info = loads(note.note_content)
+        info = loads(text)
         latest = str(info.get("latest_release_version") or "").strip()
         from functions.base.config.version_compare import (
             is_newer_version, lookup_version_entry,
@@ -149,7 +171,7 @@ def collect_version_info(allow_refresh=False, cache_only=False):
         entry = lookup_version_entry(info.get("versions"), latest) if latest else {}
         result["latest"] = latest
         result["entry"] = entry if isinstance(entry, dict) else {}
-        result["used_cache"] = bool(getattr(note, "used_cache", False))
+        result["used_cache"] = bool(used_cache)
         result["has_update"] = bool(latest and is_newer_version(latest, current))
         remember_version_info(result)
     except Exception as e:
@@ -337,23 +359,16 @@ def _download_and_install(version_name, url, push):
     os._exit(0)
 
 def manual_payload(refresh=False):
-    """用户手动点“版本信息”时用的 payload：始终只读缓存并取消强制更新标记。
+    """用户手动点“版本信息”时用的 payload。
 
-    首页点击版本信息不应重新请求云端：更新检查已在启动时完成并写入缓存，
-    这里只读取进程内缓存或本地磁盘缓存。``refresh`` 仅为兼容旧调用保留。
+    不再直接拿进程内旧 payload / 磁盘缓存兜底：优先读取最新 ``version_info``
+    （30 秒内本次启动已从云端拿到的内容直接复用，过期则等待网络、失败回退
+    本地缓存），再取消强制更新标记。
     """
-    payload = cached_version_payload()
-    if payload:
-        payload["forced"] = False
-        payload["auto_start"] = False
-        return payload
-    info = cached_version_info()
-    if not info:
-        print("[Update] 内存里还没有版本信息 (启动检查未完成), 用本地缓存兜底")
-        info = collect_version_info(cache_only=True)
+    info = collect_version_info(allow_refresh=bool(refresh))
     if info.get("error") and not info.get("latest"):
         return {
-            "error": info.get("error") or "本地没有缓存的版本信息",
+            "error": info.get("error") or "获取版本信息失败",
             "current": str(info.get("current") or ""),
             "latest": "",
             "has_update": False,

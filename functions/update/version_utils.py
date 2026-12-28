@@ -3,7 +3,6 @@
 from functions.webFunc import *
 from json import loads
 from functions.base.config.settings_manager import get_settings_manager
-from functions.base.config.web_config import get_webnote
 from threading import Thread
 from tkinter import messagebox
 from functions.web_update.zeroasso_download import download_and_extract_gui
@@ -109,10 +108,9 @@ def check_version_update(root):
     current_version: str = settings_manager.get_setting("version_info") # type: ignore
 
     need_update = False
-    version_note = Note("version_info", get_webnote('version_info')[0])
     try:
-        version_note.fetch_note_info(allow_refresh=True)
-        version_info = version_note.note_content
+        from functions.pages.notice.version_notify import load_version_info_text
+        version_info = load_version_info_text()
         if not version_info.strip():
             print("获取版本信息失败 (webnote 不可用或未配置)")
             return need_update, {}, current_version, None
