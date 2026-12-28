@@ -910,30 +910,20 @@ body.modal-open .res-card {
   animation: depCardShine 1.5s ease-in-out infinite;
   pointer-events: none;
 }
-.res-dep-list .res-card .res-icon.dep-icon-loading {
-  display: block;
-  background: linear-gradient(110deg,
-    rgba(var(--tint-rgb), .06) 22%,
-    rgba(var(--tint-rgb), .17) 42%,
-    rgba(var(--tint-rgb), .06) 62%);
-  background-size: 220% 100%;
-  border: 1px solid rgba(var(--tint-rgb), .08);
-  filter: none;
-  animation: depIconShimmer 1.3s linear infinite;
-}
+/* 加载中: 图标由 img.icon-loading 的圆环转圈表示;
+   尚未返回的版本/状态槽位隐藏, 描述位置显示一条微光骨架条 */
+.res-dep-list .res-card.dep-loading .res-dep-ver:empty,
+.res-dep-list .res-card.dep-loading .res-dep-state:empty { display: none; }
 .res-dep-list .res-card.dep-loading .res-dep-desc {
-  color: transparent;
-  background: linear-gradient(90deg,
-    rgba(var(--tint-rgb), .28) 0%,
-    rgba(var(--tint-rgb), .65) 45%,
-    rgba(var(--tint-rgb), .28) 72%);
+  display: block;
+  width: 72%; height: 12px; margin-top: 8px; border-radius: 6px;
+  background: linear-gradient(110deg,
+    rgba(var(--tint-rgb), .05) 22%,
+    rgba(var(--tint-rgb), .16) 42%,
+    rgba(var(--tint-rgb), .05) 62%);
   background-size: 220% 100%;
-  -webkit-background-clip: text; background-clip: text;
-  -webkit-text-fill-color: transparent;
-  animation: depTextShimmer 1.6s linear infinite;
-}
-.res-dep-list .res-card.dep-loading .res-dep-state.loading {
-  animation: depBadgePulse 1.4s ease-in-out infinite;
+  animation: depIconShimmer 1.3s linear infinite;
+  overflow: hidden;
 }
 @keyframes depCardBreath {
   0%, 100% { border-color: rgba(var(--tint-rgb), .12); }
@@ -947,13 +937,40 @@ body.modal-open .res-card {
   0%   { background-position: 130% 0; }
   100% { background-position: -130% 0; }
 }
-@keyframes depTextShimmer {
-  0%   { background-position: 130% 0; }
-  100% { background-position: -130% 0; }
+
+/* ---------- 依赖卡片完成态入场: 卡片回弹 + 图标弹入 + 文本/徽章依次显现 ---------- */
+.res-dep-list .res-card.dep-enter {
+  animation: depCardSettle .42s cubic-bezier(.22, .8, .36, 1) both;
 }
-@keyframes depBadgePulse {
-  0%, 100% { opacity: .55; }
-  50%      { opacity: 1; }
+.res-dep-list .res-card.dep-enter .res-icon {
+  animation: depIconPop .56s cubic-bezier(.34, 1.56, .64, 1) both;
+}
+.res-dep-list .res-card.dep-enter .res-dep-ver {
+  animation: depTextUp .36s cubic-bezier(.22, 1, .36, 1) .08s both;
+}
+.res-dep-list .res-card.dep-enter .res-dep-desc {
+  animation: depTextUp .42s cubic-bezier(.22, 1, .36, 1) .1s both;
+}
+.res-dep-list .res-card.dep-enter .res-dep-state {
+  animation: depBadgePop .42s cubic-bezier(.34, 1.56, .64, 1) .14s both;
+}
+@keyframes depCardSettle {
+  0%   { transform: scale(.985); border-color: rgba(var(--accent-rgb), .34); }
+  55%  { transform: scale(1.008); }
+  100% { transform: scale(1); border-color: rgba(var(--tint-rgb), .14); }
+}
+@keyframes depIconPop {
+  0%   { opacity: 0; transform: scale(.35) rotate(-8deg); }
+  60%  { opacity: 1; transform: scale(1.12) rotate(2deg); }
+  100% { opacity: 1; transform: scale(1) rotate(0deg); }
+}
+@keyframes depTextUp {
+  0%   { opacity: 0; transform: translateY(6px); }
+  100% { opacity: 1; transform: none; }
+}
+@keyframes depBadgePop {
+  0%   { opacity: 0; transform: scale(.65); }
+  100% { opacity: 1; transform: scale(1); }
 }
 .res-settings-scroll {
   max-height: 220px;
@@ -1289,8 +1306,8 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
     radial-gradient(420px 260px at 92% 24%, rgba(var(--info-rgb),.08), transparent 70%);
 }
 .hero-content { position: relative; padding: 30px 28px; flex: 1; min-width: 0; }
-.hero h1 { font-size: 30px; font-weight: 800; letter-spacing: .5px; }
-.hero-sub { color: var(--text-2); margin: 10px 0 22px; font-size: 14px; }
+.hero h1 { font-size: 30px; font-weight: 800; letter-spacing: .5px;}
+.hero-sub { color: var(--text-2); margin: 10px 0 12px; font-size: 14px; }
 .hero-actions { display: flex; gap: 12px; align-items: center; }
 .hero-mid { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
 

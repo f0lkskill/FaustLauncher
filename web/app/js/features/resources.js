@@ -692,17 +692,18 @@ function fillDepList(panel, item) {
       const lack = known && missing.indexOf(d) >= 0;
       const cls = known ? (lack ? 'missing' : 'ok') : 'loading';
       const label = known ? (lack ? '未安装' : '已安装') : '读取中…';
-      // 加载中: 整卡动画 + 图标/描述骨架, 不显示默认项目图标
+      // 加载中: 整卡流光动画 + CSS 既有图标转圈 + 文本骨架;
+      // 未加载完成的状态/版本/描述文本全部隐藏 (不显示"读取中")
       return '<div class="res-card dep-loading" data-dep-name="' + esc(d) + '">' +
         '<div class="res-card-main">' +
-        '<img class="res-icon dep-icon-loading" alt="">' +
+        '<img class="res-icon icon-loading" src="' + ICON_BLANK + '" alt="">' +
         '<div class="res-info">' +
           '<div class="res-title-row">' +
             '<span class="res-title">' + esc(d) + '</span>' +
             '<span class="res-ver-inline res-dep-ver"></span>' +
-            '<span class="res-dep-state ' + cls + '">' + label + '</span>' +
+            '<span class="res-dep-state"></span>' +
           '</div>' +
-          '<div class="res-desc res-dep-desc">读取中…</div>' +
+          '<div class="res-desc res-dep-desc"></div>' +
         '</div>' +
         '</div>' +
       '</div>';
@@ -713,10 +714,9 @@ function fillDepList(panel, item) {
     const row = rows[i];
     if (!row) return;
     const fill = function (info) {
-      row.classList.remove('dep-loading');
       const img = row.querySelector('.res-icon');
       if (img) {
-        img.classList.remove('dep-icon-loading');
+        img.classList.remove('icon-loading');
         img.src = (info && info.icon) ? info.icon : PROJECT_ICON;
       }
       const ver = row.querySelector('.res-dep-ver');
@@ -739,6 +739,11 @@ function fillDepList(panel, item) {
           state.textContent = '状态未知';
         }
       }
+      // 加载态 -> 完成态过渡: 先摘掉流光/骨架类, 强制重排后再挂入场类,
+      // 让图标弹入、版本/状态徽章与描述文字在同一帧依次显现。
+      row.classList.remove('dep-loading');
+      void row.offsetWidth;
+      row.classList.add('dep-enter');
     };
     if (!api) { fill(null); return; }
     // 插件和 Mod 的本地清单/云端目录不同，走各自后端接口。
