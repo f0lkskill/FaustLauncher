@@ -1331,7 +1331,8 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 }
 /* 整句显示完成后: 每个字按 --i 依次起跳, 循环形成波浪 */
 #greetings.wave .greet-ch {
-  animation: greetWave 2.8s ease-in-out infinite;
+  /* 每 1.5s 触发下一轮波浪: 长句上一轮还没传到末尾时下一轮就已开始, 允许叠加 */
+  animation: greetWave 1.5s ease-in-out infinite;
   animation-delay: calc(var(--i, 0) * 100ms);
 }
 @keyframes greetCharIn {
@@ -1339,9 +1340,9 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
   to   { opacity: 1; transform: translateY(0); }
 }
 @keyframes greetWave {
-  0%, 46%, 100% { transform: translateY(0); }
-  16% { transform: translateY(-3px); }
-  30% { transform: translateY(0); }
+  /* 起落仍占约 0.84s (与 2.8s 周期时一致), 其余时间停在原位等待下一轮 */
+  0%, 56%, 100% { transform: translateY(0); }
+  30% { transform: translateY(-3px); }
 }
 .hero-actions { display: flex; gap: 12px; align-items: center; }
 .hero-mid { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
