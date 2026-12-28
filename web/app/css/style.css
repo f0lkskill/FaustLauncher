@@ -2725,7 +2725,7 @@ button, a, input, select, textarea,
 /* ---------- 版本更新模态窗口 (应用内二级模态) ---------- */
 /* 强制更新: 无关闭按钮, 遮罩/Esc 均无效, 打开后自动开始下载
    普通展示: 右上角 ✕ 关闭
-   视觉: 圆角蒙版图标 + 应用字体标题 + 无分隔线留白排版, 完全跟随 App 主题 */
+   视觉: 品牌图标 + 应用字体标题 + 无分隔线留白排版, 完全跟随 App 主题 */
 .ver-overlay {
   position: fixed; inset: 0; z-index: 400;
   display: flex; align-items: center; justify-content: center;
@@ -2794,19 +2794,13 @@ body.no-hw .ver-card { animation: verCardInLite .38s cubic-bezier(.22, .9, .24, 
   opacity: .8;
 }
 
-/* ── 头部: 圆角蒙版图标 + 标题 + 版本跨度 ── */
+/* ── 头部: 品牌图标 + 标题 + 版本跨度 ── */
 .ver-head { display: flex; align-items: center; gap: 14px; padding: 22px 24px 14px; }
-/* 图标蒙版: 与资源卡片一致, 圆角裁切 + 轻投影, 不直接裸露原图方框 */
 .ver-mark {
-  width: 46px; height: 46px; flex-shrink: 0;
-  display: flex; align-items: center; justify-content: center;
-  border-radius: 11px; overflow: hidden;
-  background: rgba(var(--tint-rgb), .045);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, .32), inset 0 0 0 1px rgba(var(--tint-rgb), .06);
-}
-.ver-mark img {
-  width: 100%; height: 100%; display: block;
-  object-fit: cover; object-position: center;
+  width: 40px; height: 40px; flex-shrink: 0;
+  object-fit: contain; object-position: center;
+  background: transparent; border-radius: 0; box-shadow: none;
+  filter: drop-shadow(0 4px 10px rgba(0, 0, 0, .4));
   -webkit-user-drag: none;
 }
 .ver-head-main { flex: 1; min-width: 0; }
@@ -2849,11 +2843,11 @@ body.no-hw .ver-card { animation: verCardInLite .38s cubic-bezier(.22, .9, .24, 
 }
 .ver-submeta-link:hover { text-decoration: underline; }
 
-/* ── 更新说明正文: 无边框文档区, 底部渐隐提示可滚动 ── */
+/* ── 更新说明正文: 无边框文档区, 上下两端渐隐提示可滚动 ── */
 .ver-doc {
   flex: 1; min-height: 88px; overflow-y: auto;
-  -webkit-mask-image: linear-gradient(180deg, #000 calc(100% - 22px), transparent);
-  mask-image: linear-gradient(180deg, #000 calc(100% - 22px), transparent);
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(180deg, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
 }
 .ver-doc::-webkit-scrollbar { width: 8px; }
 .ver-doc::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, .22); border-radius: 4px; }
