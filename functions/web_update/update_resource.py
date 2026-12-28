@@ -114,6 +114,11 @@ def check_resource_update(dow_root):
                 break
             if not _safe_resource(name) or not isinstance(info, dict):
                 continue
+            # 禁用的资源不参与启动时的自动更新检查：既不校验版本也不下载，
+            # 保留本地已有内容（若已安装）不动，避免把云端下架/停用的资源重新拉回。
+            if info.get("disabled"):
+                print(f"[Resource] 跳过已禁用的资源: {name}")
+                continue
             if not info.get("url") or "version_info" not in info:
                 continue
 
