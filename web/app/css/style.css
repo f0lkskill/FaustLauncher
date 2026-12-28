@@ -1325,6 +1325,14 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 }
 #greetings:hover { color: var(--text); }
 #greetings:focus-visible { outline: 1px solid rgba(var(--accent-rgb), .6); outline-offset: 4px; border-radius: 4px; }
+#greetings .greet-ch {
+  display: inline-block; white-space: pre;
+  animation: greetCharIn .28s cubic-bezier(.22, 1, .36, 1) both;
+}
+@keyframes greetCharIn {
+  from { opacity: 0; transform: translateY(6px); }
+  to   { opacity: 1; transform: translateY(0); }
+}
 .hero-actions { display: flex; gap: 12px; align-items: center; }
 .hero-mid { display: flex; align-items: center; justify-content: space-between; gap: 24px; flex-wrap: wrap; }
 

@@ -100,13 +100,13 @@ function pickHeroTip(list) {
   return list[idx];
 }
 
-// 逐字停顿: 标点处停顿更长, 空白处更快, 其余带轻微随机抖动, 模拟自然书写节奏
+// 逐字停顿: 整体节奏偏快, 标点处稍作停顿, 其余带轻微随机抖动, 模拟自然书写
 function heroTipDelay(ch) {
-  if (/[，。！？；：、,.!?;:…]/.test(ch)) return 150 + Math.random() * 140;
-  if (/[—～~]/.test(ch)) return 90 + Math.random() * 70;
-  if (/[“”"'‘’《》「」『』（）()【】]/.test(ch)) return 55 + Math.random() * 45;
-  if (/\s/.test(ch)) return 22 + Math.random() * 26;
-  return 46 + Math.random() * 60;
+  if (/[，。！？；：、,.!?;:…]/.test(ch)) return 60 + Math.random() * 55;
+  if (/[—～~]/.test(ch)) return 36 + Math.random() * 28;
+  if (/[“”"'‘’《》「」『』（）()【】]/.test(ch)) return 22 + Math.random() * 20;
+  if (/\s/.test(ch)) return 10 + Math.random() * 12;
+  return 16 + Math.random() * 22;
 }
 
 function typeHeroGreeting(text, seq) {
@@ -115,7 +115,6 @@ function typeHeroGreeting(text, seq) {
   if (!box || !textEl) return;
   textEl.textContent = '';
   box.setAttribute('aria-label', text);
-  box.title = text + '（点击换一条）';
   const chars = Array.from(text);
   let i = 0;
   const step = () => {
@@ -124,11 +123,14 @@ function typeHeroGreeting(text, seq) {
       _heroTipTimer = null;
       return;
     }
-    textEl.textContent += chars[i++];
-    const delay = i === 1 ? 160 + Math.random() * 120 : heroTipDelay(chars[i - 1]);
-    _heroTipTimer = setTimeout(step, delay);
+    // 每个字符独立成 span, 由 CSS 播位移 + 淡入动画, 新字符落位更自然
+    const span = document.createElement('span');
+    span.className = 'greet-ch';
+    span.textContent = chars[i++];
+    textEl.appendChild(span);
+    _heroTipTimer = setTimeout(step, heroTipDelay(chars[i - 1]));
   };
-  _heroTipTimer = setTimeout(step, 180 + Math.random() * 140);
+  _heroTipTimer = setTimeout(step, 120 + Math.random() * 80);
 }
 
 async function playHeroGreeting() {
