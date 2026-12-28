@@ -2821,12 +2821,14 @@ body.no-hw .ver-card { animation: verCardInLite .38s cubic-bezier(.22, .9, .24, 
   font-size: 13.5px; font-weight: 600; color: var(--text-2);
 }
 .ver-x {
-  flex-shrink: 0; width: 30px; height: 30px; margin-left: auto;
+  flex-shrink: 0; width: 34px; height: 34px;
+  margin: -6px -4px 0 auto;
   display: flex; align-items: center; justify-content: center;
-  background: transparent; border: none; border-radius: 7px; cursor: pointer;
+  background: transparent; border: none; border-radius: 8px; cursor: pointer;
   color: var(--text-3); font-size: 12px; line-height: 1;
   transition: background .18s ease, color .18s ease;
 }
+.ver-x .ico { width: 15px; height: 15px; }
 .ver-x:hover { background: rgba(var(--tint-rgb), .07); color: var(--text); }
 
 /* ── 说明标题栏 (无分隔线, 仅留白区分) ── */
@@ -2843,9 +2845,22 @@ body.no-hw .ver-card { animation: verCardInLite .38s cubic-bezier(.22, .9, .24, 
 }
 .ver-submeta-link:hover { text-decoration: underline; }
 
-/* ── 更新说明正文: 无边框文档区, 上下两端渐隐提示可滚动 ── */
+/* ── 更新说明正文: 无边框文档区, 顶部/底部渐隐仅在可滚到对应位置时出现 ── */
 .ver-doc {
   flex: 1; min-height: 88px; overflow-y: auto;
+}
+/* 滚到顶部附近时, 顶部先渐隐, 避免内容被生硬截断 */
+.ver-doc.doc-can-up {
+  -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 22px, #000 100%);
+  mask-image: linear-gradient(180deg, transparent 0, #000 22px, #000 100%);
+}
+/* 未滚到底部时, 底部先渐隐, 提示下面还有内容 */
+.ver-doc.doc-can-down {
+  -webkit-mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - 22px), transparent 100%);
+  mask-image: linear-gradient(180deg, #000 0, #000 calc(100% - 22px), transparent 100%);
+}
+/* 上下都在滚动时, 两端同时渐隐 */
+.ver-doc.doc-can-up.doc-can-down {
   -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
   mask-image: linear-gradient(180deg, transparent 0, #000 22px, #000 calc(100% - 22px), transparent 100%);
 }

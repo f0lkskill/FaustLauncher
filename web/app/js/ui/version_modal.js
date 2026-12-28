@@ -75,6 +75,16 @@ function verProgressShow(show) {
   el.classList.remove('ver-in');
   void el.offsetWidth;             // 强制重排, 让入场动画可重复触发
   el.classList.add('ver-in');
+  // 进度区展开后正文高度变化, 重新判断上下渐隐
+  syncVerDocMask();
+}
+
+// 正文滚动到顶部/底部附近时才显示对应渐隐, 避免未滚动就先露渐变
+function syncVerDocMask() {
+  const doc = verModalEl && verModalEl.querySelector('.ver-doc');
+  if (!doc) return;
+  doc.classList.toggle('doc-can-up', doc.scrollTop > 1);
+  doc.classList.toggle('doc-can-down', doc.scrollTop + doc.clientHeight < doc.scrollHeight - 1);
 }
 
 function verSetLabel(text, state) {
@@ -192,6 +202,12 @@ function openVersionModal(d) {
     '</div>';
   document.body.appendChild(panel);
   verModalEl = panel;
+
+  const doc = panel.querySelector('.ver-doc');
+  if (doc) {
+    syncVerDocMask();
+    doc.addEventListener('scroll', syncVerDocMask, { passive: true });
+  }
 
   if (!forced) {
     const closeBtn = document.getElementById('ver-close');
