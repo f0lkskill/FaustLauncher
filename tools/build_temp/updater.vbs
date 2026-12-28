@@ -577,13 +577,10 @@ Function ProcessMatchesTarget(pidVal, ppidVal, nme, epath, cmd)
         End If
     End If
 
-    If low = "msedgewebview2.exe" Then
-        If InStr(1, lowCmd, "webview-exe-name=faustlauncher", vbTextCompare) > 0 Or _
-           InStr(1, lowCmd, "faustlauncher", vbTextCompare) > 0 Then
-            ProcessMatchesTarget = True
-            Exit Function
-        End If
-    End If
+    ' Never match msedgewebview2.exe by name/command line alone: every
+    ' FaustLauncher installation (and its tests) uses the same WebView2
+    ' strings, so a global match would kill other running launchers' UI.
+    ' Target WebView2 processes are collected as descendants below.
 End Function
 
 Function CollectTargetPids()
@@ -631,7 +628,10 @@ Function CollectTargetPids()
         For i = 0 To n - 1
             If pids(i) > 4 And pids(i) <> selfPid Then
                 If Not dict.Exists(CStr(pids(i))) Then
-                    If dict.Exists(CStr(ppids(i))) Then
+                    ' Seed from the original launcher pid even after it exited:
+                    ' WebView2 children keep ParentProcessId = pidNum, so this
+                    ' still scopes cleanup to the install being updated.
+                    If dict.Exists(CStr(ppids(i))) Or (pidNum > 0 And ppids(i) = pidNum) Then
                         dict.Add CStr(pids(i)), names(i)
                         changed = True
                     End If
@@ -643,7 +643,7 @@ End Function
 
 Sub KillTargetProcesses(reason)
     On Error Resume Next
-    Dim dict, wmi, col, proc, key, pidVal, killed, attempt
+    Dim dict, fresh, wmi, col, proc, key, pidVal, killed, attempt
     If selfPid = 0 Then selfPid = FindSelfPid()
     Set dict = CollectTargetPids()
     If dict.Count = 0 Then Exit Sub
@@ -668,8 +668,15 @@ Sub KillTargetProcesses(reason)
             End If
         Next
         WScript.Sleep 100
-        Set dict = CollectTargetPids()
-        If dict.Count = 0 Then Exit For
+        ' Keep previously collected pids: once a parent is gone its children
+        ' (e.g. WebView2 after the launcher exits) can no longer be found by
+        ' walking ParentProcessId, but they still belong to this update.
+        Set fresh = CollectTargetPids()
+        If fresh.Count = 0 Then Exit For
+        For Each key In fresh.Keys
+            If Not dict.Exists(CStr(key)) Then dict.Add CStr(key), fresh(key)
+        Next
+        Set fresh = Nothing
     Next
     If Len(killed) > 0 Then
         LogLine "terminated processes [" & reason & "]:" & killed
