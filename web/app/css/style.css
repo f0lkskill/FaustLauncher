@@ -891,6 +891,70 @@ body.modal-open .res-card {
               0 0 12px rgba(var(--accent-rgb), .12);
 }
 .res-dep-list .res-card:hover .res-dep-desc { color: var(--text-2); }
+
+/* ---------- 依赖卡片加载态: 整卡流光呼吸 + 图标/文字骨架微光 ---------- */
+.res-dep-list .res-card.dep-loading {
+  position: relative; overflow: hidden;
+  animation: cardPopIn .38s cubic-bezier(.22,.8,.36,1) backwards,
+             depCardBreath 1.9s ease-in-out infinite;
+}
+.res-dep-list .res-card.dep-loading::after {
+  content: ""; position: absolute; inset: 0; border-radius: inherit;
+  background: linear-gradient(105deg,
+    transparent 16%,
+    rgba(var(--tint-rgb), .05) 32%,
+    rgba(var(--tint-rgb), .14) 50%,
+    rgba(var(--tint-rgb), .05) 68%,
+    transparent 84%);
+  transform: translateX(-100%);
+  animation: depCardShine 1.5s ease-in-out infinite;
+  pointer-events: none;
+}
+.res-dep-list .res-card .res-icon.dep-icon-loading {
+  display: block;
+  background: linear-gradient(110deg,
+    rgba(var(--tint-rgb), .06) 22%,
+    rgba(var(--tint-rgb), .17) 42%,
+    rgba(var(--tint-rgb), .06) 62%);
+  background-size: 220% 100%;
+  border: 1px solid rgba(var(--tint-rgb), .08);
+  filter: none;
+  animation: depIconShimmer 1.3s linear infinite;
+}
+.res-dep-list .res-card.dep-loading .res-dep-desc {
+  color: transparent;
+  background: linear-gradient(90deg,
+    rgba(var(--tint-rgb), .28) 0%,
+    rgba(var(--tint-rgb), .65) 45%,
+    rgba(var(--tint-rgb), .28) 72%);
+  background-size: 220% 100%;
+  -webkit-background-clip: text; background-clip: text;
+  -webkit-text-fill-color: transparent;
+  animation: depTextShimmer 1.6s linear infinite;
+}
+.res-dep-list .res-card.dep-loading .res-dep-state.loading {
+  animation: depBadgePulse 1.4s ease-in-out infinite;
+}
+@keyframes depCardBreath {
+  0%, 100% { border-color: rgba(var(--tint-rgb), .12); }
+  50%      { border-color: rgba(var(--accent-rgb), .34); }
+}
+@keyframes depCardShine {
+  0%   { transform: translateX(-100%); }
+  100% { transform: translateX(100%); }
+}
+@keyframes depIconShimmer {
+  0%   { background-position: 130% 0; }
+  100% { background-position: -130% 0; }
+}
+@keyframes depTextShimmer {
+  0%   { background-position: 130% 0; }
+  100% { background-position: -130% 0; }
+}
+@keyframes depBadgePulse {
+  0%, 100% { opacity: .55; }
+  50%      { opacity: 1; }
+}
 .res-settings-scroll {
   max-height: 220px;
   overflow-y: auto;

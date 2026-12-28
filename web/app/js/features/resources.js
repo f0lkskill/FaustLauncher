@@ -692,9 +692,10 @@ function fillDepList(panel, item) {
       const lack = known && missing.indexOf(d) >= 0;
       const cls = known ? (lack ? 'missing' : 'ok') : 'loading';
       const label = known ? (lack ? '未安装' : '已安装') : '读取中…';
-      return '<div class="res-card' + (lack ? ' disabled' : '') + '" data-dep-name="' + esc(d) + '">' +
+      // 加载中: 整卡动画 + 图标/描述骨架, 不显示默认项目图标
+      return '<div class="res-card dep-loading" data-dep-name="' + esc(d) + '">' +
         '<div class="res-card-main">' +
-        '<img class="res-icon" src="' + PROJECT_ICON + '" alt="">' +
+        '<img class="res-icon dep-icon-loading" alt="">' +
         '<div class="res-info">' +
           '<div class="res-title-row">' +
             '<span class="res-title">' + esc(d) + '</span>' +
@@ -712,8 +713,12 @@ function fillDepList(panel, item) {
     const row = rows[i];
     if (!row) return;
     const fill = function (info) {
+      row.classList.remove('dep-loading');
       const img = row.querySelector('.res-icon');
-      if (info && info.icon && img) img.src = info.icon;
+      if (img) {
+        img.classList.remove('dep-icon-loading');
+        img.src = (info && info.icon) ? info.icon : PROJECT_ICON;
+      }
       const ver = row.querySelector('.res-dep-ver');
       if (ver) ver.textContent = (info && info.version) ? 'v' + info.version : '';
       const desc = row.querySelector('.res-dep-desc');
