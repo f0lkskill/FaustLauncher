@@ -1625,9 +1625,10 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
   width: 210px; height: 210px;
   z-index: 0; pointer-events: none; user-select: none;
   opacity: 0;
-  /* 更长的径向衰减, 让水印边缘完全融进卡片背景 */
-  -webkit-mask-image: radial-gradient(circle at 52% 54%, #000 0%, rgba(0,0,0,.9) 26%, rgba(0,0,0,.6) 45%, rgba(0,0,0,.28) 62%, rgba(0,0,0,.08) 76%, transparent 88%);
-  mask-image: radial-gradient(circle at 52% 54%, #000 0%, rgba(0,0,0,.9) 26%, rgba(0,0,0,.6) 45%, rgba(0,0,0,.28) 62%, rgba(0,0,0,.08) 76%, transparent 88%);
+  /* 明确半径的圆形蒙版: 在到达元素上/左边界前就衰减到完全透明,
+     避免图标方形边缘在卡片上留下可见的直线边框 */
+  -webkit-mask-image: radial-gradient(circle 108px at 56% 56%, #000 0%, rgba(0,0,0,.88) 30%, rgba(0,0,0,.55) 55%, rgba(0,0,0,.2) 80%, transparent 100%);
+  mask-image: radial-gradient(circle 108px at 56% 56%, #000 0%, rgba(0,0,0,.88) 30%, rgba(0,0,0,.55) 55%, rgba(0,0,0,.2) 80%, transparent 100%);
 }
 .rec-watermark.show { animation: recWmFade .34s cubic-bezier(.22, 1, .36, 1) both; }
 .rec-watermark img {
@@ -1641,8 +1642,8 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 }
 @keyframes recWmFade { from { opacity: 0; } to { opacity: .18; } }
 @keyframes recWmIcon {
-  from { opacity: 0; transform: scale(.66) rotate(-8deg); }
-  to   { opacity: 1; transform: scale(1) rotate(0deg); }
+  from { opacity: 0; transform: scale(.66); }
+  to   { opacity: 1; transform: scale(1); }
 }
 .rec-body, .rec-foot { position: relative; z-index: 1; }
 .rec-body { flex: 1; min-height: 96px; overflow-y: auto; max-height: 320px; cursor: pointer; transition: transform .12s ease; }
