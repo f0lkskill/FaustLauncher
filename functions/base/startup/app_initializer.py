@@ -485,6 +485,15 @@ def launch_app():
     # 都已经 return 了，剩下的是用户真的打开了启动器这条路径。
     _start_steam_binding_reconcile()
 
+    # 上次更新器写回失败（已自动回滚）时，在正常启动界面前弹出简明错误提示和原始
+    # 错误信息；只提示一次。辅助窗口/--launcher-mode 等路径在上面已经 return。
+    try:
+        from functions.update.version_staging import report_pending_update_failure
+        report_pending_update_failure()
+    except Exception as _uf_err:  # noqa: BLE001 - 提示失败不影响启动
+        print(f"[Update] 弹出上次更新失败提示异常(忽略): "
+              f"{type(_uf_err).__name__}: {_uf_err}")
+
     if detect_ui_mode():
         return
 

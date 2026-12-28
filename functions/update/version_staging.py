@@ -123,14 +123,8 @@ def save_state(paths, state):
     return data
 
 
-def read_updater_result(paths):
-    """读取 updater.vbs 写回的简单 ``key=value`` 结果文件。"""
-    result = {}
-    try:
-        with open(paths.result_file, "rb") as stream:
-            raw = stream.read()
-    except OSError:
-        return result
+def _parse_result_text(raw):
+    """把 updater.vbs 结果文件的原始字节解析成 ``key=value`` 字典。"""
     text = ""
     for encoding in ("utf-8-sig", "utf-16", "gb18030"):
         try:
@@ -140,11 +134,108 @@ def read_updater_result(paths):
             continue
     if not text:
         text = raw.decode("utf-8", "replace")
+    result = {}
     for line in text.splitlines():
         if "=" not in line:
             continue
         key, value = line.split("=", 1)
         result[key.strip()] = value.strip()
+    return result
+
+
+def read_updater_result(paths):
+    """读取 updater.vbs 写回的简单 ``key=value`` 结果文件。"""
+    try:
+        with open(paths.result_file, "rb") as stream:
+            raw = stream.read()
+    except OSError:
+        return {}
+    return _parse_result_text(raw)
+
+
+#: 更新器失败阶段 → 面向用户的简明提示。
+_UPDATE_FAILURE_HINTS = {
+    "validate": "更新包结构不完整",
+    "wait": "等待启动器退出超时",
+    "stage": "准备更新文件失败",
+    "commit": "写入新版本失败，已回滚到当前版本",
+    "launch": "重新启动新版本失败",
+    "relaunch": "重新启动新版本失败",
+}
+
+
+def format_update_failure(result):
+    """把一次更新失败整理成简明提示和带原始错误的文案。
+
+    Returns:
+        tuple[str, str]: ``(简明提示, 完整弹窗文案)``。
+    """
+    result = result if isinstance(result, dict) else {}
+    stage = str(result.get("stage") or "").strip()
+    hint = _UPDATE_FAILURE_HINTS.get(stage, "更新未完成")
+    if stage:
+        hint = f"{hint}（阶段：{stage}）"
+    raw_error = str(result.get("error") or "").strip() or "未知错误"
+    body = hint + "\n\n原始错误：" + raw_error
+    return hint, body
+
+
+def take_update_failure(install_root=None, versions_base=None):
+    """读取并消费上一次更新器写回的失败结果。
+
+    读取到 ``status=failed`` 后会删除结果文件，保证同一次失败只提示一次；
+    下一位更新器写回新结果时才会再次提示。
+
+    Returns:
+        dict: 含 ``version/stage/error/time``；没有失败时返回 ``{}``。
+    """
+    root = os.path.abspath(install_root or get_install_root())
+    stage_root = _install_stage_root(root, versions_base)
+    result_path = os.path.join(stage_root, "updater_result.txt")
+    try:
+        with open(result_path, "rb") as stream:
+            raw = stream.read()
+    except OSError:
+        return {}
+    result = _parse_result_text(raw)
+    if result.get("status") != "failed":
+        return {}
+    try:
+        os.remove(result_path)
+    except OSError:
+        pass
+    return result
+
+
+def notify_update_failure(result):
+    """用系统消息框弹出更新失败提示（简明提示 + 原始错误）。
+
+    Returns:
+        tuple[str, str]: ``(简明提示, 弹窗文案)``；没有失败结果时返回 ``("", "")``。
+    """
+    if not result:
+        return "", ""
+    hint, body = format_update_failure(result)
+    print(f"[Update] {hint} | 原始错误: {result.get('error', '')}")
+    try:
+        import ctypes
+
+        ctypes.windll.user32.MessageBoxW(None, body, "更新失败", 0x10)
+    except Exception as exc:  # noqa: BLE001 - 提示失败不影响启动
+        print(f"[Update] 弹出更新失败提示失败: {type(exc).__name__}: {exc}")
+    return hint, body
+
+
+def report_pending_update_failure(install_root=None, versions_base=None):
+    """启动时若上次更新器失败，消费结果并弹出错误提示。
+
+    Returns:
+        dict: 被消费的失败结果；没有失败返回 ``{}``。
+    """
+    result = take_update_failure(
+        install_root=install_root, versions_base=versions_base)
+    if result:
+        notify_update_failure(result)
     return result
 
 

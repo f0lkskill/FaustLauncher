@@ -46,6 +46,8 @@
 │   current == target  → 更新已落地：删整个暂存目录、清旧 cache\new_version*         │
 │   target  > current  → 更新未完成：保留 zip/解压目录，下次直接复用重试            │
 │   其它              → 直接删暂存                                                  │
+│ 上次更新器写回 failed → 启动界面之前弹出「更新失败」消息框：简明提示 + 原始错误   │
+│   （结果被消费一次，不重复弹；日志仍保留在 logs\updater.log）                      │
 │ 下次 install_version 开头会打印上次 updater_result.txt 的 status/stage/error      │
 └────────────────────────────────────────────────────────────────────────────────────┘
 ```
@@ -62,15 +64,15 @@
 | └ `updater_result.txt` | 更新器写出 | 最近一次结果：`version/status/stage/error/time` |
 | └ `logs\updater.log` | 更新器写出 | 更新器逐步日志（每次启动 mode/pid/elevated、失败原因、回滚） |
 | `%TEMP%\FaustUpdater-<rand>\updater.vbs` | 启动更新器瞬间 | 更新脚本副本，避免脚本自身被占用或受安装目录权限影响 |
-| `<事务基>\update_tmp`（`stageRoot`） | 写回期间 | 新版本在安装盘的暂存副本 |
-| `<事务基>\update_bak`（`bakRoot`） | 写回期间 | 旧文件备份（回滚用） |
+| `<安装目录>\cache\update_tmp`（`stageRoot`） | 写回期间 | 新版本在安装盘的暂存副本 |
+| `<安装目录>\cache\update_bak`（`bakRoot`） | 写回期间 | 旧文件备份（回滚用） |
 
-**事务基规则**：`stageRoot`/`bakRoot` 必须与安装目录**同盘符**——`FileSystemObject.MoveFolder` 只能同盘改名，
-跨盘会报错误 70（没有权限）。
-- 暂存根与安装目录同盘：`<事务基> = stageBase`（即 LOCALAPPDATA 下）。
-- 不同盘（如安装在 `D:\FaustLauncher`、暂存在 C:）：`<事务基> = <安装目录>\cache`
-  （`update_tmp` / `update_bak` 落在 `D:\FaustLauncher\cache\`）。
-- 下载/解压始终留在 `%LOCALAPPDATA%`，只有"换文件"用的两个目录跟随安装盘。
+**一条固定规则**：下载/解压缓存永远在 `%LOCALAPPDATA%`（C:），写回事务区永远在
+`<安装目录>\cache`（安装盘）。`updater.vbs` 的提交阶段全部是同盘改名：
+`FileSystemObject.MoveFolder` 不支持跨盘（错误 70「没有权限」），而把事务区固定到
+安装盘后，提交/回滚里的 `MoveFolder`、`MoveFile` 都只在安装盘内改名，不存在跨盘移动。
+跨盘只发生一次：`stage` 步骤用 `CopyFolder`/`CopyFile` 把新版本从 C 的缓存复制到
+安装盘的 `update_tmp`（复制本身支持跨盘）。
 
 ## 这样设计的原因
 
@@ -89,6 +91,10 @@
   `<安装目录>\cache\new_version\FaustLauncher` 并直接调 `updater.vbs`（无参数）。
 - **为什么更新后要 `NormalizeInstallAcl`**：提权写回可能留下"仅管理员/无所有者"ACL，
   导致普通权限运行的启动器/游戏读不到文件；写回后统一给 `lang` 目录归一化 ACL。
+- **为什么失败要弹窗**：更新器在启动器退出后运行，失败发生在后台进程里（写日志后
+  自动回滚并重新拉起旧启动器），用户原本看不到任何提示。启动器再次启动时会读取
+  `updater_result.txt` 里 `status=failed` 的结果，弹出「更新失败」消息框：先给出
+  对应阶段的简明提示，再附上原始错误（`error=` 字段），然后消费掉这条结果。
 
 ## 失败排查顺序
 
@@ -96,12 +102,13 @@
 2. 同目录 `logs\updater.log` → 看 `updater start ... elevated=...`、`commit failed: ...`、
    `rollback ...`、`terminated processes [...]`。
 3. 同目录 `state.json` → `target_version / attempts / phase / last_error`。
-4. 安装目录存在旧文件说明回滚成功；`<事务基>\update_bak` 还在说明上次中断，下次更新器会先恢复。
+4. 安装目录存在旧文件说明回滚成功；`<安装目录>\cache\update_bak` 还在说明上次中断，下次更新器会先恢复。
+5. 如果 `updater_result.txt` 已被消费（启动时弹过错误框后删除），以 `logs\updater.log` 为准。
 
 常见错误：
 | error | 含义 / 原因 |
 | --- | --- |
-| `backup _internal failed: 没有权限` | 历史 bug：暂存在 C:、安装在 D:，`MoveFolder` 跨盘报 70（已修：事务目录跟随安装盘） |
+| `backup _internal failed: 没有权限` | 历史 bug：暂存在 C:、安装在 D:，`MoveFolder` 跨盘报 70（已修：事务区固定为 `<安装目录>\cache`，不再有跨盘 Move） |
 | `backup _internal failed: <被占用>` | 有进程仍锁着 `_internal` 内文件，检查进程清理是否覆盖 |
 | `replace _internal failed` / `merge subdir failed` | 新文件写入失败（权限/占用/磁盘） |
 | `installed files verification failed` | 替换后关键文件缺失（多半包不完整或中途失败） |
@@ -113,3 +120,5 @@
   提交失败回滚后复用重试、旧客户端（legacy）升级。
 - `tests/test_update_cross_volume.py`：安装目录在副盘符、暂存在系统盘时的跨盘符更新。
   （仅有一个可写盘符的机器自动跳过。）
+- `tests/test_update_failure_notice.py`：更新器失败结果被整理成「简明提示 + 原始错误」、
+  结果只消费一次；真实 updater 失败后能读取并消费该结果。
