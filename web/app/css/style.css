@@ -1393,6 +1393,36 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
   border: none; box-shadow: 0 8px 24px rgba(46,160,67,.28); font-weight: 700;
 }
 .btn-success:hover { filter: brightness(1.08); }
+
+/* 主页主操作按钮: 鼠标移入时一道斜向流光从左到右扫过 */
+#btn-launch, #btn-translate { overflow: hidden; }
+#btn-launch::after, #btn-translate::after {
+  content: ""; position: absolute; top: -30%; bottom: -30%; left: 0;
+  width: 46%;
+  background: linear-gradient(105deg,
+    rgba(255, 255, 255, 0) 0%,
+    rgba(255, 255, 255, .10) 20%,
+    rgba(255, 255, 255, .46) 50%,
+    rgba(255, 255, 255, .10) 80%,
+    rgba(255, 255, 255, 0) 100%);
+  transform: translateX(-180%) skewX(-18deg);
+  opacity: 0; pointer-events: none;
+}
+#btn-launch:hover::after {
+  animation: heroBtnSheen .85s cubic-bezier(.22, .7, .28, 1) both;
+}
+#btn-translate:hover::after {
+  animation: heroBtnSheen .85s cubic-bezier(.22, .7, .28, 1) both;
+}
+@keyframes heroBtnSheen {
+  0%   { transform: translateX(-180%) skewX(-18deg); opacity: 0; }
+  16%  { opacity: 1; }
+  72%  { opacity: 1; }
+  100% { transform: translateX(360%) skewX(-18deg); opacity: 0; }
+}
+@media (prefers-reduced-motion: reduce) {
+  #btn-launch::after, #btn-translate::after { display: none; }
+}
 .btn-big { font-size: 16px; padding: 14px 28px; border-radius: 14px; }
 .btn-ghost { background: rgba(var(--tint-rgb), .04); border-color: var(--border); color: var(--text-2); }
 .btn-ghost:hover { color: var(--text); border-color: var(--border-2); }
