@@ -216,6 +216,77 @@ def _window_is_responsive(hwnd, timeout_ms=1000):
         return True
 
 
+def _webview_host_child(hwnd):
+    """找到承载 WebView2 的直接子窗口（WinForms 宿主控件）。"""
+    try:
+        import ctypes
+        from ctypes import wintypes
+        user32 = ctypes.windll.user32
+        user32.GetWindow.argtypes = [wintypes.HWND, ctypes.c_uint]
+        user32.GetWindow.restype = wintypes.HWND
+        user32.FindWindowExW.argtypes = [wintypes.HWND, wintypes.HWND,
+                                         wintypes.LPCWSTR, wintypes.LPCWSTR]
+        user32.FindWindowExW.restype = wintypes.HWND
+        child = user32.GetWindow(hwnd, 5)  # GW_CHILD
+        while child:
+            if user32.FindWindowExW(child, None, "Chrome_WidgetWin_0", None):
+                return int(child)
+            child = user32.GetWindow(child, 2)  # GW_HWNDNEXT
+    except Exception:
+        pass
+    return 0
+
+
+def _repair_webview_layout(hwnd):
+    """把被 WinForms 布局错位的 WebView2 宿主拉回主窗口客户区。
+
+    在部分多显示器/DPI 组合下，主窗口最小化再恢复后，WebView2 的
+    WinForms 宿主会保留相对最小化坐标的偏移（实测整块被移到屏幕外），
+    主窗口只剩 #0b0e14 背景色，而 WebView2 进程仍然存活。这里按客户区
+    重新摆放宿主窗口，不依赖 WinForms 是否重新触发布局。
+    """
+    try:
+        import ctypes
+        from ctypes import wintypes
+        if not hwnd:
+            return
+        user32 = ctypes.windll.user32
+        host = _webview_host_child(hwnd)
+        if not host:
+            return
+        rc = wintypes.RECT()
+        user32.GetClientRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        user32.GetClientRect.restype = wintypes.BOOL
+        if not user32.GetClientRect(hwnd, ctypes.byref(rc)):
+            return
+        cw, ch = int(rc.right), int(rc.bottom)
+        if cw <= 0 or ch <= 0:
+            return
+        pt = wintypes.POINT(0, 0)
+        user32.ClientToScreen.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.POINT)]
+        user32.ClientToScreen.restype = wintypes.BOOL
+        user32.ClientToScreen(hwnd, ctypes.byref(pt))
+        hr = wintypes.RECT()
+        user32.GetWindowRect.argtypes = [wintypes.HWND, ctypes.POINTER(wintypes.RECT)]
+        user32.GetWindowRect.restype = wintypes.BOOL
+        if not user32.GetWindowRect(host, ctypes.byref(hr)):
+            return
+        if (hr.left, hr.top, hr.right - hr.left, hr.bottom - hr.top) == (
+                int(pt.x), int(pt.y), cw, ch):
+            return
+        user32.SetWindowPos.argtypes = [wintypes.HWND, wintypes.HWND,
+                                        ctypes.c_int, ctypes.c_int,
+                                        ctypes.c_int, ctypes.c_int, ctypes.c_uint]
+        user32.SetWindowPos.restype = wintypes.BOOL
+        SWP_NOZORDER, SWP_NOACTIVATE, SWP_SHOWWINDOW, SWP_ASYNCWINDOWPOS = (
+            0x0004, 0x0010, 0x0040, 0x4000)
+        user32.SetWindowPos(host, None, 0, 0, cw, ch,
+                            SWP_NOZORDER | SWP_NOACTIVATE | SWP_SHOWWINDOW |
+                            SWP_ASYNCWINDOWPOS)
+    except Exception:
+        pass
+
+
 def activate_existing_window(hwnd):
     """尝试显示/聚焦已有主窗口；窗口已挂起或激活失败时返回 False。"""
     if not hwnd:
@@ -255,6 +326,7 @@ def activate_existing_window(hwnd):
                 user32.FlashWindow(hwnd, True)
             except Exception:
                 pass
+        _repair_webview_layout(hwnd)
         return True
     except Exception:
         return False
@@ -353,7 +425,12 @@ def _disable_system_drag(window):
                 return 0
             if msg == WM_SYSCOMMAND and (int(wParam) & 0xFFF0) == SC_MOVE:
                 return 0
-            return subclass_proc(hwnd, msg, wParam, lParam)
+            result = subclass_proc(hwnd, msg, wParam, lParam)
+            # 最小化再恢复后 WinForms 可能把 WebView2 宿主留在屏幕外，导致整窗
+            # 只剩 #0b0e14 背景。每次恢复正常尺寸（非最小化）后兜底校正一次。
+            if msg == 0x0005 and int(wParam) != 1:  # WM_SIZE, SIZE_MINIMIZED=1
+                _repair_webview_layout(hwnd)
+            return result
 
         _faust_wndproc = SUBCLASSPROC(_proc)
         set_subclass = ctypes.windll.comctl32.SetWindowSubclass
@@ -431,6 +508,7 @@ def _win32_show_window_impl(window, show=True):
         if hwnd:
             ctypes.windll.user32.ShowWindow(hwnd, 1 if show else 0)
             if show:
+                _repair_webview_layout(hwnd)
                 ctypes.windll.user32.SetForegroundWindow(hwnd)
             return True
     except Exception:
