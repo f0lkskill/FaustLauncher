@@ -2725,7 +2725,7 @@ button, a, input, select, textarea,
 /* ---------- 版本更新模态窗口 (应用内二级模态) ---------- */
 /* 强制更新: 无关闭按钮, 遮罩/Esc 均无效, 打开后自动开始下载
    普通展示: 右上角 ✕ 关闭
-   视觉: 品牌图标 + 版本跨度(等宽数字) + 细分隔线 + 无边框文档区, 完全跟随 App 主题 */
+   视觉: 圆角蒙版图标 + 应用字体标题 + 无分隔线留白排版, 完全跟随 App 主题 */
 .ver-overlay {
   position: fixed; inset: 0; z-index: 400;
   display: flex; align-items: center; justify-content: center;
@@ -2740,13 +2740,13 @@ button, a, input, select, textarea,
 .ver-card {
   position: relative; overflow: hidden;
   display: flex; flex-direction: column;
-  width: 620px; max-width: 94vw; max-height: 86vh;
+  width: 600px; max-width: 94vw; max-height: 86vh;
   /* 不透明渐变卡片同 .panel-card: 去掉无效的 backdrop-filter, 避免合成层
      导致文字发虚以及边缘细线。 */
   background: linear-gradient(180deg, rgba(var(--panel-rgb), 1) 0%, rgba(var(--panel-rgb-2), 1) 100%);
   border: 1px solid rgba(var(--tint-rgb), .085);
-  border-radius: 18px;
-  box-shadow: 0 32px 90px rgba(0, 0, 0, .68), inset 0 1px 0 rgba(var(--tint-rgb), .045);
+  border-radius: 12px;
+  box-shadow: 0 28px 80px rgba(0, 0, 0, .62), inset 0 1px 0 rgba(var(--tint-rgb), .045);
   animation: verCardIn .44s cubic-bezier(.22, .9, .24, 1);
 }
 .ver-overlay.closing .ver-card { animation: verCardOut .2s ease forwards; }
@@ -2766,7 +2766,6 @@ button, a, input, select, textarea,
    否则每一行都会长期停留在合成层里, 正文被灰度抗锯齿处理而发虚。 */
 .ver-card > * { animation: verRowIn .46s cubic-bezier(.22, .9, .24, 1) backwards; }
 .ver-head { animation-delay: .05s; }
-.ver-rule { animation-delay: .1s; }
 .ver-submeta { animation-delay: .13s; }
 .ver-doc { animation-delay: .16s; }
 .ver-progress, .ver-foot { animation-delay: .2s; }
@@ -2795,44 +2794,54 @@ body.no-hw .ver-card { animation: verCardInLite .38s cubic-bezier(.22, .9, .24, 
   opacity: .8;
 }
 
-/* ── 头部: 图标 + 状态眉标 + 版本跨度 ── */
-.ver-head { display: flex; align-items: flex-start; gap: 14px; padding: 24px 26px 18px; }
+/* ── 头部: 圆角蒙版图标 + 标题 + 版本跨度 ── */
+.ver-head { display: flex; align-items: center; gap: 14px; padding: 22px 24px 14px; }
+/* 图标蒙版: 与资源卡片一致, 圆角裁切 + 轻投影, 不直接裸露原图方框 */
 .ver-mark {
-  width: 36px; height: 36px; flex-shrink: 0; object-fit: contain;
-  background: transparent; border-radius: 0; box-shadow: none;
+  width: 46px; height: 46px; flex-shrink: 0;
+  display: flex; align-items: center; justify-content: center;
+  border-radius: 11px; overflow: hidden;
+  background: rgba(var(--tint-rgb), .045);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, .32), inset 0 0 0 1px rgba(var(--tint-rgb), .06);
 }
-.ver-head-main { flex: 1; min-width: 0; padding-top: 1px; }
+.ver-mark img {
+  width: 100%; height: 100%; display: block;
+  object-fit: cover; object-position: center;
+  -webkit-user-drag: none;
+}
+.ver-head-main { flex: 1; min-width: 0; }
 .ver-eyebrow {
-  font-size: 11.5px; font-weight: 600; letter-spacing: .06em;
-  color: var(--text-3); text-transform: uppercase;
+  font-family: var(--font);
+  font-size: 17px; font-weight: 700; letter-spacing: .2px;
+  color: var(--text); line-height: 1.3;
 }
 .ver-vers {
-  display: flex; align-items: baseline; flex-wrap: wrap; gap: 10px;
-  margin-top: 8px;
-  font-family: var(--mono); font-variant-numeric: tabular-nums; letter-spacing: -.2px;
+  display: flex; align-items: baseline; flex-wrap: wrap; gap: 8px;
+  margin-top: 3px;
+  font-family: var(--font); font-variant-numeric: tabular-nums;
+  letter-spacing: 0;
 }
-.ver-from { font-size: 15px; color: var(--text-3); }
-.ver-from::after { content: '→'; margin-left: 10px; opacity: .7; }
+.ver-from { font-size: 12.5px; color: var(--text-3); }
+.ver-from::after { content: '→'; margin-left: 8px; opacity: .6; }
 .ver-to {
-  font-size: 19px; font-weight: 700; color: var(--text);
+  font-size: 13.5px; font-weight: 600; color: var(--text-2);
 }
 .ver-x {
   flex-shrink: 0; width: 30px; height: 30px; margin-left: auto;
   display: flex; align-items: center; justify-content: center;
-  background: transparent; border: none; border-radius: 9px; cursor: pointer;
+  background: transparent; border: none; border-radius: 7px; cursor: pointer;
   color: var(--text-3); font-size: 12px; line-height: 1;
   transition: background .18s ease, color .18s ease;
 }
 .ver-x:hover { background: rgba(var(--tint-rgb), .07); color: var(--text); }
 
-/* ── 细分隔线 + 说明标题栏 ── */
-.ver-rule { height: 1px; background: rgba(var(--tint-rgb), .07); }
+/* ── 说明标题栏 (无分隔线, 仅留白区分) ── */
 .ver-submeta {
-  display: flex; align-items: center; gap: 14px;
-  padding: 13px 26px 12px;
+  display: flex; align-items: center; gap: 12px;
+  padding: 0 24px 8px;
   font-size: 12px; color: var(--text-3);
 }
-.ver-submeta-title { font-weight: 600; letter-spacing: .5px; color: var(--text-2); }
+.ver-submeta-title { font-size: 15px; font-weight: 700; letter-spacing: .2px; color: var(--text); }
 .ver-submeta-date { font-variant-numeric: tabular-nums; }
 .ver-submeta-link {
   margin-left: auto; color: var(--accent); text-decoration: none;
@@ -2849,7 +2858,7 @@ body.no-hw .ver-card { animation: verCardInLite .38s cubic-bezier(.22, .9, .24, 
 .ver-doc::-webkit-scrollbar { width: 8px; }
 .ver-doc::-webkit-scrollbar-thumb { background: rgba(148, 163, 184, .22); border-radius: 4px; }
 .ver-doc::-webkit-scrollbar-track { background: transparent; }
-.ver-doc-inner { padding: 2px 26px 26px; }
+.ver-doc-inner { padding: 0 24px 18px; }
 .md-content {
   font-size: 13.5px; line-height: 1.8; color: var(--text-2);
   word-break: break-word; user-select: text;
@@ -2875,7 +2884,7 @@ body.no-hw .ver-card { animation: verCardInLite .38s cubic-bezier(.22, .9, .24, 
 }
 .md-content pre {
   margin: 10px 0; padding: 11px 13px; overflow-x: auto;
-  background: rgba(0, 0, 0, .4); border: 1px solid rgba(var(--tint-rgb), .06); border-radius: 10px;
+  background: rgba(0, 0, 0, .4); border: 1px solid rgba(var(--tint-rgb), .06); border-radius: 8px;
 }
 .md-content pre code { background: none; color: var(--text-2); padding: 0; }
 .md-content blockquote {
@@ -2886,16 +2895,16 @@ body.no-hw .ver-card { animation: verCardInLite .38s cubic-bezier(.22, .9, .24, 
 .md-content table { margin: 10px 0; border-collapse: collapse; font-size: 12.5px; }
 .md-content th, .md-content td { border: 1px solid rgba(var(--tint-rgb), .08); padding: 6px 11px; text-align: left; }
 .md-content th { background: rgba(var(--tint-rgb), .03); color: var(--text); font-weight: 600; }
-.md-content hr { border: none; border-top: 1px solid rgba(var(--tint-rgb), .07); margin: 16px 0; }
+.md-content hr { border: none; height: 0; margin: 14px 0; }
 .md-content del { color: var(--text-3); }
 .md-content .md-image {
   display: block; max-width: 100%; max-height: 55vh; margin: 12px auto;
-  border-radius: 10px; object-fit: contain;
+  border-radius: 8px; object-fit: contain;
 }
 .ver-empty { color: var(--text-3); }
 
-/* ── 下载进度 ── */
-.ver-progress { padding: 16px 26px 18px; border-top: 1px solid rgba(var(--tint-rgb), .07); }
+/* ── 下载进度 (无分隔线, 用留白与正文区分) ── */
+.ver-progress { padding: 8px 24px 12px; }
 .ver-progress-head { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; }
 .ver-progress-label {
   font-size: 12.5px; color: var(--text-2);
@@ -2924,13 +2933,13 @@ body.no-hw .ver-card { animation: verCardInLite .38s cubic-bezier(.22, .9, .24, 
   color: var(--text-3); font-variant-numeric: tabular-nums;
 }
 
-/* ── 操作区 (进度区可见时不再重复画分隔线) ── */
+/* ── 操作区 (无分隔线) ── */
 .ver-foot {
   display: flex; align-items: center; justify-content: flex-end; gap: 10px;
-  padding: 14px 26px 18px; border-top: 1px solid rgba(var(--tint-rgb), .07);
+  padding: 4px 24px 20px;
 }
-.ver-progress:not([hidden]) + .ver-foot { border-top: none; padding-top: 2px; }
-.ver-foot .btn { padding: 9px 20px; font-size: 13.5px; border-radius: 10px; }
+.ver-progress:not([hidden]) + .ver-foot { padding-top: 0; }
+.ver-foot .btn { padding: 8px 18px; font-size: 13px; border-radius: 8px; }
 .ver-x:focus-visible, .ver-foot .btn:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
 
 /* ---------- 启动公告窗口 ---------- */

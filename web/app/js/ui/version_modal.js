@@ -16,7 +16,7 @@
 // ---------------- 版本更新模态窗口 (应用内二级模态) ----------------
 // 检测到新版本: 立即弹出并强制下载更新 (无关闭按钮, 点击遮罩/Esc 均无效);
 // 已是最新版本: 同样展示版本信息, 右上角提供关闭按钮 (✕)。
-// 视觉: 品牌图标 + 版本跨度 (等宽数字) + 细分隔线 + 无边框文档区, 样式完全跟随 App。
+// 视觉: 圆角图标底 + 应用字体标题 + 无边框文档区, 样式完全跟随 App。
 let verModalEl = null;        // 当前模态 DOM
 let verForced = false;        // 强制更新模式 (窗口不可取消)
 let verDownloading = false;   // 更新包下载中
@@ -31,7 +31,7 @@ function closeVersionModal() {
   }, 210);
 }
 
-// 版本跨度: 旧 → 新 (等宽数字, 信息本身就是设计)
+// 版本跨度: 旧 → 新 (跟随应用字体, 数字等宽对齐)
 function verVersionLine(d) {
   if (d.has_update && d.current && d.latest) {
     return '<span class="ver-from">' + esc(d.current) + '</span>' +
@@ -163,14 +163,13 @@ function openVersionModal(d) {
     '<div class="ver-card">' +
       (forced ? '<span class="ver-accent" aria-hidden="true"></span>' : '') +
       '<header class="ver-head">' +
-        '<img class="ver-mark" data-project-icon src="' + PROJECT_ICON + '" alt="" draggable="false">' +
+        '<span class="ver-mark"><img data-project-icon src="' + PROJECT_ICON + '" alt="" draggable="false"></span>' +
         '<div class="ver-head-main">' +
           '<div class="ver-eyebrow">' + esc(d.title || (d.has_update ? '发现新版本' : '已是最新版本')) + '</div>' +
           '<div class="ver-vers">' + verVersionLine(d) + '</div>' +
         '</div>' +
         (forced ? '' : panelCloseBtn('ver-close', 'ver-x')) +
       '</header>' +
-      '<div class="ver-rule"></div>' +
       '<div class="ver-submeta">' +
         '<span class="ver-submeta-title">更新说明</span>' +
         (d.date ? '<span class="ver-submeta-date">' + esc(d.date) + '</span>' : '') +
