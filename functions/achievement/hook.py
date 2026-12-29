@@ -34,6 +34,44 @@ def with_timestamp(message: str) -> str:
     """withtimestamp相关处理。"""
     return log_sink.format_line(message)
 
+_stdout_dead = False
+
+
+def _write_console(message: str) -> None:
+    """把子进程日志写到 stdout；启动器已退出导致管道断开时静默忽略。
+
+    成就监测 / WarpHook 保活子进程的 stdout 由启动器的读取线程接管。启动器
+    先退出（无头模式游戏退出后自动退出、用户关闭启动器、重启更新等）时读端
+    被关闭，Windows 上再写管道会抛 ``OSError: [Errno 22] Invalid argument``
+    （不是 ``BrokenPipeError``）。子进程生命周期本来就允许比启动器长（保活
+    子进程要等游戏退出才收尾），不能因为日志写不出去就崩溃，所以这里一旦
+    写失败就把 stdout 切到空设备并丢弃后续控制台日志。
+    """
+    global _stdout_dead
+    if _stdout_dead:
+        return
+    try:
+        stream = sys.stdout
+        if stream is None:
+            _stdout_dead = True
+            return
+        stream.write(with_timestamp(message) + "\n")
+        stream.flush()
+    except (OSError, ValueError):
+        _stdout_dead = True
+        try:
+            sys.stdout = open(os.devnull, "w", encoding="utf-8")
+        except OSError:
+            pass
+        try:
+            devnull_fd = os.open(os.devnull, os.O_WRONLY)
+            try:
+                os.dup2(devnull_fd, 1)
+            finally:
+                os.close(devnull_fd)
+        except OSError:
+            pass
+
 _logged_unlocks: set[str] = set()
 _unlock_log_lock = threading.Lock()
 
@@ -749,30 +787,42 @@ def _boot(message: str) -> None:
 
 def _install_child_diagnostics() -> None:
     """内部安装childdiagnostics。"""
+    import threading as _threading
+    import traceback as _tb
+
+    # 异常钩子必须独立于 faulthandler 安装：后者失败（例如 fatal 日志被占用）
+    # 时也要把未捕获异常写进 hook_boot.log，而不是只往已断开的 stderr 打。
+    def _dump_hook(exc_type, exc, tb):
+        """内部转储钩子相关处理。"""
+        try:
+            _boot("未捕获异常:\n" + "".join(
+                _tb.format_exception(exc_type, exc, tb)))
+        except Exception:  # noqa: BLE001
+            pass
+
+    def _thread_hook(args):
+        """内部线程钩子相关处理。"""
+        try:
+            _boot(f"线程 {getattr(args.thread, 'name', '?')} 未捕获异常:\n"
+                  + "".join(_tb.format_exception(args.exc_type, args.exc_value,
+                                                 args.exc_traceback)))
+        except Exception:  # noqa: BLE001
+            pass
+
+    try:
+        sys.excepthook = _dump_hook
+        _threading.excepthook = _thread_hook
+    except Exception as exc:  # noqa: BLE001
+        _boot(f"异常钩子安装失败: {type(exc).__name__}: {exc}")
     try:
         import faulthandler
-        import threading as _threading
-        import traceback as _tb
         path = os.path.join(os.path.dirname(_hook_boot_path()), "hook_fatal.log")
         os.makedirs(os.path.dirname(path), exist_ok=True)
         _fatal_fh = open(path, "a", encoding="utf-8", errors="replace")
         faulthandler.enable(file=_fatal_fh, all_threads=True)
         globals()["_fatal_handle"] = _fatal_fh
-
-        def _dump_hook(exc_type, exc, tb):
-            """内部转储钩子相关处理。"""
-            _boot("未捕获异常:\n" + "".join(_tb.format_exception(exc_type, exc, tb)))
-
-        def _thread_hook(args):
-            """内部线程钩子相关处理。"""
-            _boot(f"线程 {getattr(args.thread, 'name', '?')} 未捕获异常:\n"
-                  + "".join(_tb.format_exception(args.exc_type, args.exc_value,
-                                                 args.exc_traceback)))
-
-        sys.excepthook = _dump_hook
-        _threading.excepthook = _thread_hook
     except Exception as exc:  # noqa: BLE001
-        _boot(f"诊断初始化失败: {type(exc).__name__}: {exc}")
+        _boot(f"崩溃转储初始化失败: {type(exc).__name__}: {exc}")
     try:
         _boot(f"启动成就子进程 argv={sys.argv!r} exe={sys.executable}")
     except Exception:  # noqa: BLE001
@@ -830,7 +880,7 @@ def run_achievement_hook(debug = False):
         _atexit.register(_cleanup)
         _boot(f"成就日志 sink 就绪: {args.output}（已独占）")
     else:
-        log_callback = lambda msg: print(with_timestamp(msg))  # noqa: E731
+        log_callback = _write_console
         _boot("未指定 --output，日志走 stdout")
 
     if not os.path.isabs(args.log):
@@ -956,8 +1006,13 @@ def run_achievement_keepalive(debug=False):
     from functions.achievement.warp_source import run_host_keepalive
 
     def log_callback(message: str) -> None:
-        """把保活日志写进 stdout，由启动器统一泵进成就日志。"""
-        print(with_timestamp(message), flush=True)
+        """把保活日志写进 stdout，由启动器统一泵进成就日志。
+
+        启动器先退出时 stdout 管道已断，这里必须静默失败，否则收尾日志抛出
+        OSError 后又会被下面 except 里的 log_callback 再次抛出，子进程直接带
+        着未捕获异常退出。
+        """
+        _write_console(message)
 
     try:
         code = run_host_keepalive(log=log_callback)

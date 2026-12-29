@@ -349,6 +349,11 @@ KEEPALIVE_HOOKS = (
     },
 )
 
+#: 游戏进程消失后继续写心跳的宽限秒数（防止进程重启瞬间误判）。
+#: 必须明显小于启动器回收子进程时的等待上限（无头退出等 3s、常规退出等
+#: 5s），否则子进程常在父进程退出/强杀的同时才打印收尾日志。
+KEEPALIVE_GAME_GONE_GRACE = 1.5
+
 
 def run_host_keepalive(log=None):
     """只保活 WarpHook 宿主注入，不解析日志、不跑成就判定。
@@ -368,7 +373,15 @@ def run_host_keepalive(log=None):
     Returns:
         int: 退出码，0 表示正常结束，1 表示 WarpHook 不可用或初始化失败。
     """
-    log = log or (lambda _message: None)
+    raw_log = log or (lambda _message: None)
+
+    def log(message):
+        """写日志失败不能拖垮保活流程（启动器退出后 stdout 管道可能已断开）。"""
+        try:
+            raw_log(message)
+        except Exception:  # noqa: BLE001
+            pass
+
     factory = WarpSource._host_direct()
     if factory is None:
         log('[成就] 没找到 WarpHook，无法保活宿主注入')
@@ -414,7 +427,7 @@ def run_host_keepalive(log=None):
         elif seen_game:
             if gone_since is None:
                 gone_since = time.time()
-            elif time.time() - gone_since >= 5.0:
+            elif time.time() - gone_since >= KEEPALIVE_GAME_GONE_GRACE:
                 break
         if not inject_thread.is_alive() and not injected['ok']:
             break

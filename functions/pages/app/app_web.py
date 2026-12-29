@@ -1536,7 +1536,7 @@ def _exit_headless() -> None:
     print("[Headless] 游戏已退出，无头进程安全退出")
     try:
         from functions.base.game.game_launcher import GameLauncher
-        GameLauncher.cleanup_stale_hook_child(wait_seconds=2.0)
+        GameLauncher.cleanup_stale_hook_child(wait_seconds=3.0)
     except Exception as exc:  # noqa: BLE001
         print(f"[Headless] 退出前清理成就子进程失败: {exc}")
     _unload_addons_for_exit()
