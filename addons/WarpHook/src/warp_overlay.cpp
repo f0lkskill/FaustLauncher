@@ -112,35 +112,67 @@ std::wstring module_dir() {
     return p == std::wstring::npos ? s : s.substr(0, p);
 }
 
-std::string narrow_ansi(const std::wstring &w) {
-    if (w.empty()) return std::string();
-    int n = WideCharToMultiByte(CP_ACP, 0, w.c_str(), (int)w.size(),
-                                nullptr, 0, nullptr, nullptr);
-    std::string s((size_t)n, '\0');
-    WideCharToMultiByte(CP_ACP, 0, w.c_str(), (int)w.size(), &s[0], n,
-                        nullptr, nullptr);
-    return s;
+bool read_file_wide(const std::wstring &path, std::vector<BYTE> &out) {
+    HANDLE h = CreateFileW(path.c_str(), GENERIC_READ, FILE_SHARE_READ,
+                           nullptr, OPEN_EXISTING, FILE_ATTRIBUTE_NORMAL,
+                           nullptr);
+    if (h == INVALID_HANDLE_VALUE) return false;
+    LARGE_INTEGER size = {};
+    if (!GetFileSizeEx(h, &size) || size.QuadPart <= 0 ||
+        size.QuadPart > (LONGLONG)128 * 1024 * 1024) {
+        CloseHandle(h);
+        return false;
+    }
+    out.resize((size_t)size.QuadPart);
+    size_t total = 0;
+    while (total < out.size()) {
+        DWORD want = (DWORD)((out.size() - total) > 0x100000
+                                 ? 0x100000
+                                 : (out.size() - total));
+        DWORD got = 0;
+        if (!ReadFile(h, out.data() + total, want, &got, nullptr) || got == 0) {
+            CloseHandle(h);
+            return false;
+        }
+        total += got;
+    }
+    CloseHandle(h);
+    return true;
 }
 
 void load_default_font() {
     ImGuiIO &io = ImGui::GetIO();
-    std::wstring w = module_dir() +
-        L"\\..\\..\\assets\\Font\\context\\ChineseFont.ttf";
-    std::string path = narrow_ansi(w);
-    ImFontConfig cfg;
-    cfg.OversampleH = 2;
-    cfg.OversampleV = 2;
-    cfg.PixelSnapH = true;
-    ImFont *f = io.Fonts->AddFontFromFileTTF(
-        path.c_str(), 18.0f, &cfg, io.Fonts->GetGlyphRangesChineseFull());
-    if (f) {
-        io.FontDefault = f;
-        log_overlay("外绘：已加载项目默认中文字体");
-    } else {
-        io.Fonts->AddFontDefault();
-        io.FontDefault = io.Fonts->Fonts[0];
-        log_overlay("外绘：中文字体加载失败，回退默认字体");
+    const std::wstring dir = module_dir();
+    const std::wstring candidates[] = {
+        dir + L"\\..\\..\\assets\\Font\\context\\ChineseFont.ttf",
+        dir + L"\\..\\..\\assets\\Font\\Title\\ChineseFont.ttf",
+        dir + L"\\assets\\Font\\context\\ChineseFont.ttf",
+        dir + L"\\ChineseFont.ttf",
+    };
+    /* 不能直接用 AddFontFromFileTTF：字体缺失时它会走 IM_ASSERT_USER_ERROR
+     * -> ErrorLog -> BeginErrorTooltip，而此时 ImGui 还没有可用字体/后端，
+     * 错误提示反而会在 SetCurrentFont 里空指针崩溃。这里先用宽字符 API
+     * 自己读文件；读不到就静默回退默认字体，不触发 ImGui 报错路径。 */
+    for (const std::wstring &path : candidates) {
+        std::vector<BYTE> data;
+        if (!read_file_wide(path, data)) continue;
+        ImFontConfig cfg;
+        cfg.OversampleH = 2;
+        cfg.OversampleV = 2;
+        cfg.PixelSnapH = true;
+        cfg.FontDataOwnedByAtlas = false; /* 让 atlas 自行拷贝，data 随后释放 */
+        ImFont *f = io.Fonts->AddFontFromMemoryTTF(
+            data.data(), (int)data.size(), 18.0f, &cfg,
+            io.Fonts->GetGlyphRangesChineseFull());
+        if (f) {
+            io.FontDefault = f;
+            log_overlay("外绘：已加载项目默认中文字体");
+            return;
+        }
     }
+    io.Fonts->AddFontDefault();
+    io.FontDefault = io.Fonts->Fonts[0];
+    log_overlay("外绘：中文字体加载失败，回退默认字体");
 }
 
 /* 用 WIC 解码项目图标，转成 D3D11 纹理。失败只影响图标显示。 */
@@ -730,6 +762,9 @@ bool init_overlay() {
     ImGuiIO &io = ImGui::GetIO();
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
     io.IniFilename = nullptr;
+    /* 初始化完成前关闭错误提示气泡：此时字体/渲染后端尚未就绪，
+     * 任何 IM_ASSERT_USER_ERROR 进入 BeginErrorTooltip 都可能崩溃。 */
+    io.ConfigErrorRecoveryEnableTooltip = false;
     ImGui::StyleColorsDark();
     ImGuiStyle &style = ImGui::GetStyle();
     style.WindowRounding = 8.0f;
@@ -744,6 +779,7 @@ bool init_overlay() {
     if (!ImGui_ImplDX11_Init(g_dev, g_ctx)) return false;
     load_logo_texture();
 
+    io.ConfigErrorRecoveryEnableTooltip = true;
     g_imgui_ready = true;
     g_state = ST_READY;
     log_overlay("外绘：声明式多分页已就绪");

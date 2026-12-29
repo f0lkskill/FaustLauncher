@@ -1,3 +1,10 @@
+## 1.0.32 - 修复部分机器外绘字体缺失导致的启动崩溃（2026-12-29）
+
+- 修复部分机器启动时 `WarpHost_1.0.31.dll` 在 `ImGui::SetCurrentFont` 崩溃的问题。根因是外绘初始化调用 `AddFontFromFileTTF` 加载 `assets/Font/context/ChineseFont.ttf`；当该字体文件缺失或不可读时，ImGui 触发 `IM_ASSERT_USER_ERROR("Could not load font file!")` → `ErrorLog` → `BeginErrorTooltip` → `Begin` → `SetCurrentFont`，而当时字体/渲染后端尚未初始化，进入错误恢复路径后崩溃。
+- 中文字体改为先用宽字符 API 读取文件内容，再调用 `AddFontFromMemoryTTF`，同时兼容非 ASCII 安装路径；并在插件目录及 Title 字体位置提供回退。全部读取失败时直接回退 ImGui 内置默认字体，不再触发 ImGui 错误恢复路径。
+- 外绘初始化完成前关闭 ImGui 错误提示气泡（`ConfigErrorRecoveryEnableTooltip = false`），初始化成功后再开启，避免初始化阶段的其他可恢复错误走进未就绪的 Begin/SetCurrentFont 路径。
+- 不改协议/ABI 与功能逻辑；Dear ImGui 与 MinHook 仍静态编译进宿主 DLL，运行时不依赖外置第三方库或源码目录。版本 1.0.32，DLL 文件为 `WarpHost_1.0.32.dll`。
+
 ## 1.0.31 - 更新卸载兜底：仍有其它插件运行时保留共享映射（2026-12-27）
 
 - 更新/重载插件时，若还有其它插件仍处于已载入状态（例如旧版启动器在更新 WarpHook 时会先卸载 WarpHook，而 PaneLib、智能P键、精准胜率等插件的后台线程仍在运行），`on_unload` 不再调用 `UnmapViewOfFile` 解除共享映射，而是把映射保留在 `AddonManager._warphook_maps` 供后续复用，避免第三方插件线程通过 ctypes 写入已失效地址导致启动器 `0xc0000005` 崩溃。
