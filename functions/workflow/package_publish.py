@@ -16,7 +16,7 @@ import tempfile
 import zipfile
 from datetime import datetime
 
-import core
+from functions.workflow import core
 from functions.tools import post_extension_tools as pet
 from functions.base.common.asset_info import clean_asset_info_files
 

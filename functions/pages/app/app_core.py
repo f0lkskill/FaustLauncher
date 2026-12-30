@@ -169,7 +169,7 @@ class FaustLauncherCore:
     def open_yisang_workflow(self):
         """从工具页打开 YisangMirrorFlow。
 
-        源码运行直接起 ``tools/workflow/main.py``；打包版没有 Python 解释器
+        源码运行直接起 ``functions/workflow/main.py``；打包版没有 Python 解释器
         和 bat，改由启动器 exe 带 ``--yisang-workflow`` 进入同一个原生入口。
         """
         try:
@@ -180,7 +180,7 @@ class FaustLauncherCore:
             if getattr(sys, "frozen", False):
                 cmd = [sys.executable, "--yisang-workflow"]
             else:
-                script = os.path.join(root, "tools", "workflow", "main.py")
+                script = os.path.join(root, "functions", "workflow", "main.py")
                 if not os.path.isfile(script):
                     from tkinter import messagebox
                     messagebox.showinfo("YisangMirrorFlow", "当前安装未内置打包工作流。")

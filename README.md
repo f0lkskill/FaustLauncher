@@ -135,7 +135,7 @@ python tools/build/build.py
 |:---|:---|
 | 写插件 | [tools/doc/MakeAnAddon.md](tools/doc/MakeAnAddon.md) |
 | 开发工具 / 脚本 | [tools/README.md](tools/README.md) |
-| 创意工坊 | [tools/workflow/README.md](tools/workflow/README.md) |
+| 创意工坊 | [functions/workflow/README.md](functions/workflow/README.md) |
 | 项目文档 | [docs/index.md](docs/index.md) |
 
 <a id="faq"></a>

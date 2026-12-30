@@ -119,20 +119,17 @@ def run_addon_host(debug=False):
 
 
 def run_yisang_workflow(debug: bool = False) -> int:
-    """以独立进程运行 YisangMirrorFlow，不依赖 tools/run/*.bat。
+    """以独立进程运行 YisangMirrorFlow。
 
-    源码运行时 ``open_yisang_workflow`` 直接起 ``main.py``；打包版没有
-    Python 解释器和 bat，只能让启动器 exe 带 ``--yisang-workflow`` 再进这个
-    分支。worker 打包子进程同样复用 exe 的 ``--yisang-worker``。
+    源码运行时 ``open_yisang_workflow`` 直接起 ``functions/workflow/main.py``；
+    打包版没有 Python 解释器和 bat，只能让启动器 exe 带 ``--yisang-workflow``
+    再进这个分支。worker 打包子进程同样复用 exe 的 ``--yisang-worker``。
     """
     try:
-        from functions.base.common.path_utils import get_app_root
-        root = get_app_root(create=False)
-        wf_dir = os.path.join(root, "tools", "workflow")
-        if os.path.isdir(wf_dir) and wf_dir not in sys.path:
-            sys.path.insert(0, wf_dir)
+        from functions.workflow import core
+        from functions.workflow.overview_api import run_overview
+        from functions.workflow.worker import run_worker
 
-        import core
         core.ensure_dirs()
 
         if "--yisang-worker" in sys.argv:
@@ -141,10 +138,7 @@ def run_yisang_workflow(debug: bool = False) -> int:
                 idx = sys.argv.index("--package-dir")
                 if idx + 1 < len(sys.argv):
                     package_dir = sys.argv[idx + 1]
-            from worker import run_worker
             return run_worker(package_dir, debug=debug)
-
-        from overview_api import run_overview
         return run_overview(debug=debug)
     except SystemExit:
         raise

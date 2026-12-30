@@ -11,11 +11,11 @@ import os
 import sys
 from pathlib import Path
 
-import core
+from functions.workflow import core
 
 # 扩展工具后端（包装 Mod / 生成插件 / 发布）。依赖缺失时降级为只提供打包工作流。
 try:
-    from extension_api import ExtensionToolsMixin  # type: ignore
+    from functions.workflow.extension_api import ExtensionToolsMixin  # type: ignore
 except Exception as _ext_err:  # pragma: no cover
     print(f"[workflow] 扩展工具后端未加载: {_ext_err}")
 

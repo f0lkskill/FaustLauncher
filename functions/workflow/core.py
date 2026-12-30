@@ -28,7 +28,8 @@ VERSION = "0.0.24"
 
 if getattr(sys, "frozen", False):
     # 打包后模块在 _internal 里，用户数据不能写进去；包目录放在 exe 同级，
-    # 与启动器其它可写目录保持一致。
+    # 与启动器其它可写目录保持一致。运行数据沿用旧版 exe 同级的
+    # tools/workflow 位置，升级后原有 settings.json 仍可读取。
     try:
         from functions.base.common.path_utils import get_app_root
         PROJECT_ROOT = Path(get_app_root(create=False))
@@ -40,10 +41,10 @@ else:
     WORKFLOW_DIR = Path(__file__).resolve().parent
     PROJECT_ROOT = WORKFLOW_DIR.parent.parent
     WORKER_SCRIPT = WORKFLOW_DIR / "main.py"
-#: 工作区统一放在 cache 下，打包版和源码版都不依赖仓库里的 tools/workflow/mods。
+#: 工作区统一放在 cache 下，打包版和源码版都不依赖仓库里的旧 mods 目录。
 WORKSHOP_DIR = PROJECT_ROOT / "cache" / "workshop"
-#: 旧版开发目录，首次创建时把里面的包迁移到 cache/workshop。
-LEGACY_MODS_DIR = WORKFLOW_DIR / "mods"
+#: 旧版开发目录（原 tools/workflow/mods），首次创建时把里面的包迁移到 cache/workshop。
+LEGACY_MODS_DIR = PROJECT_ROOT / "tools" / "workflow" / "mods"
 SETTINGS_FILE = WORKFLOW_DIR / "settings.json"
 
 JOB_NAME = ".workflow_job.json"

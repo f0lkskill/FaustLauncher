@@ -14,8 +14,8 @@ import base64
 import json
 import os
 
-import core
-import package_publish
+from functions.workflow import core
+from functions.workflow import package_publish
 from functions.tools import post_extension_tools as pet
 
 # 包装/发布 Mod 统一使用 cache/workshop 工作区，

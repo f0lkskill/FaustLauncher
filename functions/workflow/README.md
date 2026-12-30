@@ -11,7 +11,13 @@ tools\run\yisang_workflow.bat
 或：
 
 ```bat
-venv\Scripts\python.exe tools\workflow\main.py
+venv\Scripts\python.exe functions\workflow\main.py
+```
+
+或模块方式：
+
+```bat
+venv\Scripts\python.exe -m functions.workflow.main
 ```
 
 ## 使用
@@ -26,17 +32,20 @@ venv\Scripts\python.exe tools\workflow\main.py
 ## 目录
 
 ```
-tools/workflow/
+functions/workflow/
+├─ __init__.py      包声明
 ├─ main.py          入口（合并前端 / --worker 子进程）
 ├─ core.py          包管理、游戏路径、任务状态、启动 worker
 ├─ overview_api.py  合并前端 API（包管理 + 扩展工具）
 ├─ extension_api.py 扩展工具后端（包装 Mod / 插件模板 / 发布）
+├─ package_publish.py 发布信息提取与上传
 ├─ worker.py        单个包的打包子进程 + pywebview 窗口
 └─ VERSION
 ```
 
 > 包工作区固定在 `cache/workshop/`（每个包一个文件夹），源码版和打包版一致；
 > 旧版 `tools/workflow/mods/` 会在首次运行时自动迁移。
+> 本目录下的 `settings.json` / `mods/` 是运行数据，已 gitignore 不入库。
 
 > 前端页面在 `web/mod_workflow/`；扩展工具的包装/发布逻辑复用
 > `functions/tools/post_extension_tools.py`。启动器不再提供扩展工具入口，也不需要开发者密钥。

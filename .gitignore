@@ -234,13 +234,10 @@ web/app_skins/*/profile.*
 !tools/doc/*.md
 !tools/build/
 !tools/build/*
-!tools/workflow/
-!tools/workflow/*
-# YisangMirrorFlow 的运行数据：包、设置、错误日志、缓存都不入库
-/tools/workflow/mods/
-/tools/workflow/settings.json
-/tools/workflow/last_error.log
-/tools/workflow/__pycache__/
+# YisangMirrorFlow（functions/workflow/）的运行数据：包、设置不入库
+# （last_error.log / __pycache__ 已由上面的 *.log 与 __pycache__/ 规则覆盖）
+/functions/workflow/mods/
+/functions/workflow/settings.json
 # 版本资源是构建中间产物（每次打包按当前 version_info 重新生成），不入库
 /tools/build/version_info.txt
 

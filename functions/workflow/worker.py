@@ -12,7 +12,7 @@ import time
 from datetime import datetime
 from pathlib import Path
 
-import core
+from functions.workflow import core
 
 
 def _loader_paths() -> tuple:

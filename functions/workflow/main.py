@@ -1,7 +1,8 @@
 """YisangMirrorFlow entry point.
 
-  python tools/workflow/main.py                 # 总览窗口
-  python tools/workflow/main.py --worker --package-dir cache/workshop/<包名>
+  python -m functions.workflow.main                 # 总览窗口
+  python functions/workflow/main.py                 # 直接脚本入口
+  python -m functions.workflow.main --worker --package-dir cache/workshop/<包名>
 """
 
 from __future__ import annotations
@@ -16,7 +17,7 @@ PROJECT_ROOT = os.path.dirname(os.path.dirname(WORKFLOW_DIR))
 if PROJECT_ROOT not in sys.path:
     sys.path.insert(0, PROJECT_ROOT)
 
-import core  # noqa: E402
+from functions.workflow import core  # noqa: E402
 
 
 def _write_error(text: str) -> None:
@@ -49,11 +50,11 @@ def main(argv=None) -> int:
         if not args.package_dir:
             print("[workflow] --worker 需要 --package-dir")
             return 2
-        from worker import run_worker
+        from functions.workflow.worker import run_worker
         return run_worker(args.package_dir, debug=args.debug)
 
     core.ensure_dirs()
-    from overview_api import run_overview
+    from functions.workflow.overview_api import run_overview
     return run_overview(debug=args.debug)
 
 
