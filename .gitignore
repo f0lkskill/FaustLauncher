@@ -86,6 +86,8 @@ coverage.xml
 *.7z
 *.zip
 
+
+.winc/
 # Django stuff:
 *.log
 local_settings.py
@@ -304,3 +306,6 @@ addons/WarpHook/arena_result.bin
 # 运行日志（启动器/插件输出），不入库
 /logs/
 functions/web_tool/cfst/result_cf.csv
+
+
+.winc/
