@@ -218,20 +218,26 @@ function notifyAddonLoadErrors() {
 }
 
 // ---- 数据: 拉取本地插件/Mod 列表 (带重复刷新合并窗口, 避免一次操作触发多次请求) ----
-async function refreshMods(keepPage, force) {
+async function refreshMods(keepPage, force, onlyIfChanged) {
   if (!api) { toast('浏览器预览模式', 'warn'); return; }
   if (resRefreshing) return resRefreshing;                     // 刷新中: 复用同一次请求
   if (!force && Date.now() - resRefreshedAt < RES_REFRESH_GAP) return;    // 刚刷完: 忽略重复请求(调用方自行决定怎么显示)
   resRefreshing = (async () => {
     try {
       const d = await api.get_mods_data();
+      const nextAddonStyle = normalizeTagsStyle(d.addon_tags_style);
+      const nextModStyle = normalizeTagsStyle(d.mod_tags_style);
+      const styleChanged =
+        JSON.stringify(nextAddonStyle) !== JSON.stringify(resAddonTagsStyle) ||
+        JSON.stringify(nextModStyle) !== JSON.stringify(resModTagsStyle);
+      // 页面每次打开都做一次静态目录清单校验：后端签名未变时直接跳过重绘，
+      // 避免无变化时卡片闪烁与顺序重建；只有本地目录/清单变化才更新列表。
+      if (onlyIfChanged && d && d.changed === false && !styleChanged) return;
       resAddons = d.addons || [];
       resMods = d.dir_mods || [];
       resLoaded = true;
       resDirty = false;
       notifyAddonLoadErrors();
-      const nextAddonStyle = normalizeTagsStyle(d.addon_tags_style);
-      const nextModStyle = normalizeTagsStyle(d.mod_tags_style);
       // 标签颜色是冷配置：后端这次没返回时保留前端已持有的样式，不覆盖成空。
       if (Object.keys(nextAddonStyle).length) resAddonTagsStyle = nextAddonStyle;
       if (Object.keys(nextModStyle).length) resModTagsStyle = nextModStyle;
@@ -287,16 +293,16 @@ function setResLoading(on) {
   }
 }
 
-// 页面入口(switchPage 调用)：首次才加载骨架；已拿到数据后由前端持有直接渲染
+// 页面入口(switchPage 调用)：首次才加载骨架；已拿到数据后由前端持有直接渲染，
+// 同时每次进入都做一次静态本地资源清单检查，目录/清单有变化才静默重扫。
 function enterResourcePage() {
   const hasData = resAddons.length || resMods.length;
   if (resLoaded || hasData) {
     renderResFromCache();
-    if (resDirty) {
-      Promise.resolve(refreshMods(true, true)).then(() => {
-        if (typeof syncResActions === 'function') syncResActions();
-      }).catch(() => {});
-    }
+    const onlyIfChanged = !resDirty;
+    Promise.resolve(refreshMods(true, true, onlyIfChanged)).then(() => {
+      if (typeof syncResActions === 'function') syncResActions();
+    }).catch(() => {});
     return;
   }
   const finishLoading = () => {

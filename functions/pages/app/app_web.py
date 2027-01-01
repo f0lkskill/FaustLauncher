@@ -3336,7 +3336,8 @@ class AppApi:
         直接复用上次扫描结果，避免每次切回资源页都重新解析全部资源。
 
         Returns:
-            dict: 每项含 name/dir/enabled/runnable/has_icon 等字段。
+            dict: 每项含 name/dir/enabled/runnable/has_icon 等字段；
+            ``changed`` 表示本次是否检测到本地目录/清单或云端缓存变化并重扫。
         """
         # 首次进入资源页顺手把历史遗留的 MB 级图标缓存瘦身（后台线程，只跑一次）
         try:
@@ -3366,6 +3367,7 @@ class AppApi:
             and signature is not None
             and cache.get('signature') == signature
         )
+        changed = not hit
         if hit:
             data = cache.get('data') or {}
         else:
@@ -3374,6 +3376,11 @@ class AppApi:
                 'signature': signature,
                 'data': data,
             }
+            # 重新扫描后依赖详情缓存可能已过时，一并清空。
+            dep_cache = getattr(self, '_dep_cache', None)
+            if isinstance(dep_cache, dict):
+                with self._dep_cache_lock:
+                    dep_cache.clear()
             # 后台预热图标，延迟启动避免抢占当前页的按需图标请求。
             _res_icon_prewarm_async(prewarm_pairs)
 
@@ -3384,6 +3391,7 @@ class AppApi:
             'single_dir': data.get('single_dir', ''),
             'addon_tags_style': addon_tags_style,
             'mod_tags_style': mod_tags_style,
+            'changed': changed,
         }
 
     def get_res_icons(self, pairs):
