@@ -1774,6 +1774,11 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 
 /* ---------- 主页: 版本卡 + 更新内容 ---------- */
 .stat-version-card { display: flex; flex-direction: column; min-width: 0; }
+/* 加载中只展示蒙层圆圈: 隐藏所有业务文本并禁止交互，初始化成功或失败后再显示内容 */
+#stat-version-card.loading,
+#rec-card.loading { pointer-events: none; cursor: default; }
+#stat-version-card.loading > :not(.frame-spinner),
+#rec-card.loading > :not(.frame-spinner) { visibility: hidden; }
 .changelog-box {
   margin-top: 12px; flex: 1; min-height: 0;
   display: flex; flex-direction: column;

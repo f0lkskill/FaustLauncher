@@ -315,8 +315,9 @@ function bindEvents() {
   // 主页版本卡: 点击查看版本信息 (有更新时可从这里手动下载)
   const verCard = $('#stat-version-card');
   if (verCard) {
-    verCard.classList.add('clickable');
     verCard.addEventListener('click', async () => {
+      // 初始化完成前（含加载失败）不允许打开版本信息
+      if (verCard.dataset.state !== 'ready' || verCard.classList.contains('loading')) return;
       if (!api) { toast('浏览器预览模式', 'warn'); return; }
       const cached = typeof cachedVersionModalForManual === 'function'
         ? cachedVersionModalForManual() : null;

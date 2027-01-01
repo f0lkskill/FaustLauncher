@@ -191,26 +191,51 @@ function mdToHtml(md) {
   return html;
 }
 
-async function loadHomeExtras() {
-  const frame = $('#stat-version-card');
-  if (!api) {
+let _homeChangelogSeq = 0;
+
+// 主页业务卡片状态: loading 只显示蒙层转圈且不可点击，ready 后才展示内容并允许交互，
+// failed 才展示初始化失败占位文本（同样不允许点击）。
+function setHomeCardState(id, state) {
+  const frame = document.getElementById(id);
+  if (!frame) return;
+  frame.dataset.state = state;
+  const loading = state === 'loading';
+  frame.setAttribute('aria-busy', loading ? 'true' : 'false');
+  if (state === 'ready') {
+    frame.setAttribute('aria-disabled', 'false');
+    frame.classList.toggle('clickable', id === 'stat-version-card');
     hideFrameLoading(frame);
     return;
   }
-  showFrameLoading(frame);
+  frame.setAttribute('aria-disabled', 'true');
+  frame.classList.remove('clickable');
+  if (loading) showFrameLoading(frame);
+  else hideFrameLoading(frame);
+}
+
+async function loadHomeExtras() {
+  const body = $('#changelog-body');
+  const seq = ++_homeChangelogSeq;
+  setHomeCardState('stat-version-card', 'loading');
+  if (!api) {
+    if (body) body.innerHTML = '<span class="changelog-empty">浏览器预览模式</span>';
+    setHomeCardState('stat-version-card', 'failed');
+    return;
+  }
   try {
-    const md = await withTimeout(api.get_changelog(), 100000, null);
-    // 无论超时/成功/出错, 都离开 "加载中" 占位, 保证内容感知兜底移除圆圈
-    const body = $('#changelog-body');
+    const md = await withTimeout(api.get_changelog(), 20000, null);
+    if (seq !== _homeChangelogSeq) return;
     if (md == null) {
-      body.innerHTML = '<span class="changelog-empty">' + icoText('caution', '更新内容加载超时') + '</span>';
-    } else {
-      body.innerHTML = mdToHtml(md);
+      if (body) body.innerHTML = '<span class="changelog-empty">' + icoText('caution', '更新内容加载超时') + '</span>';
+      setHomeCardState('stat-version-card', 'failed');
+      return;
     }
+    if (body) body.innerHTML = mdToHtml(md);
+    setHomeCardState('stat-version-card', 'ready');
   } catch (e) {
-    $('#changelog-body').innerHTML = '<span class="changelog-empty">' + icoText('caution', '更新内容错误: ' + String(e)) + '</span>';
-  } finally {
-    hideFrameLoading(frame);
+    if (seq !== _homeChangelogSeq) return;
+    if (body) body.innerHTML = '<span class="changelog-empty">' + icoText('caution', '更新内容加载失败: ' + esc(String(e))) + '</span>';
+    setHomeCardState('stat-version-card', 'failed');
   }
 }
 
@@ -242,15 +267,15 @@ function clearRecommendWatermark() {
 function setRecommendWatermark(rec) {
   const wm = $('#rec-watermark');
   const img = $('#rec-watermark-img');
-  if (!wm || !img) return;
+  if (!wm || !img) return Promise.resolve();
   const it = rec && rec.item;
   const url = it && it.icon_url;
-  if (!url) { clearRecommendWatermark(); return; }
+  if (!url) { clearRecommendWatermark(); return Promise.resolve(); }
   // 令牌: 快速刷新推荐时丢弃过期的图标解析结果
   const token = ++_recWatermarkSeq;
   wm.classList.remove('show');
   img.removeAttribute('src');
-  resolveIconUri(url, it.name || '').then(uri => {
+  return resolveIconUri(url, it.name || '').then(uri => {
     if (token !== _recWatermarkSeq) return;
     img.src = uri || PROJECT_ICON;
     void img.offsetWidth;   // 重排, 让动画每次都能从缩放状态重播
@@ -263,24 +288,40 @@ function setRecommendWatermark(rec) {
   });
 }
 
+let _recRenderSeq = 0;
+
+function setRecFailure(message) {
+  _recRenderSeq++;
+  clearRecommendWatermark();
+  const body = $('#rec-body');
+  if (body) {
+    body.innerHTML = '<span class="changelog-empty">' + message + '</span>';
+    body.onclick = null;
+  }
+  const foot = $('#rec-foot');
+  if (foot) foot.innerHTML = '';
+  setHomeCardState('rec-card', 'failed');
+}
+
 async function loadRecommend() {
-  const frame = $('#rec-card');
-  const setMsg = (t) => {
-    clearRecommendWatermark();
-    $('#rec-body').innerHTML = '<span class="changelog-empty">' + t + '</span>';
-    setFrameLoading($('#rec-card'), false);
-  };
+  const seq = ++_recRenderSeq;
+  const body = $('#rec-body');
+  if (body) body.onclick = null;
+  const foot = $('#rec-foot');
+  if (foot) foot.innerHTML = '';
+  clearRecommendWatermark();
+  setHomeCardState('rec-card', 'loading');
+  recPool = [];
   if (!api) {
-    hideFrameLoading(frame);
-    setMsg('浏览器预览模式');
+    setRecFailure('浏览器预览模式');
     return;
   }
-  showFrameLoading(frame);
   let recErr = '';
   try {
     const [a, m] = await withTimeout(Promise.all([
       api.get_addon_list(), api.get_mod_list(),
-    ]), 30000, { pages: [], error: 'timeout' });
+    ]), 20000, { pages: [], error: 'timeout' });
+    if (seq !== _recRenderSeq) return;
     if (a && a.error) recErr = '插件列表: ' + a.error + '；';
     if (m && m.error) recErr += 'Mod列表: ' + m.error + '；';
     const addons = ((a && a.pages) || []).flat()
@@ -289,18 +330,18 @@ async function loadRecommend() {
       .filter(x => x && !x.disabled).map(x => ({ item: pickRecItem(x), kind: 'mod' }));
     recPool = addons.concat(mods);
   } catch (e) {
+    if (seq !== _recRenderSeq) return;
     recErr = String(e && e.message || e);
   }
-  // 先保证 rec-body 有内容 (成功渲染或明确错误), 圆圈由"内容感知轮询"在
-  // rec-body 有实际内容后自动移除 — 内容没出来, 圆圈就一直在, 绝不提前消失
+  if (seq !== _recRenderSeq) return;
   if (recPool.length) {
     try {
       renderRecommend(recPool[Math.floor(Math.random() * recPool.length)]);
     } catch (e) {
-      setMsg(icoText('caution', '渲染失败: ' + String(e && e.message || e)));
+      setRecFailure(icoText('caution', '渲染失败: ' + esc(String(e && e.message || e))));
     }
   } else {
-    setMsg(icoText('caution', recErr || '暂无推荐 (网络异常或加载超时)'));
+    setRecFailure(icoText('caution', recErr || '暂无推荐 (网络异常或加载超时)'));
   }
 }
 
@@ -313,11 +354,18 @@ function refreshRecommend() {
 }
 
 function renderRecommend(rec) {
+  const seq = ++_recRenderSeq;
   const body = $('#rec-body');
+  const foot = $('#rec-foot');
+  clearRecommendWatermark();
+  if (body) body.onclick = null;
+  if (foot) foot.innerHTML = '';
+  setHomeCardState('rec-card', 'loading');
   if (!rec || !rec.item) {
-    clearRecommendWatermark();
-    body.innerHTML = '<span class="changelog-empty">' + esc((rec && rec.error) || '暂无推荐') + '</span>';
-    return;
+    if (seq !== _recRenderSeq) return Promise.resolve();
+    if (body) body.innerHTML = '<span class="changelog-empty">' + esc((rec && rec.error) || '暂无推荐') + '</span>';
+    setHomeCardState('rec-card', 'failed');
+    return Promise.resolve();
   }
   const it = rec.item;
   const iconUrl = it.icon_url || '';
@@ -340,15 +388,10 @@ function renderRecommend(rec) {
     '</div>' +
     '<div class="rec-desc">' + esc(it.desc || '暂无描述') + '</div>' +
     (authorHtml ? '<div class="rec-authors">' + authorHtml + '</div>' : '');
-  setRecommendWatermark(rec);
-  // 图标全部加载完成后才移除推荐卡圆圈 (推荐"完整"显示后才消失, 不提前)
-  const _recCard = $('#rec-card');
-  Promise.all(hydrateIcons(body)).finally(() => {
-    setFrameLoading(_recCard, false);
-  });
-  const foot = $('#rec-foot');
+  const iconDone = Promise.all(hydrateIcons(body)).catch(() => {});
+  const watermarkDone = setRecommendWatermark(rec);
   foot.innerHTML = it.url
-    ? '<button class="btn btn-primary btn-mini" id="rec-dl"><svg class="ico" data-icon="download-two.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 下载</button>'
+    ? '<button class="btn btn-primary btn-mini" id="rec-dl" disabled><svg class="ico" data-icon="download-two.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 下载</button>'
     : '';
   _currentRec = rec;
   const dl = $('#rec-dl');
@@ -369,8 +412,13 @@ function renderRecommend(rec) {
       }
     }
   }
-  body.onclick = (e) => {
-    if (e.target.closest('#rec-dl') || e.target.closest('a')) return;
-    refreshRecommend();
-  };
+  return Promise.all([iconDone, watermarkDone]).then(() => {
+    if (seq !== _recRenderSeq) return;
+    if (dl) dl.disabled = false;
+    body.onclick = (e) => {
+      if (e.target.closest('#rec-dl') || e.target.closest('a')) return;
+      refreshRecommend();
+    };
+    setHomeCardState('rec-card', 'ready');
+  });
 }

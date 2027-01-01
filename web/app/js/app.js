@@ -161,10 +161,19 @@ async function startupFetchBootstrap() {
     console.error(e);
     BOOT = MOCK;
     toast('后端初始化失败: ' + String(e), 'error', 6000);
-    hideFrameLoading($('#stat-version-card'));
-    hideFrameLoading($('#rec-card'));
-    $('#changelog-body').innerHTML = '<span class="changelog-empty">初始化失败: ' + esc(String(e)) + '</span>';
-    $('#rec-body').innerHTML = '<span class="changelog-empty">初始化失败</span>';
+    // 仅覆盖仍在加载中的卡片；已成功显示的内容不被后端 bootstrap 异常抹掉
+    const chCard = $('#stat-version-card');
+    if (chCard && chCard.dataset.state === 'loading') {
+      $('#changelog-body').innerHTML = '<span class="changelog-empty">初始化失败: ' + esc(String(e)) + '</span>';
+      if (typeof setHomeCardState === 'function') setHomeCardState('stat-version-card', 'failed');
+      else hideFrameLoading(chCard);
+    }
+    const recCard = $('#rec-card');
+    if (recCard && recCard.dataset.state === 'loading') {
+      $('#rec-body').innerHTML = '<span class="changelog-empty">初始化失败</span>';
+      if (typeof setHomeCardState === 'function') setHomeCardState('rec-card', 'failed');
+      else hideFrameLoading(recCard);
+    }
   }
 }
 

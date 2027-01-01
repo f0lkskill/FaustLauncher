@@ -85,29 +85,29 @@
   });
 })();
 
-// 兜底: 仅当极端卡死时才强制结束主页 loading (30 秒), 避免破坏慢速加载的圆圈
+// 兜底: 业务加载正常时由 home.js 显式切换卡片状态；只有极端卡死到 30 秒仍处于
+// loading 时，才按初始化失败展示占位文本，并保持不可点击（不再按文本内容猜状态）。
 setTimeout(function () {
-  ['stat-version-card', 'rec-card'].forEach(function (id) {
+  var cards = {
+    'stat-version-card': ['changelog-body', '更新内容加载超时'],
+    'rec-card': ['rec-body', '推荐加载超时'],
+  };
+  Object.keys(cards).forEach(function (id) {
     var f = document.getElementById(id);
-    if (f) f.classList.remove('loading');
+    if (!f || !f.classList.contains('loading')) return;
+    f.classList.remove('loading', 'clickable');
+    f.dataset.state = 'failed';
+    f.setAttribute('aria-busy', 'false');
+    f.setAttribute('aria-disabled', 'true');
+    var sp = f.querySelector('.frame-spinner');
+    if (sp) {
+      sp.style.opacity = '0';
+      setTimeout(function () { sp.style.display = 'none'; }, 420);
+    }
+    var body = document.getElementById(cards[id][0]);
+    if (body) body.innerHTML = '<span class="changelog-empty">' + cards[id][1] + '</span>';
   });
 }, 30000);
-
-// 兜底: 按内容是否已渲染来决定是否结束 loading (移除圆圈)。
-// 一旦 changelog-body / rec-body 不再是 "加载中" 占位文本, 即强制移除对应卡片的 loading 类。
-// 用 trim() 排除换行/空格等空白节点, 避免空卡片被误判为"已加载"
-setInterval(function () {
-  var ch = document.getElementById('changelog-body');
-  if (ch && ch.textContent.trim() && ch.textContent.indexOf('加载中') === -1) {
-    var f1 = document.getElementById('stat-version-card');
-    if (f1) f1.classList.remove('loading');
-  }
-  var rb = document.getElementById('rec-body');
-  if (rb && rb.textContent.trim() && rb.textContent.indexOf('加载中') === -1) {
-    var f2 = document.getElementById('rec-card');
-    if (f2) f2.classList.remove('loading');
-  }
-}, 800);
 
 let api = (window.pywebview && window.pywebview.api) ? window.pywebview.api : null;
 
@@ -119,7 +119,7 @@ window.__diag = function () {
     if (!f) { out.push(id + ': 不存在'); return; }
     var sp = f.querySelector('.frame-spinner');
     var cs = sp ? getComputedStyle(sp) : null;
-    out.push(id + ': class=[' + f.className + ']' +
+    out.push(id + ': class=[' + f.className + '] state=' + (f.dataset.state || '') +
       (sp ? (' spinner=[display:' + cs.display + ';position:' + cs.position + '] html=' + sp.outerHTML.slice(0, 60)) : ' spinner=无'));
   });
   var spins = document.querySelectorAll('.frame-spinner');
@@ -145,7 +145,12 @@ window.__hideCircles = function () {
   });
   ['stat-version-card', 'rec-card'].forEach(function (id) {
     var f = document.getElementById(id);
-    if (f) f.classList.remove('loading');
+    if (f) {
+      f.classList.remove('loading', 'clickable');
+      f.dataset.state = 'failed';
+      f.setAttribute('aria-busy', 'false');
+      f.setAttribute('aria-disabled', 'true');
+    }
   });
   return '已隐藏 ' + n + ' 个圆圈';
 };

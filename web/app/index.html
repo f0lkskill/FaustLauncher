@@ -4,7 +4,7 @@
 <meta charset="UTF-8">
 <meta name="viewport" content="width=device-width, initial-scale=1.0">
 <title>FaustLauncher 浮士德启动器</title>
-<link rel="stylesheet" href="css/style.css?v=303">
+<link rel="stylesheet" href="css/style.css?v=304">
 </head>
 <body>
 <div id="titlebar">
@@ -94,14 +94,14 @@
       </div>
 
       <div class="grid-2">
-        <div class="card stat-card stat-version-card loading" id="stat-version-card">
+        <div class="card stat-card stat-version-card loading" id="stat-version-card" data-state="loading" aria-busy="true" aria-disabled="true">
           <div class="stat-value" id="stat-version">-</div>
           <div class="changelog-box" id="changelog-box">
-            <div class="changelog-body" id="changelog-body"><span class="changelog-empty">加载中...</span></div>
+            <div class="changelog-body" id="changelog-body"></div>
           </div>
           <div class="frame-spinner"><span></span></div>
         </div>
-        <div class="card stat-card rec-card loading" id="rec-card">
+        <div class="card stat-card rec-card loading" id="rec-card" data-state="loading" aria-busy="true" aria-disabled="true">
           <div class="rec-watermark" id="rec-watermark" aria-hidden="true">
             <img class="rec-watermark-img" id="rec-watermark-img" alt="" draggable="false">
           </div>
@@ -344,13 +344,13 @@
      各文件职责见文件头注释; 总览见 js/app.js 顶部。
      ============================================================ -->
 <!-- core: 基座层(环境/状态/工具/后端通道/外壳) -->
-<script src="js/core/bootstrap.js?v=171"></script>
+<script src="js/core/bootstrap.js?v=172"></script>
 <script src="js/core/state.js?v=171"></script>
 <script src="js/core/utils.js?v=181"></script>
 <!-- 图标仓库: 内联 SVG (assets/icon/*.svg), 取代此前的 emoji 图标 -->
 <script src="js/core/icons.js?v=173"></script>
 <script src="js/core/bridge.js?v=183"></script>
-<script src="js/core/events.js?v=187"></script>
+<script src="js/core/events.js?v=188"></script>
 <!-- ui: 通用界面件(外观/反馈/装饰) -->
 <script src="js/ui/theme.js?v=171"></script>
 <script src="js/ui/sound.js?v=171"></script>
@@ -368,7 +368,7 @@
 <script src="js/features/resources.js?v=188"></script>
 <script src="js/features/downloads.js?v=188"></script>
 <script src="js/features/tools.js?v=172"></script>
-<script src="js/features/home.js?v=174"></script>
+<script src="js/features/home.js?v=175"></script>
 <script src="js/features/settings.js?v=186"></script>
 <script src="js/features/about.js?v=171"></script>
 <!-- 玻璃窗 (皮肤系统) -->
@@ -379,30 +379,30 @@
 <!-- 成就页 (本地完成记录, 云端后续接入) -->
 <script src="js/features/achievements.js?v=181"></script>
 <!-- 入口: 启动流程 + 对外插件 API (必须最后) -->
-<script src="js/app.js?v=183"></script>
+<script src="js/app.js?v=184"></script>
 <script>
-/* 独立兜底: 完全不依赖 app.js。无论 app.js 是否崩溃, 只要内容加载完成或超时,
-   就移除主页两张卡片的 loading 圆圈。 */
+/* 独立兜底: 完全不依赖 app.js。初始化正常时由业务代码显式结束 loading；
+   只有极端卡死到 30 秒仍处于 loading 才按初始化失败展示占位文本并保持不可点击。 */
 (function () {
-  function kill(id) {
+  function fail(id, text) {
     var f = document.getElementById(id);
-    if (!f) return;
-    f.classList.remove('loading');
+    if (!f || !f.classList.contains('loading')) return;
+    f.classList.remove('loading', 'clickable');
+    f.dataset.state = 'failed';
+    f.setAttribute('aria-busy', 'false');
+    f.setAttribute('aria-disabled', 'true');
     var sp = f.querySelector('.frame-spinner');
-    if (!sp) return;
-    sp.style.opacity = '0';
-    setTimeout(function () { sp.style.display = 'none'; }, 420);
+    if (sp) {
+      sp.style.opacity = '0';
+      setTimeout(function () { sp.style.display = 'none'; }, 420);
+    }
+    var body = document.getElementById(id === 'stat-version-card' ? 'changelog-body' : 'rec-body');
+    if (body) body.innerHTML = '<span class="changelog-empty">' + text + '</span>';
   }
-  // 内容感知: 各自卡片的内容不再是 "加载中" 才移除该卡片的圆圈 (互不影响)
-  // 用 trim() 排除换行/空格等空白节点, 避免空卡片被误判为"已加载"
-  setInterval(function () {
-    var ch = document.getElementById('changelog-body');
-    if (ch && ch.textContent.trim() && ch.textContent.indexOf('加载中') === -1) kill('stat-version-card');
-    var rb = document.getElementById('rec-body');
-    if (rb && rb.textContent.trim() && rb.textContent.indexOf('加载中') === -1) kill('rec-card');
-  }, 500);
-  // 硬超时: 仅当极端卡死(30秒)才移除, 避免破坏慢速加载的圆圈
-  setTimeout(function () { kill('stat-version-card'); kill('rec-card'); }, 30000);
+  setTimeout(function () {
+    fail('stat-version-card', '更新内容加载超时');
+    fail('rec-card', '推荐加载超时');
+  }, 30000);
 })();
 </script>
 
