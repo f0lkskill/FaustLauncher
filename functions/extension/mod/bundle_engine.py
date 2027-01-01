@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import os
 import re
+import struct
 import warnings
 from pathlib import Path
 from typing import Callable
@@ -65,8 +66,39 @@ def _atlas_target_filter(atlas_name: str, personality_id: int | None, size, fram
     return tuple(size) == tuple(frame_size)
 
 
+def _shelf_pack(items, width: int, height: int, padding: int = 2):
+    """按高度降序做简单货架排布，返回 ``{key: (left, top)}`` 或 None。"""
+    ordered = sorted(
+        items,
+        key=lambda item: (-int(item[2]), -int(item[1]), str(item[0])),
+    )
+    x = 0
+    y = 0
+    row_height = 0
+    positions: dict[object, tuple[int, int]] = {}
+    for key, item_width, item_height in ordered:
+        item_width = int(item_width)
+        item_height = int(item_height)
+        if x and x + item_width + padding > width:
+            x = 0
+            y += row_height + padding
+            row_height = 0
+        if x + item_width > width or y + item_height > height:
+            return None
+        positions[key] = (x, y)
+        x += item_width + padding
+        row_height = max(row_height, item_height)
+    return positions
+
+
 def _paint_sd_frames(env, plan: BundlePlan, log) -> list[str]:
-    """把 SD 逐帧 PNG 画进人格图集页对应的 Sprite 矩形。"""
+    """把 SD 逐帧 PNG 重排进人格图集页，并重建对应 Sprite 的四边形网格。
+
+    原版图集采用紧凑网格打包，不同精灵的包围矩形可能互相重叠；直接按原
+    矩形覆盖像素会擦坏相邻帧，部分槽位还带打包旋转，且旧轮廓会裁切新图。
+    这里把目标图集页上的全部精灵（含未提供作者帧的特效精灵）重新排布成
+    互不重叠的矩形，清除打包旋转并重建网格，再整体写回图集页。
+    """
     from PIL import Image
 
     frame_paths = {
@@ -78,7 +110,7 @@ def _paint_sd_frames(env, plan: BundlePlan, log) -> list[str]:
         return []
 
     objects = {obj.path_id: obj for obj in env.objects}
-    atlases: dict[int, tuple[str, list]] = {}
+    atlases: dict[int, tuple[str, list, object]] = {}
     for obj in env.objects:
         if obj.type.name != "SpriteAtlas":
             continue
@@ -86,12 +118,10 @@ def _paint_sd_frames(env, plan: BundlePlan, log) -> list[str]:
             atlas = obj.read()
         except Exception:
             continue
-        atlases[obj.path_id] = (str(atlas.m_Name or ""), list(atlas.m_RenderDataMap))
+        atlases[obj.path_id] = (str(atlas.m_Name or ""), list(atlas.m_RenderDataMap), obj)
 
-    textures: dict[int, tuple[object, object, object]] = {}
-    painted_textures: set[int] = set()
-    replaced: list[str] = []
     personality_id = plan.key.personality_id
+    page_records: dict[int, list[dict]] = {}
 
     for obj in env.objects:
         if obj.type.name != "Sprite":
@@ -100,30 +130,31 @@ def _paint_sd_frames(env, plan: BundlePlan, log) -> list[str]:
             sprite = obj.read()
         except Exception:
             continue
-        name = str(sprite.m_Name or "")
-        frame_path = frame_paths.get(name)
-        if frame_path is None:
-            continue
-
         atlas_name = ""
+        atlas_id = 0
+        render_index = -1
         render_data = None
         atlas_ref = getattr(sprite, "m_SpriteAtlas", None)
         if atlas_ref is not None and getattr(atlas_ref, "path_id", 0):
             atlas_entry = atlases.get(atlas_ref.path_id)
             if atlas_entry is not None:
-                atlas_name, render_map = atlas_entry
-                for key, value in render_map:
+                atlas_name, render_map, _atlas_obj = atlas_entry
+                atlas_id = int(atlas_ref.path_id)
+                for index, (key, value) in enumerate(render_map):
                     if key == sprite.m_RenderDataKey:
+                        render_index = index
                         render_data = value
                         break
         else:
             for tag in getattr(sprite, "m_AtlasTags", None) or []:
-                for candidate_name, render_map in atlases.values():
+                for candidate_id, (candidate_name, render_map, _atlas_obj) in atlases.items():
                     if candidate_name != tag:
                         continue
-                    for key, value in render_map:
+                    for index, (key, value) in enumerate(render_map):
                         if key == sprite.m_RenderDataKey:
                             atlas_name = candidate_name
+                            atlas_id = candidate_id
+                            render_index = index
                             render_data = value
                             break
                     if render_data is not None:
@@ -131,63 +162,229 @@ def _paint_sd_frames(env, plan: BundlePlan, log) -> list[str]:
                 if render_data is not None:
                     break
         if render_data is None:
-            render_data = getattr(sprite, "m_RD", None)
-        if render_data is None:
+            continue
+        texture_ptr = getattr(render_data, "texture", None)
+        texture_id = int(getattr(texture_ptr, "path_id", 0) or 0)
+        if not texture_id or texture_id not in objects:
             continue
         if getattr(getattr(render_data, "alphaTexture", None), "path_id", 0):
-            if log:
-                log(f"SD 帧 {name} 使用独立透明通道，当前未写入")
+            if log and str(sprite.m_Name or "") in frame_paths:
+                log(f"SD 帧 {sprite.m_Name} 使用独立透明通道，当前未写入")
             continue
 
         try:
             rect = render_data.textureRect
             width = max(round(float(rect.width)), 1)
             height = max(round(float(rect.height)), 1)
-            with Image.open(frame_path) as opened:
-                frame = opened.convert("RGBA")
-        except Exception as exc:
-            if log:
-                log(f"SD 帧 {name} 读取失败: {exc}")
-            continue
-        if not _atlas_target_filter(atlas_name, personality_id,
-                                     (width, height), frame.size):
+        except Exception:
             continue
 
-        texture_ptr = getattr(render_data, "texture", None)
-        texture_id = getattr(texture_ptr, "path_id", 0)
-        if not texture_id or texture_id not in objects:
-            continue
-        if texture_id not in textures:
-            texture_obj = objects[texture_id]
+        name = str(sprite.m_Name or "")
+        frame = None
+        frame_path = frame_paths.get(name)
+        if frame_path is not None:
             try:
-                texture_data = texture_obj.read()
-                atlas_image = texture_data.image.convert("RGBA")
+                with Image.open(frame_path) as opened:
+                    candidate = opened.convert("RGBA")
             except Exception as exc:
                 if log:
-                    log(f"图集纹理 {name} 解码失败: {exc}")
-                continue
-            textures[texture_id] = (texture_obj, texture_data, atlas_image)
-        texture_obj, texture_data, atlas_image = textures[texture_id]
+                    log(f"SD 帧 {name} 读取失败: {exc}")
+            else:
+                if _atlas_target_filter(atlas_name, personality_id,
+                                         (width, height), candidate.size):
+                    frame = candidate
+        page_records.setdefault(texture_id, []).append({
+            "obj": obj,
+            "sprite": sprite,
+            "name": name,
+            "frame": frame,
+            "width": width,
+            "height": height,
+            "atlas_id": atlas_id,
+            "render_index": render_index,
+        })
 
-        if frame.size != (width, height):
-            frame = frame.resize((width, height), Image.Resampling.LANCZOS)
-        left = max(round(float(rect.x)), 0)
-        # Unity 的 textureRect 以左下角为原点，PIL 图像以左上角为原点。
-        top = atlas_image.height - round(float(rect.y)) - height
-        atlas_image.paste(frame, (left, max(top, 0)))
-        painted_textures.add(texture_id)
-        replaced.append(name)
+    target_pages = [
+        texture_id for texture_id, records in page_records.items()
+        if any(record["frame"] is not None for record in records)
+    ]
+    atlas_trees: dict[int, tuple[object, dict]] = {}
+    atlas_dirty: set[int] = set()
+    replaced: list[str] = []
 
-    for texture_id in painted_textures:
-        texture_obj, texture_data, atlas_image = textures[texture_id]
+    for texture_id in target_pages:
+        records = page_records.get(texture_id) or []
+        if not records:
+            continue
+        texture_obj = objects[texture_id]
         try:
-            texture_data.set_image(atlas_image, target_format=_RGBA32_FORMAT)
+            texture_data = texture_obj.read()
+            page_width = int(texture_data.m_Width)
+            page_height = int(texture_data.m_Height)
+        except Exception as exc:
+            if log:
+                log(f"SD 图集页读取失败: {exc}")
+            continue
+
+        prepared = []
+        failed = False
+        for record in records:
+            image = record["frame"]
+            if image is None:
+                try:
+                    image = record["sprite"].image.convert("RGBA")
+                except Exception as exc:
+                    if log:
+                        log(f"图集精灵 {record['name']} 读取失败: {exc}")
+                    failed = True
+                    break
+            if image.size != (record["width"], record["height"]):
+                image = image.resize(
+                    (record["width"], record["height"]),
+                    Image.Resampling.LANCZOS,
+                )
+            record = dict(record)
+            record["image"] = image
+            prepared.append(record)
+        if failed or not prepared:
+            continue
+
+        pack_items = [
+            (int(record["obj"].path_id), record["image"].width, record["image"].height)
+            for record in prepared
+        ]
+        positions = None
+        for padding in (2, 1, 0):
+            positions = _shelf_pack(pack_items, page_width, page_height, padding=padding)
+            if positions is not None:
+                break
+        if positions is None:
+            if log:
+                log("SD 图集页重新排布失败，跳过写入")
+            continue
+
+        page_image = Image.new("RGBA", (page_width, page_height), (0, 0, 0, 0))
+        page_done: list[str] = []
+        page_changed: list[dict] = []
+        for record in prepared:
+            obj = record["obj"]
+            sprite = record["sprite"]
+            name = record["name"]
+            image = record["image"]
+            width = record["width"]
+            height = record["height"]
+            left, top = positions[int(obj.path_id)]
+            page_image.paste(image, (left, top))
+            rect_y = page_height - top - height
+
+            try:
+                from UnityPy.helpers.MeshHelper import MeshHandler
+
+                mesh = MeshHandler(sprite.m_RD, obj.version)
+                mesh.process()
+                xs, ys, zs = zip(*mesh.m_Vertices)
+                if len(set(zs)) != 1:
+                    raise ValueError("角色精灵网格包含非平面顶点")
+                x0, y0 = min(xs), min(ys)
+                ppu = float(sprite.m_PixelsToUnits) or 100.0
+            except Exception as exc:
+                if log:
+                    log(f"图集精灵 {name} 网格解析失败: {exc}")
+                continue
+            x1 = x0 + width / ppu
+            y1 = y0 + height / ppu
+
+            try:
+                sprite_tree = obj.read_typetree()
+                rd = sprite_tree["m_RD"]
+                vertex_data = rd["m_VertexData"]
+                channels = vertex_data["m_Channels"]
+                layout = [
+                    (i, c["format"], c["dimension"], c["stream"], c["offset"])
+                    for i, c in enumerate(channels)
+                    if c["dimension"]
+                ]
+                if layout != [(0, 0, 3, 0, 0), (4, 0, 2, 1, 0)]:
+                    raise ValueError("精灵顶点布局不受支持")
+                xyz = [value for x, y in ((x0, y0), (x0, y1), (x1, y1), (x1, y0))
+                       for value in (x, y, 0.0)]
+                uvs = [0.0, 0.0, 0.0, 1.0, 1.0, 1.0, 1.0, 0.0]
+                vertex_data["m_VertexCount"] = 4
+                vertex_data["m_DataSize"] = struct.pack("<20f", *(xyz + uvs))
+                submesh = dict(rd["m_SubMeshes"][0])
+                submesh.update(
+                    firstByte=0,
+                    indexCount=6,
+                    topology=0,
+                    baseVertex=0,
+                    firstVertex=0,
+                    vertexCount=4,
+                    localAABB={
+                        "m_Center": {"x": (x0 + x1) / 2.0, "y": (y0 + y1) / 2.0, "z": 0.0},
+                        "m_Extent": {"x": (x1 - x0) / 2.0, "y": (y1 - y0) / 2.0, "z": 0.0},
+                    },
+                )
+                rd["m_SubMeshes"] = [submesh]
+                rd["m_IndexBuffer"] = list(struct.pack("<6H", 0, 1, 2, 0, 2, 3))
+                rd["settingsRaw"] = 2
+                obj.save_typetree(sprite_tree)
+                record["geometry"] = (x0, y0, ppu, left, rect_y, width, height)
+                page_changed.append(record)
+                if record["frame"] is not None:
+                    page_done.append(name)
+            except Exception as exc:
+                if log:
+                    log(f"图集精灵 {name} 网格重建失败: {exc}")
+
+        if not page_changed:
+            continue
+        for record in page_changed:
+            atlas_id = int(record["atlas_id"])
+            render_index = int(record["render_index"])
+            if not atlas_id or render_index < 0:
+                continue
+            try:
+                if atlas_id not in atlas_trees:
+                    atlas_obj = atlases[atlas_id][2]
+                    atlas_trees[atlas_id] = (atlas_obj, atlas_obj.read_typetree())
+                _atlas_obj, atlas_tree = atlas_trees[atlas_id]
+                entry = atlas_tree["m_RenderDataMap"][render_index][1]
+                x0, y0, ppu, left, rect_y, width, height = record["geometry"]
+                settings_raw = int(entry.get("settingsRaw", 0))
+                entry["settingsRaw"] = (settings_raw & ~(0xF << 2)) | (1 << 1)
+                entry["textureRect"] = {
+                    "x": float(left),
+                    "y": float(rect_y),
+                    "width": float(width),
+                    "height": float(height),
+                }
+                entry["uvTransform"] = {
+                    "x": ppu,
+                    "y": float(left) - x0 * ppu,
+                    "z": ppu,
+                    "w": float(rect_y) - y0 * ppu,
+                }
+                atlas_dirty.add(atlas_id)
+            except Exception as exc:
+                if log:
+                    log(f"图集精灵 {record['name']} 布局更新失败: {exc}")
+        try:
+            texture_data.set_image(page_image, target_format=_RGBA32_FORMAT)
             texture_obj.save_typetree(texture_data)
         except Exception as exc:
             if log:
-                log(f"图集纹理写回失败: {exc}")
-    return replaced
+                log(f"SD 图集页写回失败: {exc}")
+            continue
+        replaced.extend(page_done)
 
+    for atlas_id in atlas_dirty:
+        atlas_obj, atlas_tree = atlas_trees[atlas_id]
+        try:
+            atlas_obj.save_typetree(atlas_tree)
+        except Exception as exc:
+            if log:
+                log(f"图集渲染数据写回失败: {exc}")
+    return replaced
 
 def patch_bundle(
     plan: BundlePlan,
