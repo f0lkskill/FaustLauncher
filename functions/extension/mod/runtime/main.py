@@ -35,6 +35,7 @@ def _parse_args(argv: list) -> dict:
         "package_only": False,
         "no_launch": False,
         "no_monitor": False,
+        "quiet_console": False,
         "threads": None,
     }
     value_flags = {
@@ -70,6 +71,8 @@ def _parse_args(argv: list) -> dict:
             opts["no_launch"] = True
         elif arg == "--no-monitor":
             opts["no_monitor"] = True
+        elif arg == "--quiet-console":
+            opts["quiet_console"] = True
         elif arg == "--no-clean":
             opts["no_clean"] = True
         elif arg == "--only-clean":
@@ -405,9 +408,12 @@ file_handler.setFormatter(logging.Formatter("%(asctime)s [%(levelname)s] %(messa
 console_handler = logging.StreamHandler(stream=sys.stdout)
 console_handler.setFormatter(color_formatter)
 
+_log_handlers = [file_handler]
+if not _opts["quiet_console"]:
+    _log_handlers.append(console_handler)
 logging.basicConfig(
     level=logging.INFO,
-    handlers=[file_handler, console_handler]
+    handlers=_log_handlers
 )
 
 logging.info("[Mod] 加载器启动")
@@ -722,9 +728,12 @@ if __name__ == "__main__":
         def carra2_work():
             try:
                 progress.thread_start("carra2-main", "压缩与提取 carra2 资源")
+                logging.info("开始 carra2 处理流程")
                 patch.detect_lunartique_mods(mod_zips_root_path, thread_count)
+                logging.info("carra2 压缩完成")
                 progress.thread_update("carra2-main", "提取资源")
                 patch.extract_assets(tmp_asset_root, mod_zips_root_path, thread_count)
+                logging.info("carra2 提取完成")
                 progress.thread_complete("carra2-main", "carra2 全部完成")
             except Exception as e:
                 logging.error(f"carra2处理失败: {e}")
@@ -735,8 +744,10 @@ if __name__ == "__main__":
         def rebank_work():
             try:
                 progress.thread_start("rebank-main", "处理音效差分")
-                # 注意：sound.replace_sound现在接受thread_count参数
+                logging.info("开始 rebank 处理流程（音效）")
+                # 注意：sound.replace_sound 现在接受 thread_count 参数
                 sound.replace_sound(mod_zips_root_path, game_path, thread_count)
+                logging.info("rebank 处理完成")
                 progress.thread_complete("rebank-main", "rebank 全部完成")
             except Exception as e:
                 logging.error(f"rebank处理失败: {e}")
@@ -753,6 +764,8 @@ if __name__ == "__main__":
         # patch 只需要 carra2 解压出的资源，carra2 一完成即可立即开始修补，无需等 rebank
         # 因此先只等 carra2 完成，随后进入 data 修补，与 rebank 线程并行
         carra2_thread.join()
+        logging.info("carra2 解压完成，开始修补游戏资源（与 rebank 并行）")
+        logging.info("备份数据并修补游戏资源")
         progress.stage(4, "备份并修补游戏资源")
         patch.patch_assets(tmp_asset_root, max_threads=thread_count)
         patch.shutil.rmtree(tmp_asset_root)
@@ -762,6 +775,7 @@ if __name__ == "__main__":
         
         # data 修补完成后，等 rebank 音效处理也结束
         rebank_thread.join()
+        logging.info("carra2 / data 修补与 rebank 处理全部完成")
         logging.info(
             "[Mod] 加载完成 | 皮肤目标 %d | 文件 %d",
             len(pack_targets),

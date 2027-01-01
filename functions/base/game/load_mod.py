@@ -266,6 +266,7 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
         or not external_available or (no_clean and not external_available)
     )
     mods_args = ["--mods-root", mods_root]
+    quiet_args = ["--quiet-console"]
 
     # 清掉上一次留下的 loader_state.json，避免进度窗口把旧的 LAUNCH 状态
     # 当成“本次已启动”而立刻隐藏。
@@ -283,7 +284,7 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
               + ("，仅清理不加载 Mod" if only_clean else ""))
         proc = subprocess.Popen(
             [loader_py, loader_script, game_exe, f"--threads={thread_count}",
-             *mode_args, *clean_args, *mods_args],
+             *mode_args, *clean_args, *mods_args, *quiet_args],
             creationflags=subprocess.CREATE_NO_WINDOW)
         _open_progress_when_active(proc)
         return
@@ -300,13 +301,13 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
         print(f"使用内置 mod loader 启动: {builtin_exe}")
         flags = subprocess.CREATE_NO_WINDOW if _settings.get_setting("hide_mod_load") else 0
         proc = subprocess.Popen([builtin_exe, game_exe, f"--threads={thread_count}",
-                                 *mode_args, *clean_args, *mods_args], creationflags=flags)
+                                 *mode_args, *clean_args, *mods_args, *quiet_args], creationflags=flags)
         _open_progress_when_active(proc)
         return
 
     if source_available:
         proc = subprocess.Popen([loader_py, loader_script, game_exe, f"--threads={thread_count}",
-                                 *mode_args, *clean_args, *mods_args], creationflags=subprocess.CREATE_NO_WINDOW)
+                                 *mode_args, *clean_args, *mods_args, *quiet_args], creationflags=subprocess.CREATE_NO_WINDOW)
         _open_progress_when_active(proc)
         return
     if only_clean:
