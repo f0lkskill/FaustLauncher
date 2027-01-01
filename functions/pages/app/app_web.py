@@ -3184,13 +3184,13 @@ class AppApi:
         try:
             base = os.path.abspath('mods')
             if os.path.isdir(base):
-                for name in sorted(os.listdir(base)):
-                    info_path = os.path.join(base, name, 'mod_info.json')
-                    if not os.path.isfile(info_path):
-                        continue
+                from functions.extension.mod.mod_utils import ModManager
+                for mod_path in ModManager.get_mod_path():
+                    name = os.path.basename(mod_path)
                     try:
-                        info = read_json(info_path)
-                    except Exception:
+                        info = ModManager.get_mod_info(os.path.join(base, name))
+                    except Exception as exc:
+                        print(f"读取 Mod 信息失败 {name}: {exc}")
                         info = {}
                     local_name = str(info.get('name') or name)
                     cloud_item = self._cached_resource(kind='mod', name=local_name)
@@ -3212,6 +3212,8 @@ class AppApi:
                         'missing_requires': missing,
                         'has_installer': bool(os.path.exists(os.path.join(base, name, 'Installer.bat'))),
                         'enabled': bool(info.get('settings', {}).get('enable', False)),
+                        'has_pack': os.path.isfile(os.path.join(base, name, 'pack.json')),
+                        'has_skin_manifest': bool(info.get('skin_manifests')),
                         'has_icon': _res_icon_exists('mods', name),
                         'settings': info.get('settings', {}),
                         'tags': cloud_tags or local_tags,

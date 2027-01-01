@@ -172,12 +172,14 @@ def _launcher_mod_files(mod_name: str = None):
             continue
         mod_path = os.path.join(root, name)
         info_path = os.path.join(mod_path, "mod_info.json")
-        if not os.path.isfile(info_path):
+        pack_path = os.path.join(mod_path, "pack.json")
+        if not (os.path.isfile(info_path) or os.path.isfile(pack_path)):
             continue
         try:
-            with open(info_path, "r", encoding="utf-8") as fp:
-                info = json.load(fp)
-        except (OSError, ValueError):
+            from functions.extension.mod_loader.mod_info import load_mod_info
+            normalized = load_mod_info(mod_path)
+            info = normalized.as_dict() if normalized is not None else {}
+        except Exception:
             continue
         for file_name in info.get("file_names") or []:
             path = os.path.join(mod_path, str(file_name))

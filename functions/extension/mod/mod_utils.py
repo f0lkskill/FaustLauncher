@@ -33,6 +33,7 @@ import json
 import hashlib
 import datetime
 import shutil
+from pathlib import Path
 from typing import List, Dict, Any
 from functions.base.config.settings_manager import SettingsManager
 from functions.base.common.path_utils import get_mod_root_dir
@@ -585,49 +586,43 @@ class ModManager:
 
     @staticmethod
     def get_mod_info(mod_name: str) -> Dict[str, Any]:
-        """读取指定 Mod 的 `mod_info.json`。
+        """读取指定目录的统一 Mod 信息对象。
 
         Args:
-            mod_name: Mod 目录名（不是 `mod_info.json` 里显示的展示名）。
+            mod_name: `mods/` 下的 Mod 目录名。
 
         Returns:
-            解析后的字典，常见字段：`name`、`version`、`author`、
-            `description`、`file_names`、`settings`、`icon`。
+            由 ``pack.json`` 和/或 ``mod_info.json`` 归一化的字典。
 
         Raises:
-            FileNotFoundError: Mod 目录或 `mod_info.json` 不存在。
+            FileNotFoundError: Mod 目录及其两个 manifest 均不存在。
         """
-        mod_info_path = os.path.join(
-            'mods', 
-            mod_name, 
-            'mod_info.json'
-        )
-        
-        if not os.path.exists(mod_info_path):
-            raise FileNotFoundError(f"Mod信息文件不存在: {mod_info_path}")
-        
-        return read_json(mod_info_path)
+        from functions.extension.mod_loader.mod_info import load_mod_info
+
+        source = Path(mod_name)
+        if not source.is_absolute():
+            from functions.base.common.path_utils import get_app_root
+            source = Path(get_app_root(create=False)) / 'mods' / source
+        info = load_mod_info(source)
+        if info is None:
+            raise FileNotFoundError(
+                f"Mod 信息文件不存在: mods/{mod_name}/pack.json 或 mod_info.json"
+            )
+        return info.as_dict()
     
     @staticmethod
     def get_mod_path() -> List[str]:
         """列出所有「结构完整」的 Mod 目录路径。
 
-        判定标准：`mods/` 下的子目录，且其中存在 `mod_info.json`。没有
-        `mod_info.json` 的目录（比如用户随手放的文件夹）会被忽略。
+        判定标准：`mods/` 下的子目录存在 ``pack.json`` 或 ``mod_info.json``。
+        两个文件同时存在时仍只返回一个目录。
 
         Returns:
             形如 `['mods/A', 'mods/B']` 的相对路径列表。
         """
-        mods_dir = 'mods'
-        mod_paths = []
-        
-        for mod_name in _listdir_safe(mods_dir):
-            mod_path = os.path.join(mods_dir, mod_name)
-            
-            if os.path.isdir(mod_path) and os.path.exists(os.path.join(mod_path, 'mod_info.json')):
-                mod_paths.append(mod_path)
+        from functions.extension.mod_loader.mod_info import discover_mods
 
-        return mod_paths
+        return [str(info.source_dir) for info in discover_mods('mods')]
     
     def load_all_mods(self) -> List[str]:
         """加载所有启用中的 Mod（启动器启动流程的核心步骤）。
@@ -1310,18 +1305,13 @@ class ModManager:
             Mod 信息字典列表，每项至少包含 `name`（目录名），其余字段来自
             `mod_info.json`。
         """
-        mods = []
-        mods_dir = 'mods'
-        
-        for mod_name in _listdir_safe(mods_dir):
-            mod_path = os.path.join(mods_dir, mod_name)
-            
-            if os.path.isdir(mod_path) and os.path.exists(os.path.join(mod_path, 'mod_info.json')):
-                try:
-                    mod_info = self.get_mod_info(mod_name)
-                    mod_info['name'] = mod_name
-                    mods.append(mod_info)
-                except Exception as e:
-                    print(f"获取Mod {mod_name} 信息失败: {e}")
-        
-        return mods
+        from functions.extension.mod_loader.mod_info import discover_mods
+
+        result = []
+        for info in discover_mods('mods'):
+            item = info.as_dict()
+            # Historical callers use this field as the source directory key.
+            item['name'] = info.source_dir.name
+            item['display_name'] = info.name
+            result.append(item)
+        return result

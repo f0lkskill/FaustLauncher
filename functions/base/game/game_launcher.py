@@ -508,11 +508,19 @@ class GameLauncher:
                 print("[TextPatch] 设置里关闭了 Mod 功能，跳过应用模组文本补丁")
             for res_dir in sorted(os.listdir(kind)):
                 info_path = os.path.join(kind, res_dir, f"{kind[:-1]}_info.json")
-                if not os.path.isfile(info_path):
+                if is_mods:
+                    mod_dir = os.path.join(kind, res_dir)
+                    if not (os.path.isfile(os.path.join(mod_dir, "pack.json"))
+                            or os.path.isfile(info_path)):
+                        continue
+                elif not os.path.isfile(info_path):
                     continue
                 alive.add((kind, res_dir))
                 try:
-                    info = read_json(info_path)
+                    if is_mods:
+                        info = ModManager.get_mod_info(res_dir)
+                    else:
+                        info = read_json(info_path)
                 except Exception as e:
                     print(f"  警告: 解析 {info_path} 失败 ({e}), 按禁用处理")
                     info = {}

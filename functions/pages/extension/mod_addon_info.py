@@ -308,16 +308,17 @@ class ModAddonManagerPage:
         mods = []
         for item_path in ModManager.get_mod_path():
             if os.path.isdir(item_path):
-                mod_info_path = os.path.join(item_path, 'mod_info.json')
-                if os.path.exists(mod_info_path):
-                    try:
-                        info = read_json(mod_info_path)
-                        mods.append({'name': os.path.basename(item_path), 'path': item_path, 'info': info})
-                    except:
-                        pass
+                try:
+                    info = ModManager.get_mod_info(item_path)
+                    mods.append({'name': os.path.basename(item_path), 'path': item_path, 'info': info})
+                except Exception as exc:
+                    print(f"读取 Mod 信息失败 {item_path}: {exc}")
 
         self.all_mods = mods
-        self._load_enabled_state(self.all_mods, 'mod_info.json', self.mod_enabled)
+        for item in self.all_mods:
+            self.mod_enabled[item['name']] = bool(
+                item.get('info', {}).get('settings', {}).get('enable', True)
+            )
         self.mod_page = 0
         self._display_page(self.mods_list_frame, self.mods_page_frame,
                            self.all_mods, self.mod_page, self.mod_enabled, 'mod')
@@ -346,6 +347,23 @@ class ModAddonManagerPage:
         info_filename = 'addon_info.json' if item_type == 'addon' else 'mod_info.json'
         current = d.get(item['name'], True)
         d[item['name']] = not current
+        if item_type == 'mod':
+            try:
+                source_name = 'pack.json' if os.path.isfile(os.path.join(item['path'], 'pack.json')) else 'mod_info.json'
+                source_path = os.path.join(item['path'], source_name)
+                info = read_json(source_path)
+                if not isinstance(info, dict):
+                    raise ValueError("Mod manifest 必须是 JSON 对象")
+                settings = info.get('settings') if isinstance(info.get('settings'), dict) else {}
+                settings = dict(settings)
+                settings['enable'] = not current
+                info['settings'] = settings
+                write_json(source_path, info, indent=4)
+                return not current
+            except Exception as exc:
+                print(f"保存 Mod 启用状态失败 {item['name']}: {exc}")
+                d[item['name']] = current
+                return current
         info_path = os.path.join(item['path'], info_filename)
         try:
             if os.path.exists(info_path):

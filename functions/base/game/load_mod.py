@@ -25,8 +25,27 @@ def _has_loader_mods():
     try:
         mgr = ModManager()
         for mod_path in mgr.get_mod_path():
-            info = mgr.get_mod_info(os.path.basename(mod_path))
+            mod_name = os.path.basename(mod_path)
+            info = mgr.get_mod_info(mod_name)
             if info.get("settings", {}).get("enable", False):
+                # Pack-only skin content is discovered in P1 but is not yet run
+                # by the traditional yisang loader. Do not launch that loader
+                # solely because a pack declares skin manifests; P4 will join
+                # both routes inside one loader lifecycle.
+                is_pack_skin = bool(
+                    info.get("skin_manifests")
+                    and os.path.isfile(os.path.join(mod_path, "pack.json"))
+                )
+                has_traditional_content = bool(
+                    info.get("file_names")
+                    or os.path.isfile(os.path.join(mod_path, "Installer.bat"))
+                    or os.path.isfile(os.path.join(mod_path, "Uninstaller.bat"))
+                    or os.path.isdir(os.path.join(mod_path, "extra_files"))
+                    or any(name.lower().startswith("changes") and name.lower().endswith(".json")
+                           for name in os.listdir(mod_path))
+                )
+                if is_pack_skin and not has_traditional_content:
+                    continue
                 return True
     except Exception:
         pass
