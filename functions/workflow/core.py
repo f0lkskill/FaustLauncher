@@ -1352,9 +1352,9 @@ def _refresh_launcher_manifest(pkg: Path, files: list) -> None:
     recorded = loader.get("files") if isinstance(loader, dict) else None
     if isinstance(recorded, list) and set(recorded) == set(files):
         return
-    data["__loader__"] = {"files": list(files), "applied_at": _now_iso()}
-    data.setdefault("__meta__", {"version": 2})
-    _write_json(path, data)
+    from functions.extension.mod.manifest_store import update_loader
+
+    update_loader(pkg, files=files, applied_at=None)
 
 
 def refresh_mod_manifest(name) -> list:

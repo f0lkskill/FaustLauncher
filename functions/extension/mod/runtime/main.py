@@ -223,7 +223,7 @@ def _pack_selection_signature() -> list:
 
         cfg = build_project_config(game_path or mods_root, mods_root)
         return sorted(
-            f"{m.dir_name}|{m.mod_id}|{m.target_kind}:{m.target_personality_id}"
+            f"{m.dir_name}|{m.mod_id}|{m.target_kind}:{m.personality_id}"
             for m in discover_mods(cfg)
         )
     except Exception:
