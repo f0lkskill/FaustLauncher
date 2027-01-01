@@ -10,6 +10,7 @@ from __future__ import annotations
 
 import json
 import time
+from datetime import datetime, time as dt_time, timedelta
 from urllib.request import Request, urlopen
 
 from functions.base.player_core import user_status
@@ -86,7 +87,26 @@ def _cached_pair(operation=None):
     return pair, section
 
 
-def _fresh(section) -> bool:
+def _now():
+    """当前本地时间；独立成函数便于测试替换。"""
+    return datetime.now()
+
+
+def _next_weekly_check(now):
+    """返回下一次必须向服务器确认 packetId 的本地时间戳。
+
+    官方服务器每周四更新游戏数据。为了避免「周四更新前刚拉过一次，随后
+    一整天都命中缓存」的情况：周四写入的缓存不算已经确认，第二天（周五）
+    零点再强制确认一次；其它时间写入的缓存在下一个周四零点强制确认。
+    """
+    days_ahead = (3 - now.weekday()) % 7  # 0=周一，3=周四
+    if days_ahead == 0:
+        days_ahead = 1
+    target_date = now.date() + timedelta(days=days_ahead)
+    return datetime.combine(target_date, dt_time.min).timestamp()
+
+
+def _fresh(section, now=None) -> bool:
     if not isinstance(section, dict):
         return False
     try:
@@ -95,7 +115,23 @@ def _fresh(section) -> bool:
         return False
     if fetched_at <= 0:
         return False
-    return time.time() - fetched_at < _refresh_seconds()
+    current = (now or _now()).timestamp()
+    return current - fetched_at < _refresh_seconds()
+
+
+def _weekly_due(section, now=None) -> bool:
+    """是否已经跨过需要强制确认的周四刷新点。"""
+    if not isinstance(section, dict):
+        return True
+    try:
+        check_at = float(section.get("weekly_check_at") or 0)
+    except (TypeError, ValueError):
+        return True
+    if check_at <= 0:
+        # 旧版缓存没有周检记录：先向服务器确认一次，写回新的周检时间。
+        return True
+    current = (now or _now()).timestamp()
+    return current >= check_at
 
 
 def fetch_packet_ids(timeout=None) -> dict:
@@ -136,8 +172,11 @@ def _save(data: dict) -> None:
     packet_ids = data.get("packet_ids") if isinstance(data, dict) else None
     if not isinstance(packet_ids, dict):
         return
+    now = _now()
     section = {
-        "fetched_at": time.time(),
+        "fetched_at": now.timestamp(),
+        "weekday": now.weekday(),
+        "weekly_check_at": _next_weekly_check(now),
         "game_version": str(data.get("game_version") or ""),
         "synchronous_data_version": data.get("synchronous_data_version"),
         "packet_ids": packet_ids,
@@ -168,13 +207,16 @@ def ensure_packet_ids(force: bool = False, game_version=None,
                       synchronous_data_version=None) -> dict:
     """确保 ``user_status.json`` 里有可用的 packetId 记录。
 
-    - 已有记录、未满一天且版本匹配：直接返回；
-    - 没有记录、已过期或协议版本不匹配：从服务器重新拉取并写回；拉取失败时
-      若有旧记录则沿用，旧记录也没有才抛 :class:`PacketIdsError`。
+    - 已有记录、未满一天、未跨过周四周检时间且版本匹配：直接返回；
+    - 没有记录、已过期、跨过周四周检时间或协议版本不匹配：从服务器重新拉取
+      并写回；拉取失败时若有旧记录则沿用，旧记录也没有才抛
+      :class:`PacketIdsError`。
     """
     current = _cached_section()
     operation = _operation()
-    if (not force and _fresh(current)
+    now = _now()
+    if (not force and _fresh(current, now)
+            and not _weekly_due(current, now)
             and _entry_pair(current, operation)
             and _version_matches(current, game_version,
                                  synchronous_data_version)):
