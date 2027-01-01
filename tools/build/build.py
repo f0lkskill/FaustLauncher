@@ -496,15 +496,30 @@ class BuildApi(WindowChromeBridge):
         self._step(6, "done")
         self._progress(62)
 
-        # ---- 7. 复制资源（仅 7-zip） ----
+        # ---- 7. 复制资源（7-zip 与 Mod 加载器运行时） ----
         self._step(7, "running")
         self._status("复制资源文件…")
         try:
+            # 7.1 复制 7-zip。
             os.makedirs(os.path.join(build_dir, "resources", "7-zip"), exist_ok=True)
             if os.path.isdir("resources/7-zip"):
                 shutil.copytree("resources/7-zip",
                                 os.path.join(build_dir, "resources", "7-zip"),
                                 dirs_exist_ok=True)
+
+            # 7.2 构建 Mod 加载器并随发布目录一起复制，确保冻结版能力一致。
+            import build_mod_loader
+            loader_rc = build_mod_loader.main()
+            if loader_rc != 0:
+                raise RuntimeError(f"Mod 加载器构建失败，退出码 {loader_rc}")
+            loader_src = os.path.join("resources", "mod_loader")
+            if not os.path.isdir(loader_src):
+                raise FileNotFoundError("未找到 resources/mod_loader")
+            shutil.copytree(
+                loader_src,
+                os.path.join(build_dir, "resources", "mod_loader"),
+                dirs_exist_ok=True,
+            )
         except Exception as exc:  # noqa: BLE001
             self._fail(7, f"复制 resources 失败：{exc}")
             self._building = False

@@ -16,7 +16,10 @@ if _ROOT not in _sys.path:
 _datas, _binaries, _hidden = [], [], []
 try:
     from PyInstaller.utils.hooks import collect_all
-    for _pkg in ('UnityPy', 'fmod_toolkit', 'archspec'):
+    for _pkg in (
+        'UnityPy', 'fmod_toolkit', 'archspec', 'PIL',
+        'lz4', 'xxhash', 'fsspec', 'etcpak', 'texture2ddecoder',
+    ):
         _d, _b, _h = collect_all(_pkg)
         _datas += _d
         _binaries += _b
@@ -42,7 +45,11 @@ _hidden += [
     'functions.extension.mod.skin_manifest',
     'functions.extension.mod.environment',
     'functions.extension.mod.uninstall',
+    'functions.extension.mod.dispatcher',
+    'functions.extension.mod.pack_lang',
+    'fmodbank',
     'UnityPy', 'lz4', 'xxhash', 'fsspec', 'PIL',
+    'etcpak', 'texture2ddecoder', 'fmod_toolkit', 'archspec',
 ]
 
 a = Analysis(

@@ -81,8 +81,21 @@ def main() -> int:
     shutil.copy2(built_exe, target_dir / "yisangModLoader.exe")
     if built_internal.is_dir():
         target_internal = target_dir / "_internal"
-        # Preserve the runtime source folder only if present; replace PyInstaller payload.
+        preserve_names = ("assets", "readme")
+        preserve_dir = target_dir / ".preserve_internal"
+        shutil.rmtree(preserve_dir, ignore_errors=True)
+        preserve_dir.mkdir(parents=True, exist_ok=True)
+        for name in preserve_names:
+            src = target_internal / name
+            if src.is_dir():
+                shutil.copytree(src, preserve_dir / name, dirs_exist_ok=True)
+        shutil.rmtree(target_internal, ignore_errors=True)
         shutil.copytree(built_internal, target_internal, dirs_exist_ok=True)
+        for name in preserve_names:
+            src = preserve_dir / name
+            if src.is_dir():
+                shutil.copytree(src, target_internal / name, dirs_exist_ok=True)
+        shutil.rmtree(preserve_dir, ignore_errors=True)
     print(f"built {target_dir / 'yisangModLoader.exe'}")
     return 0
 

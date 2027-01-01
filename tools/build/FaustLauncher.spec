@@ -70,7 +70,10 @@ if _os.path.isdir(_web_src_dir):
 _unitypy_datas, _unitypy_binaries, _unitypy_hidden = [], [], []
 try:
     from PyInstaller.utils.hooks import collect_all
-    for _pkg in ('UnityPy', 'fmod_toolkit', 'archspec'):
+    for _pkg in (
+        'UnityPy', 'fmod_toolkit', 'archspec', 'PIL',
+        'lz4', 'xxhash', 'fsspec', 'etcpak', 'texture2ddecoder',
+    ):
         _d, _b, _h = collect_all(_pkg)
         _unitypy_datas += _d
         _unitypy_binaries += _b
@@ -152,6 +155,8 @@ a = Analysis(
     'functions.extension.mod.skin_manifest',
     'functions.extension.mod.environment',
     'functions.extension.mod.uninstall',
+    'UnityPy', 'lz4', 'xxhash', 'fsspec', 'PIL',
+    'etcpak', 'texture2ddecoder', 'fmod_toolkit', 'archspec',
     # hook 子系统：偏移索引（懒加载 + capstone 在 try 里 import，显式列一下更稳）
     'functions.hook',
     'functions.hook.updater',
