@@ -887,6 +887,14 @@ _RES_ICON_CACHE_LOCK = threading.Lock()
 _CLOUD_RES_INDEX = {}
 _CLOUD_RES_INDEX_LOCK = threading.Lock()
 
+#: 云端目录标签样式缓存：{kind: (样式字典, 时间戳)}。
+#: 本地资源页首屏只读内存/磁盘缓存，不在扫描本地目录时同步等待网络。
+_CATALOG_TAGS_STYLE_CACHE = {}
+_CATALOG_TAGS_STYLE_LOCK = threading.Lock()
+_CATALOG_TAGS_STYLE_PREFETCH = set()
+_CATALOG_TAGS_STYLE_EVENTS = {}
+_CATALOG_TAGS_STYLE_TTL = 30.0
+
 #: 卡片图标显示 58px、详情图标 72px；128px 缩略图在 2 倍屏下也够清晰，
 #: 而 192px 的 base64 比它大一半以上（48 张图 3.7MB vs 1.9MB）。
 _RES_ICON_EDGE = 128
@@ -997,32 +1005,37 @@ _RES_ICON_PREWARMED = False
 _RES_ICON_PREWARM_LOCK = threading.Lock()
 
 
-def _res_icon_prewarm_async():
+def _res_icon_prewarm_async(pairs=None):
     """后台把全部插件/Mod 图标缩略一次并落盘（首次进资源页后触发，只跑一次）。
 
     这样冷启动只需等当前页那几张图，其余的在后台慢慢备好；下一次启动
-    cache/res_icons 全部命中，进资源页不再有缩放开销。
+    cache/res_icons 全部命中，进资源页不再有缩放开销。``pairs`` 可由
+    本次本地扫描直接传入，避免后台再解析一遍 Mod 清单。
     """
     global _RES_ICON_PREWARMED
     with _RES_ICON_PREWARM_LOCK:
         if _RES_ICON_PREWARMED:
             return False
         _RES_ICON_PREWARMED = True
+    known_pairs = list(pairs) if pairs is not None else None
 
     def _work():
         """内部work相关处理。"""
         try:
-            pairs = []
-            for base, kind in (('addons', 'addon'), ('mods', 'mod')):
-                try:
-                    names = sorted(os.listdir(base))
-                except OSError:
-                    continue
-                for name in names:
-                    if _res_icon_exists(base, name):
-                        pairs.append((kind, name))
-            for i in range(0, len(pairs), 4):
-                _res_icon_uris(pairs[i:i + 4])
+            # 稍后启动，让当前页按需取图先完成，避免抢占首屏磁盘/CPU。
+            time.sleep(0.8)
+            icon_pairs = list(known_pairs) if known_pairs is not None else []
+            if known_pairs is None:
+                for base, kind in (('addons', 'addon'), ('mods', 'mod')):
+                    try:
+                        names = sorted(os.listdir(base))
+                    except OSError:
+                        continue
+                    for name in names:
+                        if _res_icon_exists(base, name):
+                            icon_pairs.append((kind, name))
+            for i in range(0, len(icon_pairs), 4):
+                _res_icon_uris(icon_pairs[i:i + 4])
         except Exception as exc:  # noqa: BLE001 - 预热失败不影响功能
             print("[ResIcon] 图标预热失败: %s" % exc)
 
@@ -3120,28 +3133,84 @@ class AppApi:
         except Exception as e:
             return {'ok': False, 'error': f'{type(e).__name__}: {e}'}
 
-    def get_mods_data(self):
-        """本地插件/Mod 列表（轻量元数据，**不含图标**）。
-
-        图标 base64 曾经一并塞在这个返回值里：48 个资源的图标合计 3.7MB，
-        每刷一次资源页都要经 pywebview 的 JS 桥把整包序列化传一遍，而列表
-        每页只显示 5 个（RES_PAGE_SIZE = 5）。现在只回 ``has_icon``，
-        前端按当前页调用 ``get_res_icons`` 按需取，首屏 payload 从 MB 级
-        降到几十 KB。
-
-        Returns:
-            list[dict]: 每项含 name/dir/enabled/runnable/has_icon 等字段。
-        """
-        import os, json
-        # 首次进入资源页顺手把历史遗留的 MB 级图标缓存瘦身（后台线程，只跑一次）
+    @staticmethod
+    def _cloud_cache_stamp():
+        """云端目录缓存指纹，云端刷新后让本地列表缓存自动失效。"""
         try:
-            from functions.base.common import icon_cache
-            icon_cache.ensure_icons_shrunk(os.path.join(_PROJECT_ROOT, 'cache', 'icons'),
-                                           log=print)
+            from functions.pages.app import page_loader as _pl
+            cache = _pl._cloud_sync_cache
+            items_stamp = []
+            for kind in ('addon', 'mod'):
+                value = cache.get(kind)
+                if isinstance(value, (list, tuple)):
+                    items_stamp.append((kind, id(value), len(value)))
+                else:
+                    items_stamp.append((kind, None, 0))
+            return (cache.get('ts'), tuple(items_stamp))
         except Exception:
-            pass
+            return None
+
+    @staticmethod
+    def _local_res_signature(addon_base, mod_base):
+        """已安装资源目录签名：目录或清单文件变化时才重新扫描。"""
+        parts = []
+        for root, manifest_names in (
+            (addon_base, ('addon_info.json',)),
+            (mod_base, ('pack.json', 'mod_info.json')),
+        ):
+            try:
+                entries = sorted(os.scandir(root), key=lambda e: e.name.casefold())
+            except OSError:
+                parts.append((root, None))
+                continue
+            items = []
+            for entry in entries:
+                try:
+                    if not entry.is_dir():
+                        continue
+                except OSError:
+                    continue
+                try:
+                    folder_mtime = entry.stat().st_mtime_ns
+                except OSError:
+                    folder_mtime = 0
+                manifest_sig = []
+                for manifest_name in manifest_names:
+                    try:
+                        st = os.stat(os.path.join(entry.path, manifest_name))
+                    except OSError:
+                        continue
+                    manifest_sig.append((manifest_name, st.st_mtime_ns, st.st_size))
+                extra_sig = None
+                if 'pack.json' in manifest_names:
+                    # pack 皮肤清单增删会改变 has_skin_manifest，一并纳入签名。
+                    skins_dir = os.path.join(entry.path, 'skins')
+                    try:
+                        skins_mtime = os.stat(skins_dir).st_mtime_ns
+                        skin_entries = []
+                        with os.scandir(skins_dir) as skin_iter:
+                            for skin_entry in skin_iter:
+                                try:
+                                    if skin_entry.is_dir():
+                                        skin_entries.append((skin_entry.name,
+                                                             skin_entry.stat().st_mtime_ns))
+                                except OSError:
+                                    continue
+                        skin_entries.sort()
+                        extra_sig = (skins_mtime, tuple(skin_entries))
+                    except OSError:
+                        extra_sig = None
+                items.append((entry.name, folder_mtime, tuple(manifest_sig), extra_sig))
+            parts.append((root, tuple(items)))
+        return tuple(parts)
+
+    def _scan_local_resources(self):
+        """扫描本地已安装插件与 Mod，返回列表数据和图标预热项。"""
         addons = []
-        addon_tags_style = self._get_catalog_tags_style('addon')
+        dir_mods = []
+        prewarm_pairs = []
+        local_dep_names = set()
+
         try:
             base = os.path.abspath('addons')
             # 运行入口由插件载入时注册；没注册的插件卡片不会出现 ▶ 按钮
@@ -3156,6 +3225,8 @@ class AppApi:
                     except Exception:
                         info = {}
                     local_name = str(info.get('name') or name)
+                    local_dep_names.add(local_name.strip())
+                    local_dep_names.add(name)
                     # 依赖声明：requires 允许写成字符串或数组；没有依赖就不该有这个键
                     requires = info.get('requires')
                     if isinstance(requires, str):
@@ -3170,6 +3241,9 @@ class AppApi:
                     cloud_item = self._cached_resource(kind='addon', name=local_name)
                     cloud_tags = normalize_tags((cloud_item or {}).get('tags'))
                     local_tags = normalize_tags(info.get('tags'))
+                    has_icon = _res_icon_exists('addons', name)
+                    if has_icon:
+                        prewarm_pairs.append(('addon', name))
                     addons.append({
                         'kind': 'addon',
                         'dir': name,
@@ -3187,7 +3261,7 @@ class AppApi:
                         'requires': requires,
                         'missing_requires': missing,
                         'provides': [str(x) for x in (info.get('provides') or [])],
-                        'has_icon': _res_icon_exists('addons', name),
+                        'has_icon': has_icon,
                         'settings': info.get('settings', {}),
                         'tags': cloud_tags or local_tags,
                         'reinstall_available': cloud_item is not None,
@@ -3199,27 +3273,28 @@ class AppApi:
                     })
         except Exception as e:
             print(f"读取插件失败: {e}")
-        dir_mods = []
-        mod_tags_style = self._get_catalog_tags_style('mod')
+
         try:
             base = os.path.abspath('mods')
             if os.path.isdir(base):
-                from functions.extension.mod.mod_utils import ModManager
-                for mod_path in ModManager.get_mod_path():
-                    name = os.path.basename(mod_path)
-                    try:
-                        info = ModManager.get_mod_info(os.path.join(base, name))
-                    except Exception as exc:
-                        print(f"读取 Mod 信息失败 {name}: {exc}")
-                        info = {}
+                from functions.extension.mod import discover_mods
+                # 一次扫描直接复用 ModInfo，避免先取路径再逐目录二次读清单。
+                mod_infos = discover_mods(base)
+                parsed_mods = []
+                for mod_info in mod_infos:
+                    name = mod_info.source_dir.name
+                    info = mod_info.as_dict()
                     local_name = str(info.get('name') or name)
+                    local_dep_names.add(local_name.strip())
+                    local_dep_names.add(name)
                     cloud_item = self._cached_resource(kind='mod', name=local_name)
                     cloud_tags = normalize_tags((cloud_item or {}).get('tags'))
                     local_tags = normalize_tags(info.get('tags'))
-                    # Mod 也支持 requires：写法与插件一致（字符串或数组均可）
                     requires = _normalize_requires(info.get('requires'))
-                    missing = [r for r in requires if _find_local_dep(r) is None]
-                    dir_mods.append({
+                    has_icon = bool(mod_info.icon_path)
+                    if has_icon:
+                        prewarm_pairs.append(('mod', name))
+                    parsed_mods.append({
                         'kind': 'mod',
                         'dir': name,
                         'name': str(info.get('name') or name),
@@ -3229,25 +3304,87 @@ class AppApi:
                         'description': str(info.get('desc') or info.get('description', '')),
                         'files': list(info.get('file_names', [])),
                         'requires': requires,
-                        'missing_requires': missing,
-                        'has_installer': bool(os.path.exists(os.path.join(base, name, 'Installer.bat'))),
-                        'enabled': bool(info.get('settings', {}).get('enable', False)),
-                        'has_pack': os.path.isfile(os.path.join(base, name, 'pack.json')),
-                        'has_skin_manifest': bool(info.get('skin_manifests')),
-                        'has_icon': _res_icon_exists('mods', name),
-                        'settings': info.get('settings', {}),
+                        'missing_requires': None,
+                        'has_installer': bool(mod_info.installer or os.path.exists(
+                            os.path.join(base, name, 'Installer.bat'))),
+                        'enabled': bool(mod_info.enabled),
+                        'has_pack': mod_info.has_pack_manifest,
+                        'has_skin_manifest': mod_info.has_skin_manifest,
+                        'has_icon': has_icon,
+                        'settings': dict(mod_info.settings),
                         'tags': cloud_tags or local_tags,
                         'reinstall_available': cloud_item is not None,
                     })
+                # 所有 Mod 名称收齐后再判断缺失依赖，避免逐个 Mod 全量扫描目录。
+                for item in parsed_mods:
+                    item['missing_requires'] = [
+                        r for r in item['requires'] if r not in local_dep_names
+                    ]
+                dir_mods.extend(parsed_mods)
         except Exception as e:
             print(f"读取目录 Mod 失败: {e}")
-        # 首次进资源页后，后台把还没落盘的图标一口气缩略好，下次启动全命中磁盘缓存
-        _res_icon_prewarm_async()
+
         return {
             'addons': addons,
             'dir_mods': dir_mods,
             'single_files': [],
             'single_dir': '',
+        }, prewarm_pairs
+
+    def get_mods_data(self):
+        """本地插件/Mod 列表（轻量元数据，**不含图标**，也不等待云端网络）。
+
+        列表只扫描本地目录并读取本地清单；云端标签样式只读内存/磁盘缓存，
+        缓存缺失时后台预取，不在首屏同步发网络请求。目录、清单未变化时
+        直接复用上次扫描结果，避免每次切回资源页都重新解析全部资源。
+
+        Returns:
+            dict: 每项含 name/dir/enabled/runnable/has_icon 等字段。
+        """
+        # 首次进入资源页顺手把历史遗留的 MB 级图标缓存瘦身（后台线程，只跑一次）
+        try:
+            from functions.base.common import icon_cache
+            icon_cache.ensure_icons_shrunk(os.path.join(_PROJECT_ROOT, 'cache', 'icons'),
+                                           log=print)
+        except Exception:
+            pass
+
+        addon_tags_style = self._cached_catalog_tags_style('addon')
+        mod_tags_style = self._cached_catalog_tags_style('mod')
+        addon_base = os.path.abspath('addons')
+        mod_base = os.path.abspath('mods')
+
+        signature = None
+        try:
+            signature = (self._local_res_signature(addon_base, mod_base),
+                         self._cloud_cache_stamp())
+        except Exception:
+            signature = None
+
+        cache = getattr(self, '_local_res_cache', None)
+        if not isinstance(cache, dict):
+            cache = None
+        hit = (
+            cache is not None
+            and signature is not None
+            and cache.get('signature') == signature
+        )
+        if hit:
+            data = cache.get('data') or {}
+        else:
+            data, prewarm_pairs = self._scan_local_resources()
+            self._local_res_cache = {
+                'signature': signature,
+                'data': data,
+            }
+            # 后台预热图标，延迟启动避免抢占当前页的按需图标请求。
+            _res_icon_prewarm_async(prewarm_pairs)
+
+        return {
+            'addons': [dict(item) for item in data.get('addons', [])],
+            'dir_mods': [dict(item) for item in data.get('dir_mods', [])],
+            'single_files': list(data.get('single_files', [])),
+            'single_dir': data.get('single_dir', ''),
             'addon_tags_style': addon_tags_style,
             'mod_tags_style': mod_tags_style,
         }
@@ -4478,16 +4615,106 @@ if %errorlevel% equ 0 (
         return data
 
     def _get_catalog_tags_style(self, kind):
-        """内部获取catalog标签style。"""
+        """同步获取云端 catalog 标签样式，成功后写入内存缓存。"""
+        kind = 'addon' if kind == 'addon' else 'mod'
         try:
             wt = self._get_web_trigger()
             catalog = (wt.fetch_addon_catalog() if kind == 'addon'
                        else wt.fetch_mod_catalog())
             header = catalog.get('header') if isinstance(catalog, dict) else {}
-            return normalize_tags_style((header or {}).get('tags_style'))
+            style = normalize_tags_style((header or {}).get('tags_style'))
+            with _CATALOG_TAGS_STYLE_LOCK:
+                if len(_CATALOG_TAGS_STYLE_CACHE) > 8:
+                    _CATALOG_TAGS_STYLE_CACHE.clear()
+                _CATALOG_TAGS_STYLE_CACHE[kind] = (dict(style), time.time())
+            return style
         except Exception as e:
             print(f'读取云端 {kind} 标签样式失败: {e}')
             return {}
+
+    def _cached_catalog_tags_style(self, kind):
+        """读取标签样式缓存：只读内存/磁盘缓存，缺失时后台预取，不阻塞本地列表。"""
+        kind = 'addon' if kind == 'addon' else 'mod'
+        now = time.time()
+        with _CATALOG_TAGS_STYLE_LOCK:
+            hit = _CATALOG_TAGS_STYLE_CACHE.get(kind)
+        if hit is not None and now - hit[1] < _CATALOG_TAGS_STYLE_TTL:
+            return dict(hit[0])
+
+        style = None
+        try:
+            wt = self._get_web_trigger()
+            note = wt.addon_info if kind == 'addon' else wt.mod_info
+            cached = note.read_cached_note_info()
+            text = str((cached or {}).get('note_content') or '').strip()
+            if text:
+                data = json.loads(text)
+                header = (
+                    data[0]
+                    if isinstance(data, list) and data and isinstance(data[0], dict)
+                    else {}
+                )
+                style = normalize_tags_style(header.get('tags_style'))
+        except Exception:
+            style = None
+
+        stale = hit is None or now - hit[1] >= _CATALOG_TAGS_STYLE_TTL
+        if style:
+            with _CATALOG_TAGS_STYLE_LOCK:
+                _CATALOG_TAGS_STYLE_CACHE[kind] = (dict(style), now)
+            if stale:
+                # 磁盘缓存先保证首屏可用，过期时再后台拉取最新样式。
+                self._prefetch_catalog_tags_style_async(kind)
+            return dict(style)
+        if hit is not None:
+            return dict(hit[0])
+        self._prefetch_catalog_tags_style_async(kind)
+        return {}
+
+    def _prefetch_catalog_tags_style_async(self, kind):
+        """后台更新云端标签样式缓存，让后续进入资源页直接命中。"""
+        event = threading.Event()
+        with _CATALOG_TAGS_STYLE_LOCK:
+            if kind in _CATALOG_TAGS_STYLE_PREFETCH:
+                return
+            _CATALOG_TAGS_STYLE_PREFETCH.add(kind)
+            _CATALOG_TAGS_STYLE_EVENTS[kind] = event
+
+        def _work():
+            try:
+                self._get_catalog_tags_style(kind)
+            except Exception:
+                pass
+            finally:
+                with _CATALOG_TAGS_STYLE_LOCK:
+                    _CATALOG_TAGS_STYLE_PREFETCH.discard(kind)
+                    _CATALOG_TAGS_STYLE_EVENTS.pop(kind, None)
+                event.set()
+
+        threading.Thread(
+            target=_work, name=f"faust-tags-style-{kind}", daemon=True
+        ).start()
+
+    def get_res_tags_style(self):
+        """前端异步补齐资源标签样式：优先等待后台预取，避免重复网络请求。"""
+        result = {}
+        for kind in ('addon', 'mod'):
+            with _CATALOG_TAGS_STYLE_LOCK:
+                hit = _CATALOG_TAGS_STYLE_CACHE.get(kind)
+                in_flight = kind in _CATALOG_TAGS_STYLE_PREFETCH
+                event = _CATALOG_TAGS_STYLE_EVENTS.get(kind)
+            if hit is not None and time.time() - hit[1] < _CATALOG_TAGS_STYLE_TTL:
+                result[kind] = dict(hit[0])
+                continue
+            if in_flight:
+                if event is not None:
+                    event.wait(timeout=15.0)
+                with _CATALOG_TAGS_STYLE_LOCK:
+                    hit = _CATALOG_TAGS_STYLE_CACHE.get(kind)
+                result[kind] = dict(hit[0]) if hit is not None else {}
+                continue
+            result[kind] = self._get_catalog_tags_style(kind)
+        return result
 
     def get_addon_dep(self, name, kind='addon'):
         """取一个依赖项的基本信息（图标 / 简介 / 版本 / 作者 / 是否已安装）。

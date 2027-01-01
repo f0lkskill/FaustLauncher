@@ -724,6 +724,29 @@ body.no-hw .hero {
   height: 480px;                         /* 固定高度: 恰好容纳 5 张卡片 */
   overflow-y: auto; overflow-x: hidden;  /* 3D 倾斜不触发水平滚动条 */
 }
+/* 首次加载骨架卡: 尺寸与真实资源卡片一致, 避免容器高度在加载前后跳变 */
+.res-card.res-skeleton { animation: none; pointer-events: none; }
+.res-skeleton .res-skel-icon {
+  width: 58px; height: 58px; border-radius: 12px; flex-shrink: 0;
+  background: linear-gradient(110deg,
+    rgba(var(--tint-rgb), .05) 22%,
+    rgba(var(--tint-rgb), .15) 42%,
+    rgba(var(--tint-rgb), .05) 62%);
+  background-size: 220% 100%;
+  animation: depIconShimmer 1.3s linear infinite;
+}
+.res-skeleton .res-info { display: flex; flex-direction: column; gap: 8px; flex: 1; min-width: 0; }
+.res-skeleton .res-skel-line {
+  display: block; height: 12px; border-radius: 6px;
+  background: linear-gradient(110deg,
+    rgba(var(--tint-rgb), .05) 22%,
+    rgba(var(--tint-rgb), .15) 42%,
+    rgba(var(--tint-rgb), .05) 62%);
+  background-size: 220% 100%;
+  animation: depIconShimmer 1.3s linear infinite;
+}
+.res-skeleton .res-skel-line.w40 { width: 40%; }
+.res-skeleton .res-skel-line.w80 { width: 80%; }
 .res-empty { color: var(--text-3); font-size: 13px; padding: 30px 6px; text-align: center; }
 /* 资源卡片: 渐变描边 + 毛玻璃, 3D 跟随鼠标 (JS 驱动), 外层容器不受影响 */
 /* 资源管理/下载中心 卡片初始化动画 (opacity/scale 不影响滚动溢出, 避免加载时闪出滚动条) */
@@ -1123,6 +1146,9 @@ body.modal-open .res-card {
 .res-set-row input:focus { border-color: var(--accent); }
 /* 分页: 固定尺寸的方形页码按钮 —— 位数不同也不会让按钮变形 */
 .res-pagination { position: relative; display: flex; justify-content: center; align-items: center; gap: 6px; margin-top: 16px; padding-bottom: 6px; flex-wrap: wrap; }
+/* 分页器未渲染时同样占位, 资源页/下载中心容器高度在有分页器前后保持一致 */
+#page-mod_addon .res-pagination,
+#page-download_center .res-pagination { min-height: 36px; }
 /* 当前页的蓝色高亮块: 独立元素, 翻页时平滑滑到新位置 */
 .res-pagination .pg-thumb {
   position: absolute; left: 0; top: 0; box-sizing: border-box; border-radius: 8px;

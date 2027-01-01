@@ -143,6 +143,50 @@ function bindResReinstallButtons() {
 let resRefreshing = null;
 let resRefreshedAt = 0;
 const RES_REFRESH_GAP = 400;   // ms, 同一次操作的重复刷新合并窗口
+const RES_SKELETON_COUNT = 5;  // 首次加载骨架卡数量（与每页条数一致）
+let resTagsStyleInFlight = false;
+
+function renderResSkeleton() {
+  const list = $('#res-list');
+  if (!list || list.children.length) return;
+  let html = '';
+  for (let i = 0; i < RES_SKELETON_COUNT; i++) {
+    html += '<div class="res-card res-skeleton" aria-hidden="true">' +
+      '<div class="res-card-main">' +
+        '<span class="res-skel-icon"></span>' +
+        '<div class="res-info">' +
+          '<span class="res-skel-line w40"></span>' +
+          '<span class="res-skel-line w80"></span>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }
+  list.innerHTML = html;
+}
+
+// 云端标签样式只用于标签着色：本地列表首屏先渲染，样式异步补齐后再重绘。
+function hydrateResTagsStyle() {
+  if (!api || resTagsStyleInFlight) return;
+  if (Object.keys(resAddonTagsStyle).length && Object.keys(resModTagsStyle).length) return;
+  if (typeof api.get_res_tags_style !== 'function') return;
+  resTagsStyleInFlight = true;
+  Promise.resolve(api.get_res_tags_style()).then(d => {
+    const data = (d && typeof d === 'object') ? d : {};
+    const nextAddon = normalizeTagsStyle(data.addon);
+    const nextMod = normalizeTagsStyle(data.mod);
+    const changed =
+      JSON.stringify(nextAddon) !== JSON.stringify(resAddonTagsStyle) ||
+      JSON.stringify(nextMod) !== JSON.stringify(resModTagsStyle);
+    resAddonTagsStyle = nextAddon;
+    resModTagsStyle = nextMod;
+    if (changed) {
+      const list = $('#res-list');
+      const scrollTop = list ? list.scrollTop : 0;
+      renderResList();
+      if (list) list.scrollTop = scrollTop;
+    }
+  }).catch(() => {}).finally(() => { resTagsStyleInFlight = false; });
+}
 
 // 插件载入失败用 toast 提示，不要把异常文字塞进资源卡片的说明行。
 function notifyAddonLoadErrors() {
@@ -186,9 +230,17 @@ async function refreshMods(keepPage) {
       resModTagsStyle = normalizeTagsStyle(d.mod_tags_style);
       if (!keepPage) resPage = 1;
       renderResFromCache();
+      hydrateResTagsStyle();
     } catch (e) {
       const list = $('#res-list');
-      if (list) list.innerHTML = '<div class="res-empty">读取失败: ' + esc(String(e)) + '</div>';
+      if (resAddons.length || resMods.length) {
+        // 已有列表时后台刷新失败不覆盖旧内容，只提示一次错误。
+        if (typeof toast === 'function') toast('刷新本地资源失败: ' + String(e), 'error', 4000);
+      } else {
+        if (list) list.innerHTML = '<div class="res-empty">读取失败: ' + esc(String(e)) + '</div>';
+        const pg = $('#res-pagination');
+        if (pg) pg.innerHTML = '';
+      }
     } finally {
       resRefreshedAt = Date.now();
       resRefreshing = null;
@@ -212,30 +264,44 @@ function resNeedsFetch() {
   return !!resRefreshing || (Date.now() - resRefreshedAt >= RES_REFRESH_GAP);
 }
 
-// 清空列表/分页 + 显示或隐藏卡片上的转圈遮罩
+// 首次加载显示骨架并转圈；已有数据时不清空列表，保持容器高度稳定
 function setResLoading(on) {
   const card = $('#page-mod_addon .card');
   if (on) {
     const list = $('#res-list');
-    const pg = $('#res-pagination');
-    if (list) list.innerHTML = '';   // 立刻清空: 不让旧列表先闪一下再被替换
-    if (pg) pg.innerHTML = '';
+    if (list && !list.children.length) renderResSkeleton();
     showFrameLoading(card);
   } else {
     hideFrameLoading(card);
   }
 }
 
-// 页面入口(switchPage 调用): 该拉新数据就"清空 + 转圈 → 渲染", 去重窗口内则直接用现有数据重画
+// 页面入口(switchPage 调用)：有缓存直接渲染并静默刷新；首次才显示骨架占位
 function enterResourcePage() {
-  if (!resNeedsFetch()) { renderResFromCache(); return; }
-  setResLoading(true);
-  Promise.resolve(refreshMods()).catch(() => {}).finally(() => {
-    // 兜底: 本次既没拉到数据也没渲染(被去重跳过 / 后端不可用)时, 用内存数据补一次, 避免空列表
+  const hasData = resAddons.length || resMods.length;
+  if (hasData) {
+    renderResFromCache();
+    if (!resRefreshing && resNeedsFetch()) {
+      Promise.resolve(refreshMods(true)).then(() => {
+        if (typeof syncResActions === 'function') syncResActions();
+      }).catch(() => {});
+    }
+    return;
+  }
+  const finishLoading = () => {
     const list = $('#res-list');
-    if (list && !list.children.length) renderResFromCache();
+    if (list && (!list.children.length || list.querySelector('.res-skeleton'))) {
+      renderResFromCache();
+    }
     setResLoading(false);
-  });
+  };
+  if (resRefreshing) {
+    setResLoading(true);
+    Promise.resolve(resRefreshing).catch(() => {}).finally(finishLoading);
+    return;
+  }
+  setResLoading(true);
+  Promise.resolve(refreshMods()).catch(() => {}).finally(finishLoading);
 }
 
 // ---- 强卸载全部 Mod ----
