@@ -349,16 +349,8 @@ class ModAddonManagerPage:
         d[item['name']] = not current
         if item_type == 'mod':
             try:
-                source_name = 'pack.json' if os.path.isfile(os.path.join(item['path'], 'pack.json')) else 'mod_info.json'
-                source_path = os.path.join(item['path'], source_name)
-                info = read_json(source_path)
-                if not isinstance(info, dict):
-                    raise ValueError("Mod manifest 必须是 JSON 对象")
-                settings = info.get('settings') if isinstance(info.get('settings'), dict) else {}
-                settings = dict(settings)
-                settings['enable'] = not current
-                info['settings'] = settings
-                write_json(source_path, info, indent=4)
+                from functions.extension.mod_loader import update_mod_settings
+                update_mod_settings(item['path'], enabled=not current)
                 return not current
             except Exception as exc:
                 print(f"保存 Mod 启用状态失败 {item['name']}: {exc}")
@@ -499,15 +491,8 @@ class ModAddonManagerPage:
             else:
                 return
             
-            mod_info_path = os.path.join(mod['path'], 'mod_info.json')
-            info = read_json(mod_info_path)
-            
-            if 'settings' not in info:
-                info['settings'] = {}
-            
-            info['settings'][setting_key] = new_value
-            
-            write_json(mod_info_path, info, indent=4)
+            from functions.extension.mod_loader import update_mod_settings
+            update_mod_settings(mod['path'], {setting_key: new_value})
             
             self.refresh_mods_tab()
 

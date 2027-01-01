@@ -8,9 +8,15 @@ from __future__ import annotations
 import os
 from pathlib import Path
 
-from functions.base.common.json_io import read_json, write_json
+from functions.base.common.json_io import read_json
+from functions.extension.mod_loader import (
+    load_mod_info,
+    mod_manifest_path,
+    update_mod_settings,
+)
 
-# 资源类型 -> (本地目录名, 清单文件名)。
+# 资源类型 -> (本地目录名, 传统清单文件名)。
+# Mod 同时支持新式 pack.json，实际清单由公共 mod_loader 接口解析。
 KINDS = {
     "addon": ("addons", "addon_info.json"),
     "mod": ("mods", "mod_info.json"),
@@ -99,8 +105,14 @@ class Library:
 
         directory, filename = KINDS[kind]
         base = self.root / directory
-        path = base / key / filename
-        if key != key.rstrip(". ") or not path.is_file() or path.resolve() != path:
+        folder = base / key
+        if kind == "mod":
+            path = mod_manifest_path(folder)
+            safe = path is not None and path.is_file() and path.resolve() == path
+        else:
+            path = folder / filename
+            safe = path.is_file() and path.resolve() == path
+        if key != key.rstrip(". ") or not safe:
             raise ValueError("资源清单不存在，或目录指向了其他位置。")
         return path
 
@@ -114,28 +126,49 @@ class Library:
             if not base.is_dir() or base.resolve() != base:
                 continue
 
+            manifest_names = (
+                ("pack.json", "mod_info.json")
+                if kind == "mod"
+                else (filename,)
+            )
             for entry in sorted(base.iterdir(), key=lambda p: p.name.casefold()):
                 try:
                     # 跳过符号链接和目录联接，防止扫描到资源目录之外。
                     if entry.is_symlink() or getattr(entry, "is_junction", lambda: False)():
                         continue
-                    if not (entry / filename).is_file():
+                    manifest_paths = [
+                        entry / name
+                        for name in manifest_names
+                        if (entry / name).is_file()
+                    ]
+                    if not manifest_paths:
                         continue
 
                     path = self.path(kind, entry.name)
-                    stat = path.stat()
+                    manifest_stats = tuple(
+                        (
+                            candidate.name,
+                            candidate.stat().st_mtime_ns,
+                            candidate.stat().st_size,
+                        )
+                        for candidate in manifest_paths
+                    )
                     stamp = (
-                        path,
-                        stat.st_mtime_ns,
-                        stat.st_size,
-                        stat.st_ino,
+                        entry.name,
+                        manifest_stats,
                         entry.stat().st_mtime_ns,
                     )
                     item = self._cache.get(stamp)
                     if item is None:
-                        info = read_json(path)
-                        if not isinstance(info, dict):
-                            raise ValueError("清单不是 JSON 对象")
+                        if kind == "mod":
+                            info_obj = load_mod_info(entry, strict=True)
+                            if info_obj is None:
+                                continue
+                            info = info_obj.as_dict()
+                        else:
+                            info = read_json(path)
+                            if not isinstance(info, dict):
+                                raise ValueError("清单不是 JSON 对象")
                         item = profile(kind, entry.name, info)
 
                         icon = next(
@@ -191,23 +224,29 @@ class Library:
 
     def set_enabled(self, kind, key, enabled, addon_api):
         """切换资源启用状态；插件复用兼容界面的依赖提醒与热重载流程。"""
-        path = self.path(kind, key)
         if type(enabled) is not bool:
             raise ValueError("需要布尔值。")
+        self.path(kind, key)
 
+        if kind == "mod":
+            try:
+                update_mod_settings(
+                    self.root / KINDS[kind][0] / key, enabled=enabled
+                )
+            except (FileNotFoundError, OSError, ValueError) as error:
+                raise ValueError("资源清单不存在，或目录指向了其他位置。") from error
+            return self.scan()
+
+        path = self.path(kind, key)
         info = read_json(path)
         if not isinstance(info, dict) or not isinstance(info.get("settings", {}), dict):
             raise ValueError("资源清单格式错误。")
 
-        if kind == "addon":
-            if info.get("permanent") and not enabled:
-                raise ValueError("依赖库需要保持启用。")
-            # 插件与 Web/Tk 共用同一套依赖通知和热重载逻辑。
-            result = addon_api().set_addon_enabled(key, enabled)
-            if result.get("error"):
-                raise RuntimeError(result["error"])
-        else:
-            info.setdefault("settings", {})["enable"] = enabled
-            write_json(path, info, indent=4, fsync=True)
+        if info.get("permanent") and not enabled:
+            raise ValueError("依赖库需要保持启用。")
+        # 插件与 Web/Tk 共用同一套依赖通知与热重载逻辑。
+        result = addon_api().set_addon_enabled(key, enabled)
+        if result.get("error"):
+            raise RuntimeError(result["error"])
 
         return self.scan()

@@ -8,12 +8,12 @@ metadata and paths.
 
 from __future__ import annotations
 
-import json
 import os
 from dataclasses import dataclass
 from pathlib import Path
 from typing import Any
 
+from functions.base.common.json_io import read_json, write_json
 from functions.base.common.path_utils import get_app_root
 
 
@@ -86,12 +86,33 @@ class ModInfo:
         return result
 
 
-def _read_object(path: Path) -> dict[str, Any]:
+def mod_manifest_path(source_dir: str | os.PathLike[str]) -> Path | None:
+    """Return the manifest that owns this Mod's persisted configuration.
+
+    ``pack.json`` takes precedence when both manifests exist; otherwise the
+    legacy ``mod_info.json`` is used. The path is not resolved so callers can
+    still validate directory links themselves.
+    """
+    folder = Path(source_dir)
+    for name in ("pack.json", "mod_info.json"):
+        path = folder / name
+        if path.is_file():
+            return path
+    return None
+
+
+def _read_object(path: Path, *, strict: bool = False) -> dict[str, Any]:
     try:
-        value = json.loads(path.read_text(encoding="utf-8-sig"))
-    except (OSError, ValueError, UnicodeError):
+        value = read_json(str(path))
+    except (OSError, ValueError, UnicodeError) as exc:
+        if strict:
+            raise ValueError(f"{path.name} 解析失败: {exc}") from exc
         return {}
-    return value if isinstance(value, dict) else {}
+    if not isinstance(value, dict):
+        if strict:
+            raise ValueError(f"{path.name} 必须是 JSON 对象")
+        return {}
+    return value
 
 
 def _authors(value: Any) -> dict[str, str]:
@@ -127,10 +148,8 @@ def _merge_manifests(
         settings.update(legacy_settings)
     if isinstance(pack_settings, dict):
         settings.update(pack_settings)
-    # New pack manifests are enabled by default. Existing mod_info manifests
-    # retain the loader's previous disabled-by-default behavior when settings
-    # are absent.
-    settings.setdefault("enable", bool(pack_present))
+    # Both manifest formats share one default: missing enable means enabled.
+    settings.setdefault("enable", True)
     merged["settings"] = settings
 
     if not isinstance(merged.get("file_names"), list):
@@ -159,15 +178,17 @@ def _skin_manifest_paths(folder: Path, pack: dict[str, Any]) -> tuple[Path, ...]
     return tuple(found)
 
 
-def load_mod_info(source_dir: str | os.PathLike[str]) -> ModInfo | None:
+def load_mod_info(
+    source_dir: str | os.PathLike[str], *, strict: bool = False
+) -> ModInfo | None:
     folder = Path(source_dir).resolve()
     pack_path = folder / "pack.json"
     legacy_path = folder / "mod_info.json"
     if not folder.is_dir() or not (pack_path.is_file() or legacy_path.is_file()):
         return None
 
-    pack = _read_object(pack_path) if pack_path.is_file() else {}
-    legacy = _read_object(legacy_path) if legacy_path.is_file() else {}
+    pack = _read_object(pack_path, strict=strict) if pack_path.is_file() else {}
+    legacy = _read_object(legacy_path, strict=strict) if legacy_path.is_file() else {}
     raw = _merge_manifests(pack, legacy, pack_present=pack_path.is_file())
     directory_name = folder.name
 
@@ -213,6 +234,42 @@ def load_mod_info(source_dir: str | os.PathLike[str]) -> ModInfo | None:
         installer=(folder / "Installer.bat") if (folder / "Installer.bat").is_file() else None,
         uninstaller=(folder / "Uninstaller.bat") if (folder / "Uninstaller.bat").is_file() else None,
     )
+
+
+def update_mod_settings(
+    source_dir: str | os.PathLike[str],
+    updates: dict[str, Any] | None = None,
+    *,
+    enabled: bool | None = None,
+) -> ModInfo:
+    """Persist settings through the Mod's owning manifest.
+
+    Only the manifest already present in the Mod folder is written:
+    ``pack.json`` when present, otherwise ``mod_info.json``. Unknown fields stay
+    intact, while the retired ``single_file`` flag is removed on save.
+    """
+    folder = Path(source_dir).resolve()
+    path = mod_manifest_path(folder)
+    if path is None:
+        raise FileNotFoundError("Mod 清单不存在（pack.json 或 mod_info.json）")
+
+    data = _read_object(path, strict=True)
+    settings = data.get("settings")
+    settings = dict(settings) if isinstance(settings, dict) else {}
+    if updates is not None:
+        if not isinstance(updates, dict):
+            raise ValueError("settings 必须是 JSON 对象")
+        settings.update(updates)
+    if enabled is not None:
+        settings["enable"] = bool(enabled)
+    data["settings"] = settings
+    data.pop("single_file", None)
+    write_json(str(path), data, indent=4)
+
+    info = load_mod_info(folder)
+    if info is None:
+        raise ValueError("Mod 清单不存在（pack.json 或 mod_info.json）")
+    return info
 
 
 def discover_mods(mods_dir: str | os.PathLike[str] | None = None) -> list[ModInfo]:

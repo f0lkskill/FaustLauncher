@@ -1809,15 +1809,23 @@ def _find_local_dep(name, kind=None):
         if not os.path.isdir(root):
             continue
         for folder in sorted(os.listdir(root)):
-            info_path = os.path.join(root, folder, info_name)
-            if not os.path.isfile(info_path):
-                continue
-            try:
-                info = read_json(info_path)
-            except Exception:
-                continue
-            if not isinstance(info, dict):
-                continue
+            folder_path = os.path.join(root, folder)
+            if dep_kind == 'mod':
+                from functions.extension.mod_loader import load_mod_info
+                normalized = load_mod_info(folder_path)
+                if normalized is None:
+                    continue
+                info = normalized.as_dict()
+            else:
+                info_path = os.path.join(folder_path, info_name)
+                if not os.path.isfile(info_path):
+                    continue
+                try:
+                    info = read_json(info_path)
+                except Exception:
+                    continue
+                if not isinstance(info, dict):
+                    continue
             if str(info.get('name') or folder).strip() == want or folder == want:
                 return {'kind': dep_kind, 'dir': folder, 'info': info}
     return None
@@ -3400,11 +3408,19 @@ class AppApi:
         if kind not in ('addon', 'mod') or not _safe_resource_dir_name(local_dir, kind):
             return {'ok': False, 'error': '资源类型或目录名称无效'}
         root = 'addons' if kind == 'addon' else 'mods'
-        info_path = os.path.join(root, local_dir, f'{kind}_info.json')
-        if not os.path.isfile(info_path):
-            return {'ok': False, 'error': f'资源信息不存在: {local_dir}'}
+        folder_path = os.path.join(root, local_dir)
         try:
-            info = read_json(info_path)
+            if kind == 'mod':
+                from functions.extension.mod_loader import load_mod_info
+                normalized = load_mod_info(folder_path)
+                if normalized is None:
+                    return {'ok': False, 'error': f'资源信息不存在: {local_dir}'}
+                info = normalized.as_dict()
+            else:
+                info_path = os.path.join(folder_path, 'addon_info.json')
+                if not os.path.isfile(info_path):
+                    return {'ok': False, 'error': f'资源信息不存在: {local_dir}'}
+                info = read_json(info_path)
             name = str(info.get('name') or local_dir).strip()
             cloud = self._cached_resource(kind, name)
             if cloud is None and name != local_dir:
@@ -3482,15 +3498,17 @@ class AppApi:
 
         Args:
             base: 解压根目录。
-            manifest: 要找的清单文件名。
+            manifest: 要找的清单文件名；可为多个候选名的元组/列表。
             preferred_name: 同层有多个清单时优先匹配的资源名。
 
         Returns:
             str|None: 命中的目录路径；没找到返回 None。
         """
+        manifests = (manifest,) if isinstance(manifest, str) else tuple(manifest)
+        label = ' / '.join(manifests)
         found, found_depth = [], None
         for root, _dirs, files in os.walk(base):
-            if manifest not in files:
+            if not any(item in files for item in manifests):
                 continue
             depth = 0 if root == base else os.path.relpath(root, base).count(os.sep) + 1
             if found_depth is None or depth < found_depth:
@@ -3505,18 +3523,25 @@ class AppApi:
                 matching.append(directory)
                 continue
             if preferred_name:
-                try:
-                    info = read_json(os.path.join(directory, manifest))
-                except (OSError, ValueError):
-                    continue
+                info = None
+                for name in manifests:
+                    info_path = os.path.join(directory, name)
+                    if not os.path.isfile(info_path):
+                        continue
+                    try:
+                        info = read_json(info_path)
+                    except (OSError, ValueError):
+                        continue
+                    if isinstance(info, dict):
+                        break
                 if isinstance(info, dict) and str(info.get('name') or '').strip() == preferred_name:
                     matching.append(directory)
         if matching:
             if len(matching) > 1 or len(found) > 1:
-                print(f'压缩包中有多个 {manifest}，选用 {matching[0]}')
+                print(f'压缩包中有多个 {label}，选用 {matching[0]}')
             return matching[0]
         # 没有唯一匹配时也别拒绝整个包：取最浅的第一个，并明确告知用户。
-        print(f'压缩包中有多个 {manifest}，无法按名字匹配，选用 {found[0]}')
+        print(f'压缩包中有多个 {label}，无法按名字匹配，选用 {found[0]}')
         return found[0]
 
     @staticmethod
@@ -3538,13 +3563,13 @@ class AppApi:
                 raise ValueError(f'插件格式不合格: {error}')
             return name
 
-        path = os.path.join(directory, 'mod_info.json')
+        from functions.extension.mod_loader import load_mod_info
         try:
-            info = read_json(path)
+            info = load_mod_info(directory, strict=True)
         except Exception as exc:
-            raise ValueError(f'mod_info.json 解析失败: {exc}') from exc
-        if not isinstance(info, dict):
-            raise ValueError('mod_info.json 必须是 JSON 对象')
+            raise ValueError(f'Mod 清单解析失败: {exc}') from exc
+        if info is None:
+            raise ValueError('压缩包中未找到 pack.json 或 mod_info.json')
 
         return os.path.basename(directory)
 
@@ -3801,11 +3826,18 @@ class AppApi:
         新资源的 ``addon_info.json`` / ``mod_info.json`` 必须原样使用包内
         内容；把旧配置合并进去会让新版本声明的默认值、设置项被旧数据污染。
         """
-        info_name = f'{kind}_info.json'
-        try:
-            old_info = read_json(os.path.join(existing, info_name))
-        except (OSError, ValueError):
-            old_info = {}
+        if kind == 'mod':
+            from functions.extension.mod_loader import load_mod_info
+            try:
+                normalized = load_mod_info(existing)
+                old_info = normalized.as_dict() if normalized is not None else {}
+            except (OSError, ValueError):
+                old_info = {}
+        else:
+            try:
+                old_info = read_json(os.path.join(existing, 'addon_info.json'))
+            except (OSError, ValueError):
+                old_info = {}
         old_info = old_info if isinstance(old_info, dict) else {}
         excluded = ()
         if kind == 'mod':
@@ -3828,10 +3860,12 @@ class AppApi:
                 error = self._extract_archive(archive, extract_dir)
                 if error:
                     return {'ok': False, 'error': error}
-                info_name = f'{kind}_info.json'
-                target = self._find_manifest_dir(extract_dir, info_name)
+                info_names = (('mod_info.json', 'pack.json') if kind == 'mod'
+                              else (f'{kind}_info.json',))
+                target = self._find_manifest_dir(extract_dir, info_names)
                 if target is None:
-                    return {'ok': False, 'error': f'压缩包中未找到 {info_name}'}
+                    return {'ok': False,
+                            'error': f"压缩包中未找到 {' / '.join(info_names)}"}
                 name = self._resource_package(target, kind)
                 self._install_staged_resource(kind, target, name, replace=kind == 'mod')
             if kind == 'addon' and not self._is_live_permanent_addon(name):
@@ -3892,17 +3926,14 @@ class AppApi:
 
     def set_mod_settings(self, name, settings):
         """设置Mod设置。"""
-        import json, os
-        path = os.path.join('mods', str(name), 'mod_info.json')
-        if not os.path.exists(path):
-            return {'error': f"Mod 信息文件不存在: {path}"}
+        import os
+        path = os.path.join('mods', str(name))
         try:
-            info = read_json(path)
+            from functions.extension.mod_loader import load_mod_info, update_mod_settings
+            if load_mod_info(path) is None:
+                return {'error': f"Mod 信息文件不存在: {path}"}
             # 详情面板不再渲染 enable，保存时保留原有启用状态。
-            merged = dict(info.get('settings') or {})
-            merged.update(dict(settings or {}))
-            info['settings'] = merged
-            write_json(path, info, indent=4)
+            update_mod_settings(path, dict(settings or {}))
             return {'error': None}
         except Exception as e:
             return {'error': str(e)}
@@ -4073,14 +4104,13 @@ class AppApi:
 
     def set_mod_enabled(self, name, enabled):
         """改 Mod 的 enable 标记；Mod 不需要重载，前端自己刷新卡片。"""
-        import json, os
-        path = os.path.join('mods', str(name), 'mod_info.json')
-        if not os.path.exists(path):
-            return {'error': f"Mod 信息文件不存在: {path}"}
+        import os
+        path = os.path.join('mods', str(name))
         try:
-            info = read_json(path)
-            info.setdefault('settings', {})['enable'] = bool(enabled)
-            write_json(path, info, indent=4)
+            from functions.extension.mod_loader import load_mod_info, update_mod_settings
+            if load_mod_info(path) is None:
+                return {'error': f"Mod 信息文件不存在: {path}"}
+            update_mod_settings(path, enabled=bool(enabled))
             return {'error': None}
         except Exception as e:
             return {'error': str(e)}
@@ -4556,14 +4586,21 @@ if %errorlevel% equ 0 (
                     continue
                 if folder == name:
                     return {'downloaded': True}
-                info_file = os.path.join(path, 'addon_info.json' if kind == 'addon' else 'mod_info.json')
                 try:
-                    if os.path.isfile(info_file):
-                        import json as _json
+                    if kind == 'mod':
+                        from functions.extension.mod_loader import load_mod_info
+                        normalized = load_mod_info(path)
+                        if normalized is None:
+                            continue
+                        info = normalized.as_dict()
+                    else:
+                        info_file = os.path.join(path, 'addon_info.json')
+                        if not os.path.isfile(info_file):
+                            continue
                         info = read_json(info_file)
-                        local_name = str(info.get('name', '')).strip()
-                        if local_name == name:
-                            return {'downloaded': True}
+                    local_name = str(info.get('name', '')).strip()
+                    if local_name == name:
+                        return {'downloaded': True}
                 except Exception:
                     continue
             return {'downloaded': False}
@@ -4666,10 +4703,11 @@ if %errorlevel% equ 0 (
                 if not ok or cancelled():
                     log(f'{name} 下载或解压失败，或已取消')
                     return False
-                info_name = f'{kind}_info.json'
-                target = self._find_manifest_dir(unpacked, info_name, preferred_name=name)
+                info_names = (('mod_info.json', 'pack.json') if kind == 'mod'
+                              else (f'{kind}_info.json',))
+                target = self._find_manifest_dir(unpacked, info_names, preferred_name=name)
                 if target is None:
-                    raise ValueError(f'压缩包中未找到 {info_name}')
+                    raise ValueError(f"压缩包中未找到 {' / '.join(info_names)}")
                 package_name = self._resource_package(target, kind)
                 if local_dir is None:
                     existing = _find_local_dep(name, kind)

@@ -39,7 +39,6 @@ from functions.base.config.settings_manager import SettingsManager
 from functions.base.common.path_utils import get_mod_root_dir
 from functions.web_update.translation_source import get_translation_dir_name as _translation_dir_name
 from subprocess import run, CREATE_NO_WINDOW
-from functions.base.common.json_io import read_json
 from functions.base.common.asset_info import clean_asset_info_files
 
 
@@ -1210,11 +1209,13 @@ class ModManager:
         """
         mod_path = source_dir if source_dir is not None else os.path.join(self.mod_dir, mod_name)
 
-        # 没有 mod_info.json 的目录不视为 Mod，直接跳过
-        if os.path.isdir(mod_path) and os.path.exists(os.path.join(mod_path, 'mod_info.json')):
+        # pack.json 或 mod_info.json 任一存在即视为 Mod，统一走公共读取接口
+        from functions.extension.mod_loader.mod_info import load_mod_info
+
+        normalized = load_mod_info(mod_path) if os.path.isdir(mod_path) else None
+        if normalized is not None:
             try:
-                mod_info = (read_json(os.path.join(mod_path, 'mod_info.json'))
-                            if source_dir is not None else self.get_mod_info(mod_name))
+                mod_info = normalized.as_dict()
                 file_names = mod_info.get('file_names', [])
                 do_flag = False
 
