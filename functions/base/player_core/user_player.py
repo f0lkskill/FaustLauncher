@@ -5,8 +5,8 @@
 - 游戏启动：只标记 ``dirty``，不立即取票；
 - 游戏退出：必定刷新一次，同时结算游戏日志新增的启动次数；
 - 启动器初始化：根据 ``dirty`` / 旧快照缺好友码 / 超过一天未同步决定
-  是否补取；游戏运行中同样可以取数；
-- 手动强制刷新：供用户页「同步云端」前先刷新本地官方数据。
+  是否补取；游戏运行中只读缓存并保留待刷新标签，避免顶掉游戏登录态；
+- 手动强制刷新：供用户页「同步云端」前先刷新本地官方数据；游戏运行中跳过。
 
 模块本身不直接访问网络：官方取数由注入的 ``fetch_official`` 提供器完成，
 便于离线测试与失败时保留旧快照。
@@ -372,9 +372,12 @@ class PlayerReader:
 
 
 def _running():
-    """查询游戏进程当前是否运行。"""
-    from functions.extension.addon.addon_host import game_running
-    return game_running()
+    """查询游戏进程当前是否运行；自检失败时按运行中处理（fail-closed）。"""
+    try:
+        from functions.extension.addon.addon_host import game_running
+        return bool(game_running())
+    except Exception:
+        return True
 
 
 def _official_fetch(account_key, event):
@@ -482,6 +485,7 @@ class PlayerManager:
         # 提供器只返回官方全量响应；账号绑定在落库前统一校验。
         self._fetch_official = fetch_official
         self._game_running = game_running
+        self._playing = False
         self._started = False
         self._cycle = 0
         self._pool = ThreadPoolExecutor(max_workers=1,
@@ -499,6 +503,15 @@ class PlayerManager:
             with self._lock:
                 return self._snapshot
         return None
+
+    def _safe_game_running(self):
+        """自检游戏是否运行；探针异常时按运行中处理（fail-closed）。"""
+        try:
+            return bool(self._game_running())
+        except Exception as exc:
+            print(f"[Player] 游戏运行状态自检失败，按运行中处理: "
+                  f"{type(exc).__name__}")
+            return True
 
     def trigger(self, event):
         """提交一个刷新事件。
@@ -520,12 +533,17 @@ class PlayerManager:
                 print("[Player] 启动器初始化：检查玩家数据刷新标签")
 
             if event == "game_start":
+                self._playing = True
                 self._cycle += 1
                 enabled = _enabled()
                 task = None
                 if enabled:
                     task = self._pool.submit(self._mark_dirty)
                 return task
+
+            if event == "game_exit":
+                # 游戏退出必定刷新一次，即使启动器没有观察到启动事件。
+                self._playing = False
 
             cycle = self._cycle
             if event == "account":
@@ -555,9 +573,18 @@ class PlayerManager:
         return self.startup_launch_changed
 
     def force_refresh(self):
-        """手动强制刷新一次；忽略刷新标签与初始化开关。"""
+        """手动强制刷新一次；忽略刷新标签与初始化开关，游戏运行中跳过。"""
         if not _enabled():
             print("[Player] 本地玩家数据已关闭")
+            return None
+        with self._lock:
+            if self._playing:
+                print("[Player] 游戏运行中，跳过强制刷新")
+                return None
+        if self._safe_game_running():
+            with self._lock:
+                self._playing = True
+            print("[Player] 游戏运行中，跳过强制刷新")
             return None
         with self._lock:
             generation = self._generation
@@ -678,9 +705,17 @@ class PlayerManager:
                     _set_dirty(db, key, True)
                     dirty = True
 
-                running = self._game_running()
+                running = self._safe_game_running()
+                with self._lock:
+                    if running:
+                        self._playing = True
+                    elif event == "game_exit":
+                        self._playing = False
+                    playing = self._playing
+                blocked = running or playing
+
                 launch_added = 0
-                if event == "game_exit":
+                if event == "game_exit" and not blocked:
                     # 游戏已退出，日志已写完：顺带把这次启动记入玩家字段。
                     launch_added = self._record_launches("游戏退出")
 
@@ -693,6 +728,11 @@ class PlayerManager:
                 if launch_added > 0:
                     # 启动次数已落盘：重新读取用户数据，确保快照写入最新计数。
                     user = user_system.load_user()
+
+                if event == "startup" and running:
+                    # 启动器打开时游戏正在运行：标记待刷新，等游戏退出/下次启动再取。
+                    _set_dirty(db, key, True)
+                    dirty = True
 
                 # 2. 判断本次事件是否需要向官方接口取数。
                 refresh_start = (
@@ -713,6 +753,14 @@ class PlayerManager:
                 else:  # account
                     want_fetch = dirty
 
+                # 游戏运行中绝不取票/登录官方接口（会顶掉游戏登录态）：
+                # 保留待刷新标签，等游戏退出或下次启动器初始化再补取。
+                blocked_fetch = want_fetch and blocked
+                if blocked_fetch:
+                    want_fetch = False
+                    _set_dirty(db, key, True)
+                    print(f"[Player] 游戏运行中，跳过官方资料获取（{event}）")
+
                 # 每日同步链路顺带刷新操作 packetId 记录：未满一天直接用
                 # user_status.json 里的缓存，过期或缺失才向服务器拉取。
                 if want_fetch:
@@ -722,12 +770,21 @@ class PlayerManager:
                     except Exception:
                         pass
 
-                # 3. 再次检查代际与轮次：游戏运行中同样允许取数，不再拦截。
+                # 3. 再次检查代际、轮次与游戏运行状态（准备阶段游戏可能已启动）。
+                blocked_late = False
                 with self._lock:
                     if generation != self._generation:
                         return None
                     if event != "startup" and cycle != self._cycle:
                         return None
+                    if want_fetch and (self._playing
+                                       or self._safe_game_running()):
+                        self._playing = True
+                        want_fetch = False
+                        blocked_late = True
+                if blocked_late:
+                    _set_dirty(db, key, True)
+                    print(f"[Player] 游戏运行中，跳过官方资料获取（{event}）")
 
                 # 4. 通过提供器获取官方全量响应；失败时继续使用旧数据。
                 response = None

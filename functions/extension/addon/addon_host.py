@@ -126,29 +126,45 @@ def _log_file() -> str:
     return os.path.join(folder, "addon_host.log")
 
 
+def _query_game_pids() -> list:
+    """查询在跑的 ``LimbusCompany.exe`` 进程号；查询失败时抛出异常。"""
+
+    k32 = _kernel32()
+    snap = k32.CreateToolhelp32Snapshot(0x00000002, 0)
+    if not snap or int(snap) in (_INVALID_HANDLE, 0):
+        raise OSError("process snapshot unavailable")
+    pids = []
+    try:
+        entry = _PROCESSENTRY32W()
+        entry.dwSize = ctypes.sizeof(entry)
+        ok = k32.Process32FirstW(snap, ctypes.byref(entry))
+        target = GAME_IMAGE.lower()
+        while ok:
+            if entry.szExeFile.lower() == target:
+                pids.append(int(entry.th32ProcessID))
+            ok = k32.Process32NextW(snap, ctypes.byref(entry))
+    finally:
+        k32.CloseHandle(snap)
+    return pids
+
+
 def _game_pids() -> list:
     """当前在跑的 ``LimbusCompany.exe`` 进程号（取不到就返回空列表）。"""
 
     try:
-        k32 = _kernel32()
-        snap = k32.CreateToolhelp32Snapshot(0x00000002, 0)
-        if not snap:
-            return []
-        pids = []
-        try:
-            entry = _PROCESSENTRY32W()
-            entry.dwSize = ctypes.sizeof(entry)
-            ok = k32.Process32FirstW(snap, ctypes.byref(entry))
-            target = GAME_IMAGE.lower()
-            while ok:
-                if entry.szExeFile.lower() == target:
-                    pids.append(int(entry.th32ProcessID))
-                ok = k32.Process32NextW(snap, ctypes.byref(entry))
-        finally:
-            k32.CloseHandle(snap)
-        return pids
+        return _query_game_pids()
     except Exception:
         return []
+
+
+def game_running_strict() -> bool:
+    """严格判断游戏是否在跑；进程查询失败时抛异常。
+
+    供会改变账号登录态的关键操作做 fail-closed 自检：无法确认游戏未运行时
+    由调用方按“正在运行”处理，绝不放行。
+    """
+
+    return bool(_query_game_pids())
 
 
 def game_running() -> bool:

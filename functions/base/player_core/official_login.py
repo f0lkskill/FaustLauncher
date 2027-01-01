@@ -2,7 +2,7 @@
 
 只使用用户自己的 Steam 会话与游戏安装。票据与游戏会话凭据只存在于内存，
 不打印、不写文件；失败时抛出的异常只包含稳定原因码，不含原始响应。
-不再因为游戏进程正在运行而拒绝访问。
+游戏进程运行期间拒绝取票与官方登录：重新登录会覆盖/顶掉游戏内登录态。
 """
 
 from __future__ import annotations
@@ -30,6 +30,40 @@ from functions.base.player_core.steam_ticket import (
 
 class OfficialProtocolError(RuntimeError):
     """协议或传输失败；消息只含稳定原因码，不含凭据与响应体。"""
+
+
+def _game_running_self_check() -> bool:
+    """自检游戏是否正在运行；任一探针异常都按运行中处理（fail-closed）。
+
+    多个独立信号取并集：进程快照接口、严格进程查询、钩子模块进程查找。
+    只要有一个认为游戏在跑，或检查本身失败，就禁止读取官方资料，避免
+    Steam 票据重新登录把游戏内登录态顶掉。
+    """
+    try:
+        from functions.extension.addon.addon_host import game_running
+        if game_running():
+            return True
+    except Exception:
+        return True
+    try:
+        from functions.extension.addon.addon_host import game_running_strict
+        if game_running_strict():
+            return True
+    except Exception:
+        return True
+    try:
+        from functions.hook.memory import is_process_running
+        if is_process_running("LimbusCompany.exe"):
+            return True
+    except Exception:
+        return True
+    return False
+
+
+def _ensure_game_not_running():
+    """游戏运行中直接拒绝；错误码供上层保留待刷新标签等待游戏退出。"""
+    if _game_running_self_check():
+        raise OfficialProtocolError("game_running_skipped")
 
 
 def _official_config() -> dict:
@@ -369,7 +403,11 @@ def _checked_state(decoded, response_id):
 
 
 def _sign_in(materials):
-    """取 Steam 票据并单次请求官方登录，返回 ``(脱敏摘要, 会话)``。"""
+    """取 Steam 票据并单次请求官方登录，返回 ``(脱敏摘要, 会话)``。
+
+    取票前与发送登录请求前各做一次游戏运行自检，缩小游戏中途启动的竞态窗口。
+    """
+    _ensure_game_not_running()
     cfg = _official_config()
     request_id, response_id = _packet_pair(
         materials, _required_text(cfg, "sign_in_operation"))
@@ -404,6 +442,8 @@ def _sign_in(materials):
         for index in range(len(ticket)):
             ticket[index] = 0
         del ticket
+    # 取票子进程可能耗时数秒；真正发送登录请求前再自检一次。
+    _ensure_game_not_running()
     status, raw, headers = _post_encrypted(
         sign_in_path, body, unix_ms, request_id)
     del body
@@ -533,6 +573,7 @@ def _load_user_data(session):
     request_id, response_id = _load_user_data_packet_ids(session)
     load_path = _required_text(_official_config(), "load_user_data_path")
     try:
+        _ensure_game_not_running()
         decoded, status, error = _authenticated_request(
             session, load_path, {}, request_id, response_id)
     finally:
@@ -556,10 +597,12 @@ def _extract_public_uid(decoded):
 def fetch_profile_response():
     """取票 -> 登录 -> 单次 LoadUserDataAll，返回供解析的完整响应。
 
+    游戏运行中直接拒绝（``game_running_skipped``），避免覆盖游戏登录态。
     返回含 ``updated`` 与顶层 ``public_uid``（好友码，可能为 None）的字典；
     任一步失败抛出 ``OfficialProtocolError``，错误信息只含稳定原因码，
     不包含凭据或原始响应。
     """
+    _ensure_game_not_running()
     materials = fetch_materials()
     summary, session = _sign_in(materials)
     if session is None:
@@ -586,6 +629,7 @@ def fetch_profile_response():
 
 def fetch_profile_once():
     """取票 -> 登录 -> 单次 LoadUserDataAll，返回脱敏摘要与白名单解析结果。"""
+    _ensure_game_not_running()
     materials = fetch_materials()
     summary, session = _sign_in(materials)
     if session is None:
@@ -656,7 +700,8 @@ def fetch_profile_once():
 
 
 def login_once():
-    """取票并单次请求官方登录，返回脱敏摘要（游戏运行中同样可用）。"""
+    """取票并单次请求官方登录，返回脱敏摘要；游戏运行期间拒绝。"""
+    _ensure_game_not_running()
     summary, session = _sign_in(fetch_materials())
     if session is not None:
         session.auth_code = ""
