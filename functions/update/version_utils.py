@@ -110,7 +110,7 @@ def check_version_update(root):
     need_update = False
     try:
         from functions.pages.notice.version_notify import load_version_info_text
-        version_info = load_version_info_text()
+        version_info, _used_cache = load_version_info_text()
         if not version_info.strip():
             print("获取版本信息失败 (webnote 不可用或未配置)")
             return need_update, {}, current_version, None
