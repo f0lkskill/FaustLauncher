@@ -136,7 +136,8 @@ def evaluate_packet_id(pe: _PEImage, va: int) -> int:
                 value = int(base ** exponent)
             except (ValueError, OverflowError):
                 value = int(abs(base) ** exponent) if exponent == int(exponent) else 0
-            registers = {"rax": value & _MASK64}
+            dest = ops.split(",", 1)[0].strip()
+            registers = {dest: value & _MASK64}
             after_cvtt = True
             continue
         if not after_cvtt:
