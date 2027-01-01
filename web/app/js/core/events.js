@@ -257,7 +257,7 @@ function bindEvents() {
     if (!api) { toast('浏览器预览模式', 'warn'); return; }
     const r = await api.install_addon_dialog().catch(e => ({ error: String(e) }));
     if (r && r.error) toast('安装失败: ' + r.error, 'error');
-    else if (r && r.ok) { toast('插件已安装', 'success'); refreshMods(); }
+    else if (r && r.ok) { toast('插件已安装', 'success'); refreshMods(false, true); }
   });
   // 资源管理/下载中心搜索框
   const resSearchEl = $('#res-search');
@@ -318,9 +318,13 @@ function bindEvents() {
     verCard.classList.add('clickable');
     verCard.addEventListener('click', async () => {
       if (!api) { toast('浏览器预览模式', 'warn'); return; }
+      const cached = typeof cachedVersionModalForManual === 'function'
+        ? cachedVersionModalForManual() : null;
+      if (cached) { openVersionModal(cached); return; }
       try {
         const d = await api.get_version_modal();
         if (d && d.error) { toast('读取版本信息失败: ' + d.error, 'error'); return; }
+        if (typeof rememberVersionModal === 'function') rememberVersionModal(d);
         openVersionModal(d);
       } catch (e) {
         toast('读取版本信息失败: ' + e, 'error');

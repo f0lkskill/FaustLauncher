@@ -887,13 +887,10 @@ _RES_ICON_CACHE_LOCK = threading.Lock()
 _CLOUD_RES_INDEX = {}
 _CLOUD_RES_INDEX_LOCK = threading.Lock()
 
-#: 云端目录标签样式缓存：{kind: (样式字典, 时间戳)}。
-#: 本地资源页首屏只读内存/磁盘缓存，不在扫描本地目录时同步等待网络。
+#: 云端目录标签样式内存缓存：{kind: 样式字典}。
+#: 冷配置只读进程内已有数据，不做定时过期刷新，也不在打开页面时联网。
 _CATALOG_TAGS_STYLE_CACHE = {}
 _CATALOG_TAGS_STYLE_LOCK = threading.Lock()
-_CATALOG_TAGS_STYLE_PREFETCH = set()
-_CATALOG_TAGS_STYLE_EVENTS = {}
-_CATALOG_TAGS_STYLE_TTL = 30.0
 
 #: 卡片图标显示 58px、详情图标 72px；128px 缩略图在 2 倍屏下也够清晰，
 #: 而 192px 的 base64 比它大一半以上（48 张图 3.7MB vs 1.9MB）。
@@ -4602,9 +4599,10 @@ if %errorlevel% equ 0 (
     def _get_cached_list(self, kind):
         """内部获取cached列表。"""
         from functions.pages.app import page_loader as _pl
-        if _pl._cloud_sync_cache.get(kind):
-            # 命中内存缓存是常态，不要每次打开详情都刷一行日志。
-            return _pl._cloud_sync_cache[kind]
+        cached = _pl._cloud_sync_cache.get(kind)
+        if cached is not None:
+            # 命中内存缓存（包括空列表）直接返回，只有显式刷新才重新访问云端。
+            return cached
         wt = self._get_web_trigger()
         print(f"初始化云端 {kind} 资源...")
         data = (wt.fetch_all_addon_info() if kind == 'addon'
@@ -4614,38 +4612,18 @@ if %errorlevel% equ 0 (
         print(f'初始化云端 {kind} 资源完成。')
         return data
 
-    def _get_catalog_tags_style(self, kind):
-        """同步获取云端 catalog 标签样式，成功后写入内存缓存。"""
-        kind = 'addon' if kind == 'addon' else 'mod'
-        try:
-            wt = self._get_web_trigger()
-            catalog = (wt.fetch_addon_catalog() if kind == 'addon'
-                       else wt.fetch_mod_catalog())
-            header = catalog.get('header') if isinstance(catalog, dict) else {}
-            style = normalize_tags_style((header or {}).get('tags_style'))
-            with _CATALOG_TAGS_STYLE_LOCK:
-                if len(_CATALOG_TAGS_STYLE_CACHE) > 8:
-                    _CATALOG_TAGS_STYLE_CACHE.clear()
-                _CATALOG_TAGS_STYLE_CACHE[kind] = (dict(style), time.time())
-            return style
-        except Exception as e:
-            print(f'读取云端 {kind} 标签样式失败: {e}')
-            return {}
-
     def _cached_catalog_tags_style(self, kind):
-        """读取标签样式缓存：只读内存/磁盘缓存，缺失时后台预取，不阻塞本地列表。"""
+        """只读进程内标签样式：优先内存缓存，其次当前进程已拿到的笔记数据。"""
         kind = 'addon' if kind == 'addon' else 'mod'
-        now = time.time()
         with _CATALOG_TAGS_STYLE_LOCK:
             hit = _CATALOG_TAGS_STYLE_CACHE.get(kind)
-        if hit is not None and now - hit[1] < _CATALOG_TAGS_STYLE_TTL:
-            return dict(hit[0])
-
-        style = None
+        if isinstance(hit, dict):
+            return dict(hit)
+        style = {}
         try:
             wt = self._get_web_trigger()
             note = wt.addon_info if kind == 'addon' else wt.mod_info
-            cached = note.read_cached_note_info()
+            cached = note.read_memory_note_info()
             text = str((cached or {}).get('note_content') or '').strip()
             if text:
                 data = json.loads(text)
@@ -4656,65 +4634,18 @@ if %errorlevel% equ 0 (
                 )
                 style = normalize_tags_style(header.get('tags_style'))
         except Exception:
-            style = None
-
-        stale = hit is None or now - hit[1] >= _CATALOG_TAGS_STYLE_TTL
+            style = {}
         if style:
             with _CATALOG_TAGS_STYLE_LOCK:
-                _CATALOG_TAGS_STYLE_CACHE[kind] = (dict(style), now)
-            if stale:
-                # 磁盘缓存先保证首屏可用，过期时再后台拉取最新样式。
-                self._prefetch_catalog_tags_style_async(kind)
-            return dict(style)
-        if hit is not None:
-            return dict(hit[0])
-        self._prefetch_catalog_tags_style_async(kind)
-        return {}
-
-    def _prefetch_catalog_tags_style_async(self, kind):
-        """后台更新云端标签样式缓存，让后续进入资源页直接命中。"""
-        event = threading.Event()
-        with _CATALOG_TAGS_STYLE_LOCK:
-            if kind in _CATALOG_TAGS_STYLE_PREFETCH:
-                return
-            _CATALOG_TAGS_STYLE_PREFETCH.add(kind)
-            _CATALOG_TAGS_STYLE_EVENTS[kind] = event
-
-        def _work():
-            try:
-                self._get_catalog_tags_style(kind)
-            except Exception:
-                pass
-            finally:
-                with _CATALOG_TAGS_STYLE_LOCK:
-                    _CATALOG_TAGS_STYLE_PREFETCH.discard(kind)
-                    _CATALOG_TAGS_STYLE_EVENTS.pop(kind, None)
-                event.set()
-
-        threading.Thread(
-            target=_work, name=f"faust-tags-style-{kind}", daemon=True
-        ).start()
+                if len(_CATALOG_TAGS_STYLE_CACHE) > 8:
+                    _CATALOG_TAGS_STYLE_CACHE.clear()
+                _CATALOG_TAGS_STYLE_CACHE[kind] = dict(style)
+        return dict(style) if style else {}
 
     def get_res_tags_style(self):
-        """前端异步补齐资源标签样式：优先等待后台预取，避免重复网络请求。"""
-        result = {}
-        for kind in ('addon', 'mod'):
-            with _CATALOG_TAGS_STYLE_LOCK:
-                hit = _CATALOG_TAGS_STYLE_CACHE.get(kind)
-                in_flight = kind in _CATALOG_TAGS_STYLE_PREFETCH
-                event = _CATALOG_TAGS_STYLE_EVENTS.get(kind)
-            if hit is not None and time.time() - hit[1] < _CATALOG_TAGS_STYLE_TTL:
-                result[kind] = dict(hit[0])
-                continue
-            if in_flight:
-                if event is not None:
-                    event.wait(timeout=15.0)
-                with _CATALOG_TAGS_STYLE_LOCK:
-                    hit = _CATALOG_TAGS_STYLE_CACHE.get(kind)
-                result[kind] = dict(hit[0]) if hit is not None else {}
-                continue
-            result[kind] = self._get_catalog_tags_style(kind)
-        return result
+        """只读进程内资源标签样式，不触发云端刷新。"""
+        return {kind: self._cached_catalog_tags_style(kind)
+                for kind in ('addon', 'mod')}
 
     def get_addon_dep(self, name, kind='addon'):
         """取一个依赖项的基本信息（图标 / 简介 / 版本 / 作者 / 是否已安装）。
@@ -4849,9 +4780,10 @@ if %errorlevel% equ 0 (
     def get_addon_list(self):
         """获取插件列表。"""
         try:
+            pages = self._get_cached_list('addon')
             return {
-                'pages': self._get_cached_list('addon'),
-                'tags_style': self._get_catalog_tags_style('addon'),
+                'pages': pages,
+                'tags_style': self._cached_catalog_tags_style('addon'),
                 'error': None,
             }
         except Exception as e:
@@ -4860,9 +4792,10 @@ if %errorlevel% equ 0 (
     def get_mod_list(self):
         """获取Mod列表。"""
         try:
+            pages = self._get_cached_list('mod')
             return {
-                'pages': self._get_cached_list('mod'),
-                'tags_style': self._get_catalog_tags_style('mod'),
+                'pages': pages,
+                'tags_style': self._cached_catalog_tags_style('mod'),
                 'error': None,
             }
         except Exception as e:
@@ -5272,11 +5205,11 @@ if %errorlevel% equ 0 (
         return True
 
     def get_changelog(self):
-        """获取changelog（等待最新 version_info，失败时回退本地 CHANGELOG）。"""
+        """获取changelog：只读进程内版本信息，无数据时回退本地 CHANGELOG。"""
         try:
             from functions.pages.notice.version_notify import load_version_info_text
             from json import loads
-            text, _used_cache = load_version_info_text()
+            text, _used_cache = load_version_info_text(cache_only=True)
             if text.strip():
                 info = loads(text)
                 versions = info.get('versions', {})
@@ -5365,6 +5298,8 @@ if %errorlevel% equ 0 (
             if cache is not None:
                 with self._dep_cache_lock:
                     cache.clear()
+            with _CATALOG_TAGS_STYLE_LOCK:
+                _CATALOG_TAGS_STYLE_CACHE.clear()
             memo_clear()
             wt = self._get_web_trigger()
             counts = {}
@@ -5440,7 +5375,7 @@ if %errorlevel% equ 0 (
             return False
 
     def get_version_modal(self):
-        """获取版本modal（手动打开时等待最新 version_info，失败回退本地缓存）。"""
+        """获取版本modal（手动打开时只读进程内缓存，不刷新云端）。"""
         try:
             from functions.pages.notice.version_notify import manual_payload
             payload = manual_payload()

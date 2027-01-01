@@ -20,6 +20,20 @@
 let verModalEl = null;        // 当前模态 DOM
 let verForced = false;        // 强制更新模式 (窗口不可取消)
 let verDownloading = false;   // 更新包下载中
+let verPayloadCache = null;   // 前端持有最近一次获得的版本信息，不重复向后端初始化
+
+function rememberVersionModal(payload) {
+  if (!payload || typeof payload !== 'object' || payload.error) return;
+  verPayloadCache = Object.assign({}, payload);
+}
+
+function cachedVersionModalForManual() {
+  if (!verPayloadCache) return null;
+  const copy = Object.assign({}, verPayloadCache);
+  copy.forced = false;
+  copy.auto_start = false;
+  return copy;
+}
 
 function closeVersionModal() {
   if (!verModalEl || verForced) return;   // 强制更新: 窗口不允许关闭
@@ -228,4 +242,7 @@ document.addEventListener('keydown', (e) => {
 });
 
 // 后端推送入口: window.__onVersionModal(payload)
-window.__onVersionModal = function (payload) { openVersionModal(payload); };
+window.__onVersionModal = function (payload) {
+  rememberVersionModal(payload);
+  openVersionModal(payload);
+};

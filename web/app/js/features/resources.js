@@ -142,6 +142,8 @@ function bindResReinstallButtons() {
 // 这里: 进行中的刷新直接复用同一 Promise; 刚刷完的重复请求直接忽略, 保证只刷一次。
 let resRefreshing = null;
 let resRefreshedAt = 0;
+let resLoaded = false;   // 本地资源已初始化：前端持有数据，不随页面切换重复请求
+let resDirty = false;    // 资源安装/卸载/删除后由后端事件标记，触发一次刷新
 const RES_REFRESH_GAP = 400;   // ms, 同一次操作的重复刷新合并窗口
 const RES_SKELETON_COUNT = 5;  // 首次加载骨架卡数量（与每页条数一致）
 let resTagsStyleInFlight = false;
@@ -216,18 +218,23 @@ function notifyAddonLoadErrors() {
 }
 
 // ---- 数据: 拉取本地插件/Mod 列表 (带重复刷新合并窗口, 避免一次操作触发多次请求) ----
-async function refreshMods(keepPage) {
+async function refreshMods(keepPage, force) {
   if (!api) { toast('浏览器预览模式', 'warn'); return; }
   if (resRefreshing) return resRefreshing;                     // 刷新中: 复用同一次请求
-  if (Date.now() - resRefreshedAt < RES_REFRESH_GAP) return;    // 刚刷完: 忽略重复请求(调用方自行决定怎么显示)
+  if (!force && Date.now() - resRefreshedAt < RES_REFRESH_GAP) return;    // 刚刷完: 忽略重复请求(调用方自行决定怎么显示)
   resRefreshing = (async () => {
     try {
       const d = await api.get_mods_data();
       resAddons = d.addons || [];
       resMods = d.dir_mods || [];
+      resLoaded = true;
+      resDirty = false;
       notifyAddonLoadErrors();
-      resAddonTagsStyle = normalizeTagsStyle(d.addon_tags_style);
-      resModTagsStyle = normalizeTagsStyle(d.mod_tags_style);
+      const nextAddonStyle = normalizeTagsStyle(d.addon_tags_style);
+      const nextModStyle = normalizeTagsStyle(d.mod_tags_style);
+      // 标签颜色是冷配置：后端这次没返回时保留前端已持有的样式，不覆盖成空。
+      if (Object.keys(nextAddonStyle).length) resAddonTagsStyle = nextAddonStyle;
+      if (Object.keys(nextModStyle).length) resModTagsStyle = nextModStyle;
       if (!keepPage) resPage = 1;
       renderResFromCache();
       hydrateResTagsStyle();
@@ -257,11 +264,15 @@ function renderResFromCache() {
   bindResForceUninstall();       // 强卸载按钮常驻, 与分区无关
 }
 
-// ---- 资源管理页的加载态 ----
-// 进入本页时: 需要重新拉取就先清空旧列表并转圈, 数据到位后再整屏渲染一次。
-// 旧实现会保留上一轮的列表, 拉取回来又整体重画 —— 观感上像"刷新了两遍"。
-function resNeedsFetch() {
-  return !!resRefreshing || (Date.now() - resRefreshedAt >= RES_REFRESH_GAP);
+// 后端资源变更通知：标记脏状态，当前正在资源页时立即刷新一次
+function onResourceDataChanged() {
+  resDirty = true;
+  if (typeof currentPage !== 'undefined' && currentPage === 'mod_addon'
+      && typeof refreshMods === 'function') {
+    Promise.resolve(refreshMods(true, true)).then(() => {
+      if (typeof syncResActions === 'function') syncResActions();
+    }).catch(() => {});
+  }
 }
 
 // 首次加载显示骨架并转圈；已有数据时不清空列表，保持容器高度稳定
@@ -276,13 +287,13 @@ function setResLoading(on) {
   }
 }
 
-// 页面入口(switchPage 调用)：有缓存直接渲染并静默刷新；首次才显示骨架占位
+// 页面入口(switchPage 调用)：首次才加载骨架；已拿到数据后由前端持有直接渲染
 function enterResourcePage() {
   const hasData = resAddons.length || resMods.length;
-  if (hasData) {
+  if (resLoaded || hasData) {
     renderResFromCache();
-    if (!resRefreshing && resNeedsFetch()) {
-      Promise.resolve(refreshMods(true)).then(() => {
+    if (resDirty) {
+      Promise.resolve(refreshMods(true, true)).then(() => {
         if (typeof syncResActions === 'function') syncResActions();
       }).catch(() => {});
     }
@@ -347,7 +358,7 @@ function confirmForceUninstall() {
       return;
     }
     showForceUninstallDone(r);
-    refreshMods(false);
+    refreshMods(false, true);
   };
 }
 
@@ -378,11 +389,11 @@ function confirmForceUninstallMod(dir, name) {
     close();
     if (!r || !r.ok) {
       toast('强卸载失败: ' + ((r && (r.error || r.message)) || '未知错误'), 'error', 5000);
-      refreshMods(false);
+      refreshMods(false, true);
       return;
     }
     showForceUninstallDone(r, label);
-    refreshMods(false);
+    refreshMods(false, true);
   };
 }
 
@@ -917,7 +928,7 @@ function openResModal(kind, item) {
         if (r && r.error) { toast('删除失败: ' + r.error, 'error'); return; }
         toast('已删除 ' + name, 'success');
         closePanel(panel);
-        refreshMods(true);
+        refreshMods(true, true);
       } else {
         // Mod 删除在后台线程执行 (可能清理游戏目录副本), 立即反馈, 结果由钩子通知
         await api.delete_mod(dir).catch(() => {});
@@ -942,7 +953,7 @@ function openResModal(kind, item) {
         st.className = 'res-detail-state ' + (en ? 'on' : 'off');
         st.innerHTML = resStateHtml(en);
       }
-      refreshMods(true);
+      refreshMods(true, true);
     }).catch(err => { toast('保存失败: ' + err, 'error'); });
   };
   panel.querySelectorAll('[data-set]').forEach(el => {

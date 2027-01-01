@@ -869,6 +869,31 @@ class Note:
         self.last_fetch_error = "本地缓存不存在"
         return {"note_content": "", "note_id": self.note_name}
 
+    def read_memory_note_info(self):
+        """只读进程内备忘录缓存，不读磁盘缓存也不发起网络请求。
+
+        Returns:
+            dict: ``{'note_content': str, 'note_id': str}``；内存中没有时内容为空。
+        """
+        if self.has_get and self.note_content:
+            return {"note_content": self.note_content, "note_id": self.note_name}
+
+        hit = memo_get(self._candidate_keys(), 10 ** 12)
+        if hit:
+            text, used, _age = hit
+            if text:
+                self._use_key(used)
+                self.note_content = text
+                self.has_get = True
+                self.used_cache = True
+                return {"note_content": self.note_content, "note_id": self.note_name}
+
+        self.note_content = ""
+        self.has_get = False
+        self.used_cache = False
+        self.last_fetch_error = "内存缓存不存在"
+        return {"note_content": "", "note_id": self.note_name}
+
     def update_note_content(self, new_content):
         """写回新内容；云端失败时在内存/memo 里仍然生效，并打印警告。"""
         result = write_note(self.note_name, new_content)

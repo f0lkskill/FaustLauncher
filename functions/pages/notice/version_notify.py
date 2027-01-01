@@ -37,10 +37,9 @@ _VERSION_NOTE_LOCK = Lock()
 def load_version_info_text(cache_only=False, allow_refresh=False):
     """读取云端 ``version_info`` 笔记原文。
 
-    默认优先等待/读取最新内容：本次启动内已从云端拿到的 memo（30 秒内）直接
-    复用，过期或没有时走网络；网络失败由 Webnote 回退磁盘缓存（``used_cache``
-    为 True）。并发调用串行化，避免启动时多个入口重复请求。``cache_only=True``
-    仅读本地缓存，不发起网络请求。
+    默认路径（启动更新检查等）从云端获取；``cache_only=True`` 只读进程内内存
+    备忘录，不读磁盘缓存也不发起网络请求，供主页版本弹窗和更新内容展示使用。
+    并发调用串行化，避免启动时多个入口重复请求。
 
     Returns:
         tuple[str, bool]: ``(笔记原文, 是否来自本地缓存)``。
@@ -51,7 +50,7 @@ def load_version_info_text(cache_only=False, allow_refresh=False):
     with _VERSION_NOTE_LOCK:
         note = Note("version_info", get_webnote("version_info")[0])
         if cache_only:
-            note.read_cached_note_info()
+            note.read_memory_note_info()
         else:
             note.fetch_note_info(allow_refresh=bool(allow_refresh))
         return str(note.note_content or ""), bool(getattr(note, "used_cache", False))
@@ -161,7 +160,10 @@ def collect_version_info(allow_refresh=False, cache_only=False):
         text, used_cache = load_version_info_text(
             cache_only=cache_only, allow_refresh=bool(allow_refresh))
         if not text.strip():
-            result["error"] = "未配置版本信息 (云端不可用)"
+            result["error"] = (
+                "内存中没有缓存的版本信息" if cache_only
+                else "未配置版本信息 (云端不可用)"
+            )
             return result
         info = loads(text)
         latest = str(info.get("latest_release_version") or "").strip()
@@ -361,14 +363,22 @@ def _download_and_install(version_name, url, push):
 def manual_payload(refresh=False):
     """用户手动点“版本信息”时用的 payload。
 
-    不再直接拿进程内旧 payload / 磁盘缓存兜底：优先读取最新 ``version_info``
-    （30 秒内本次启动已从云端拿到的内容直接复用，过期则等待网络、失败回退
-    本地缓存），再取消强制更新标记。
+    这里只读进程内缓存，绝不重新请求云端，也不读取磁盘缓存；``refresh``
+    仅为兼容旧调用保留并忽略。
     """
-    info = collect_version_info(allow_refresh=bool(refresh))
+    info = cached_version_info()
+    payload = cached_version_payload()
+    has_info = bool(info and not (info.get("error") and not info.get("latest")))
+    if not has_info and payload:
+        result = dict(payload)
+        result["forced"] = False
+        result["auto_start"] = False
+        return result
+    if not info:
+        info = collect_version_info(cache_only=True)
     if info.get("error") and not info.get("latest"):
         return {
-            "error": info.get("error") or "获取版本信息失败",
+            "error": info.get("error") or "内存中没有缓存的版本信息",
             "current": str(info.get("current") or ""),
             "latest": "",
             "has_update": False,

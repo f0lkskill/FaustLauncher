@@ -22,8 +22,8 @@ window.__onTrayHint = function (text) { toast(text, 'info', 5000); };
 window.__onResChanged = function (kind) {
 if (typeof downloadedSeen !== 'undefined') downloadedSeen.clear();
 // 资源管理: 仅当前在资源管理页才重刷, 保持分区/按钮组/搜索状态 (不在页内不强制刷新)
-if (currentPage === 'mod_addon' && typeof refreshMods === 'function') {
-  refreshMods(true).then(() => { if (typeof syncResActions === 'function') syncResActions(); });
+if (typeof onResourceDataChanged === 'function') {
+  onResourceDataChanged();
 }
 if (typeof renderDCList === 'function') {
   const dcList = document.getElementById('dc-list');
