@@ -147,7 +147,7 @@ def apply_pack_route(
             except OSError:
                 pass
             if bundle_plan.sd_frames:
-                result["warnings"].append(f"目标 {key.key} 只包含 SD 帧，当前版本未写入")
+                result["warnings"].append(f"目标 {key.key} 的 SD 帧未匹配到可写入的图集精灵")
             continue
 
         # 正式模式替换目标并登记清单目标，演练模式只清理临时文件。

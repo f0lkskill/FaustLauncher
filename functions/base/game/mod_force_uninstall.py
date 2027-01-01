@@ -357,15 +357,15 @@ def pack_active_targets(root: str, exclude_mod: str = None) -> tuple:
     """解析当前生效的 pack 目标，返回 ``(hash1 集合, bank 基名集合, 是否有未解析目标)``。
 
     pack 路线修改的是 Unity 缓存里的 ``__data`` 或游戏 bank，不会在投放目录
-    留下 ``.carra2`` / ``.rebank`` 文件；孤儿清理必须把清单里登记的目标也
-    算作生效引用，否则会把 pack 刚写好的资源误判成孤儿并还原。
+    留下 ``.carra2`` / ``.rebank`` 文件；孤儿清理必须把清单里登记的目标与
+    当前启用皮肤的目标都算作生效引用，否则会把 pack 刚写好的资源误判成
+    孤儿并还原。即使清单里的 ``skin_targets`` 丢失或尚未写入，也能从当前
+    启用的 pack Mod 反推出目标 bundle。
     """
     targets = _pack_skin_targets(root)
     hashes = set()
     banks = set()
     unresolved = False
-    if not targets:
-        return hashes, banks, unresolved
 
     try:
         from functions.extension.mod.environment import (
@@ -374,18 +374,67 @@ def pack_active_targets(root: str, exclude_mod: str = None) -> tuple:
             parse_catalog,
         )
         from functions.extension.mod.pack_apply import build_project_config
+        from functions.extension.mod.skin_manifest import discover_mods
 
         game_path = get_settings_manager().get_setting("game_path") or ""
         cfg = build_project_config(game_path, launcher_mods_dir(), mod_root=root)
         excluded = set()
+        excluded_dir = None
         if exclude_mod:
             from functions.extension.mod.uninstall import _matches, _mod_candidates
 
             folder = os.path.join(launcher_mods_dir(), str(exclude_mod))
             if os.path.isdir(folder):
                 excluded = _mod_candidates(folder, cfg)
+                excluded_dir = os.path.abspath(folder)
+        skins = discover_mods(cfg)
+
+        def _skin_excluded(skin) -> bool:
+            if not excluded_dir:
+                return False
+            try:
+                return os.path.commonpath([
+                    os.path.abspath(str(skin.mod_dir)), excluded_dir
+                ]) == excluded_dir
+            except ValueError:
+                return False
+
         records = None
         personalities = None
+
+        def _ensure_catalog():
+            nonlocal records, personalities
+            if records is None:
+                records = parse_catalog(cfg)
+                personalities = index_personalities(records)
+            return records, personalities
+
+        # 当前启用的 pack 皮肤本身就是生效目标；清单索引只用于补充和卸载定位。
+        for skin in skins:
+            if _skin_excluded(skin):
+                continue
+            target_kind = getattr(skin, "target_kind", "")
+            pid = int(getattr(skin, "personality_id", 0) or 0)
+            if target_kind == "personality" and pid > 0:
+                _records, indexed = _ensure_catalog()
+                for record in (indexed.get(pid) or {}).values():
+                    if record is not None and record.top_hash:
+                        hashes.add(str(record.top_hash).lower())
+            for patch in getattr(skin, "fx_shared_bundle_patches", None) or []:
+                query = str(
+                    patch.get("source_bundle_query")
+                    or patch.get("bundle_query")
+                    or ""
+                ).strip()
+                if not query:
+                    continue
+                current_records, _index = _ensure_catalog()
+                record = find_bundle_by_query(current_records, query)
+                if record is not None and record.top_hash:
+                    hashes.add(str(record.top_hash).lower())
+                else:
+                    unresolved = True
+
         for target in targets:
             if excluded and any(_matches(candidate, target) for candidate in excluded):
                 continue
@@ -403,19 +452,16 @@ def pack_active_targets(root: str, exclude_mod: str = None) -> tuple:
                 except (IndexError, ValueError):
                     unresolved = True
                     continue
-                if records is None:
-                    records = parse_catalog(cfg)
-                    personalities = index_personalities(records)
-                record = (personalities or {}).get(pid, {}).get(role)
+                _records, indexed = _ensure_catalog()
+                record = indexed.get(pid, {}).get(role)
                 if record is None or not record.top_hash:
                     unresolved = True
                 else:
                     hashes.add(str(record.top_hash).lower())
             elif target.startswith("shared:"):
                 query = target.split(":", 1)[1]
-                if records is None:
-                    records = parse_catalog(cfg)
-                record = find_bundle_by_query(records, query)
+                current_records, _index = _ensure_catalog()
+                record = find_bundle_by_query(current_records, query)
                 if record is None or not record.top_hash:
                     unresolved = True
                 else:
