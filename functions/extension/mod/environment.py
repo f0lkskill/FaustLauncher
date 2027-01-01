@@ -54,14 +54,14 @@ def _cache_candidates(root: Path, top_hash: str, version_hash: str) -> list[Path
 
 def parse_catalog(paths: ProjectPaths) -> list[BundleInfo]:
     """解析 catalog 索引并返回全部 bundle 记录。"""
-    # 1. 定位并读取资源目录索引文件。
+    # 定位并读取资源目录索引文件。
     catalog = paths.catalog_file
     if not catalog.is_file():
         return []
     raw = catalog.read_bytes()
     strict = catalog.name.lower() == "catalog_s1.bin"
 
-    # 2. 逐条解析 bundle 文件名与版本/顶层哈希。
+    # 逐条解析 bundle 文件名与版本/顶层哈希。
     records: list[BundleInfo] = []
     seen: set[str] = set()
     for file_bytes, ver_bytes, top_bytes in _CATALOG_RE.findall(raw):
@@ -72,7 +72,7 @@ def parse_catalog(paths: ProjectPaths) -> list[BundleInfo]:
         version_hash = ver_bytes.decode("ascii")
         top_hash = top_bytes.decode("ascii")
 
-        # 2.1 按严格模式或回退模式定位缓存文件。
+        # 按严格模式或回退模式定位缓存文件。
         candidates = _cache_candidates(paths.cache_root, top_hash, version_hash)
         if strict:
             data_path = paths.cache_root / top_hash / version_hash / "__data"
@@ -85,7 +85,7 @@ def parse_catalog(paths: ProjectPaths) -> list[BundleInfo]:
             data_path = paths.cache_root / top_hash / version_hash / "__data"
             cached = False
 
-        # 2.2 记录缓存大小并生成 bundle 信息对象。
+        # 记录缓存大小并生成 bundle 信息对象。
         size = data_path.stat().st_size if cached and data_path.is_file() else 0
         records.append(
             BundleInfo(

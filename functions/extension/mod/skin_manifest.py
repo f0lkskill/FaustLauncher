@@ -42,14 +42,14 @@ def _resolve_resource_dir(
     优先使用清单中显式声明的相对目录；没有声明或目录不存在时，再尝试
     约定的默认目录名。返回绝对路径，目录不存在时返回 None。
     """
-    # 1. 清单显式声明的目录优先。
+    # 清单显式声明的目录优先。
     rel = str(configured or "").strip()
     if rel:
         candidate = skin_dir / rel
         if candidate.is_dir():
             return candidate
 
-    # 2. 按约定目录名兜底。
+    # 按约定目录名兜底。
     for name in default_names:
         candidate = skin_dir / name
         if candidate.is_dir():
@@ -75,7 +75,7 @@ def load_manifest(
     pack_meta: dict[str, Any] | None = None,
 ) -> SkinManifest:
     """读取并解析单个皮肤目录的 ``manifest.json``。"""
-    # 1. 读取清单文件；pack 皮肤只接受标准 manifest.json。
+    # 读取清单文件；pack 皮肤只接受标准 manifest.json。
     skin_dir = Path(mod_dir)
     manifest_file = skin_dir / "manifest.json"
     if not manifest_file.is_file():
@@ -87,7 +87,7 @@ def load_manifest(
 
     pack_meta = pack_meta or {}
 
-    # 2. 读取清单的各配置分区。
+    # 读取清单的各配置分区。
     meta = _as_dict(raw.get("meta"))
     target = _as_dict(raw.get("target"))
     visual = _as_dict(raw.get("visual"))
@@ -95,7 +95,7 @@ def load_manifest(
     voice = _as_dict(raw.get("voice"))
     fx = _as_dict(raw.get("fx"))
 
-    # 3. 解析目标类型与人格编号。
+    # 解析目标类型与人格编号。
     target_kind = str(target.get("kind") or "personality").strip().lower()
     raw_pid = target.get("personality_id")
     if raw_pid is None and target_kind == "abnormality":
@@ -105,7 +105,7 @@ def load_manifest(
     except (TypeError, ValueError):
         personality_id = 0
 
-    # 4. 解析基础展示字段与启用状态。
+    # 解析基础展示字段与启用状态。
     skin_id = str(
         raw.get("skin_id")
         or raw.get("mod_id")
@@ -124,7 +124,7 @@ def load_manifest(
         priority = 100
     enabled = bool(raw.get("enabled", True))
 
-    # 5. 解析各资源目录。
+    # 解析各资源目录。
     illust_dir = _resolve_resource_dir(
         skin_dir,
         visual.get("illust_dir"),
@@ -156,7 +156,7 @@ def load_manifest(
         ("voice", "custom_sounds/Voice"),
     )
 
-    # 6. 解析 Spine 目标与共享特效配置。
+    # 解析 Spine 目标与共享特效配置。
     spine_targets: dict[str, str] = {}
     raw_spine_targets = visual.get("spine_targets")
     if isinstance(raw_spine_targets, dict):
@@ -167,7 +167,7 @@ def load_manifest(
     if not isinstance(shared_patches, list):
         shared_patches = []
 
-    # 7. 收集警告信息，并在必要时禁用皮肤。
+    # 收集警告信息，并在必要时禁用皮肤。
     warnings: list[str] = []
     if target_kind != "personality":
         warnings.append(f"目标类型 {target_kind} 不是标准人格，已跳过")
@@ -175,7 +175,7 @@ def load_manifest(
         warnings.append("从属同步皮肤已跳过")
         enabled = False
 
-    # 8. 构造统一的皮肤对象。
+    # 构造统一的皮肤对象。
     return SkinManifest(
         dir_name=_relative_skin_name(skin_dir, cfg),
         mod_dir=skin_dir,
@@ -208,20 +208,20 @@ def discover_mods(
     skins: list[SkinManifest] = []
     seen_dirs: set[Path] = set()
 
-    # 1. 遍历统一发现得到的 Mod，只读取 pack.json 声明的皮肤清单。
+    # 遍历统一发现得到的 Mod，只读取 pack.json 声明的皮肤清单。
     for info in discover_unified_mods(cfg.mods_dir):
         if not info.skin_manifests:
             continue
         if not include_disabled and not info.enabled:
             continue
 
-        # 2. 组装 pack 级元信息，供皮肤解析时补全名称等信息。
+        # 组装 pack 级元信息，供皮肤解析时补全名称等信息。
         pack_meta = dict(info.raw)
         pack_meta.setdefault("_pack_dir", str(info.source_dir))
         pack_meta.setdefault("pack_id", info.id)
         pack_meta.setdefault("name", info.name)
 
-        # 3. 逐个解析声明的皮肤 manifest。
+        # 逐个解析声明的皮肤 manifest。
         for manifest_path in info.skin_manifests:
             skin_dir = Path(manifest_path).parent
             try:
@@ -229,7 +229,7 @@ def discover_mods(
             except (OSError, ValueError):
                 continue
 
-            # 4. 过滤禁用项并去重。
+            # 过滤禁用项并去重。
             if not include_disabled and not (manifest.enabled and info.enabled):
                 continue
             resolved = skin_dir.resolve()
@@ -238,7 +238,7 @@ def discover_mods(
             seen_dirs.add(resolved)
             skins.append(manifest)
 
-    # 5. 按优先级与稳定 ID 排序，保证同目标应用顺序可复现。
+    # 按优先级与稳定 ID 排序，保证同目标应用顺序可复现。
     skins.sort(key=lambda item: (item.priority, item.mod_id, item.dir_name))
     return skins
 

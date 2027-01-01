@@ -419,7 +419,7 @@ def process_sounds(mod_folder: str, game_path: str, dlls, max_threads: int = Non
     compare_threads = []
     compare_lock = threading.Lock()
 
-    # 1) 新放入的 .bank: 先转成 .rebank 差分 (成功后删除原 bank)
+    # ) 新放入的 .bank: 先转成 .rebank 差分 (成功后删除原 bank)
     def _process_one_bank(mod_bank):
         """处理单个 bank（compare 阶段）"""
         base = os.path.basename(mod_bank)
@@ -510,7 +510,7 @@ def process_sounds(mod_folder: str, game_path: str, dlls, max_threads: int = Non
         for mod_bank in banks:
             _process_one_bank(mod_bank)
 
-    # 2) 已存在的 .rebank -> 直接应用
+    # ) 已存在的 .rebank -> 直接应用
     for rebank in rebanks:
         if rebank in applied:
             continue
@@ -529,7 +529,7 @@ def process_sounds(mod_folder: str, game_path: str, dlls, max_threads: int = Non
         rank = 2 if (manifest and name in manifest) else 0
         rebanks_by_target.setdefault(orig, []).append((suffix_number(stem), rebank, name, rank))
 
-    # 3) 应用差分: 每个目标 bank 一个任务，任务之间互不相干(不同 bank 文件) -> 可并行
+    # ) 应用差分: 每个目标 bank 一个任务，任务之间互不相干(不同 bank 文件) -> 可并行
     #    （同一目标 bank 的多个差分必须按顺序串行叠加，所以按 bank 分组而不是按 mod 分组）
     jobs = []
     for orig, items in rebanks_by_target.items():

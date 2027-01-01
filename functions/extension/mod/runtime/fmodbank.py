@@ -961,7 +961,7 @@ def rebuild_bank_file(dlls, bank_path, wav_dir, fsb_dir, build_dir, options, out
 
     fsb_count = info["fsb_count"]
 
-    # 1. build each FSB from its wav list
+    # build each FSB from its wav list
     for j in range(fsb_count):
         base = "%s[%d]" % (bank_base, j)
         txt_path = _find_wav_txt(wav_dir, base)
@@ -981,7 +981,7 @@ def rebuild_bank_file(dlls, bank_path, wav_dir, fsb_dir, build_dir, options, out
                   options["build_flags"], options["threads"], options["cache_dir"],
                   password, out)
 
-    # 2. re-assemble the bank (port of bankRebuild)
+    # re-assemble the bank (port of bankRebuild)
     _assemble_bank(bank_data, bank_path, info, fsb_dir, build_dir, bank_base)
 
 

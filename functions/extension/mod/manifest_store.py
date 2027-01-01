@@ -102,13 +102,13 @@ def write_manifest(
         replace_loader: 为 True 时用传入字典完整替换 ``__loader__``，
             否则与现有状态合并并保留未覆盖字段。
     """
-    # 1. 读取旧清单，保留其他调用方维护的 __loader__ 字段。
+    # 读取旧清单，保留其他调用方维护的 __loader__ 字段。
     path = manifest_path(mod_root)
     existing = read_manifest(mod_root)
     old_loader = existing.get(LOADER_KEY)
     old_loader = dict(old_loader) if isinstance(old_loader, dict) else {}
 
-    # 2. 组装顶层传统投放条目与元信息。
+    # 组装顶层传统投放条目与元信息。
     payload: dict[str, Any] = {
         name: info for name, info in (entries or {}).items() if not is_reserved(name)
     }
@@ -117,25 +117,25 @@ def write_manifest(
         "written": datetime.datetime.now().isoformat(timespec="seconds"),
     }
 
-    # 3. 根据调用意图生成新的 __loader__ 状态。
+    # 根据调用意图生成新的 __loader__ 状态。
     if loader is None:
-        # 3.1 只清除已应用状态，保留 pack 目标索引供卸载定位。
+        # 只清除已应用状态，保留 pack 目标索引供卸载定位。
         kept_targets = normalize_skin_targets(old_loader.get(SKIN_TARGETS_KEY))
         new_loader: dict[str, Any] = {}
         if kept_targets:
             new_loader[SKIN_TARGETS_KEY] = kept_targets
     elif replace_loader:
-        # 3.2 完整替换 __loader__，用于精确清理指定字段。
+        # 完整替换 __loader__，用于精确清理指定字段。
         new_loader = dict(loader)
     else:
-        # 3.3 合并更新，保留未显式覆盖的字段。
+        # 合并更新，保留未显式覆盖的字段。
         new_loader = dict(old_loader)
         new_loader.update(loader)
 
     if new_loader:
         payload[LOADER_KEY] = new_loader
 
-    # 4. 先写临时文件，再原子替换正式清单。
+    # 先写临时文件，再原子替换正式清单。
     tmp = path + ".tmp"
     try:
         with open(tmp, "w", encoding="utf-8") as handle:

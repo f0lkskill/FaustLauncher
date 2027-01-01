@@ -52,7 +52,7 @@ def patch_bundle(
     log: Callable[[str], None] | None = None,
 ) -> dict[str, object] | None:
     """把计划应用到单个 bundle，未产生修改时返回 None。"""
-    # 1. 校验输入文件并整理需要替换的纹理名称表。
+    # 校验输入文件并整理需要替换的纹理名称表。
     UnityPy = _configure_unitypy()
     source_path = Path(source_path)
     output_path = Path(output_path)
@@ -67,7 +67,7 @@ def patch_bundle(
     if not wanted:
         return None
 
-    # 2. 加载原始 bundle，逐个匹配 Texture2D 并写入新图像。
+    # 加载原始 bundle，逐个匹配 Texture2D 并写入新图像。
     with warnings.catch_warnings():
         warnings.simplefilter("ignore")
         env = UnityPy.load(source_path.read_bytes())
@@ -78,13 +78,13 @@ def patch_bundle(
             if obj.type.name != "Texture2D":
                 continue
 
-            # 2.1 只处理计划中明确列出的纹理名称。
+            # 只处理计划中明确列出的纹理名称。
             name = _texture_name(obj)
             png_path = wanted.get(name)
             if png_path is None or not png_path.is_file():
                 continue
 
-            # 2.2 读取纹理对象并替换像素数据。
+            # 读取纹理对象并替换像素数据。
             try:
                 texture = obj.read()
                 with Image.open(png_path) as image:
@@ -95,18 +95,18 @@ def patch_bundle(
                 if log:
                     log(f"纹理 {name} 替换失败: {exc}")
 
-        # 3. 没有任何纹理被替换时视为未修改。
+        # 没有任何纹理被替换时视为未修改。
         if not replaced:
             return None
 
-        # 4. 写入现有恢复器可识别的标记并保存 bundle。
+        # 写入现有恢复器可识别的标记并保存 bundle。
         try:
             env.file.version_player = "limbus_modded"  # pyright: ignore[reportAttributeAccessIssue]
         except Exception:
             pass
         payload = env.file.save(packer="lz4")  # pyright: ignore[reportAttributeAccessIssue]
 
-    # 5. 原子写入输出文件并返回结果摘要。
+    # 原子写入输出文件并返回结果摘要。
     _write_atomic(output_path, payload)
     return {
         "target": plan.key.key,
