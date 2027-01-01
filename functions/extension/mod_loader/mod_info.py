@@ -91,7 +91,6 @@ class ModInfo:
         return result
 
 
-_ICON_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
 _ICON_MAX_BYTES = 4_194_304
 
 
@@ -108,7 +107,7 @@ def _safe_icon_candidate(source_dir: Path, value: Any) -> Path | None:
         resolved.relative_to(base)
     except (OSError, ValueError):
         return None
-    if resolved.suffix.lower() not in _ICON_EXTS:
+    if resolved.suffix.lower() != ".png":
         return None
     if not resolved.is_file():
         return None
@@ -121,18 +120,14 @@ def _safe_icon_candidate(source_dir: Path, value: Any) -> Path | None:
 
 
 def resolve_mod_icon(source_dir: str | os.PathLike[str], raw: dict[str, Any] | None = None) -> Path | None:
-    """Resolve a Mod icon from manifest settings, falling back to root icon.*."""
+    """Resolve a PNG Mod icon from manifest settings, falling back to root icon.png."""
     folder = Path(source_dir)
     raw = raw if isinstance(raw, dict) else {}
     for key in ("icon", "icon_path", "preview"):
         candidate = _safe_icon_candidate(folder, raw.get(key))
         if candidate is not None:
             return candidate
-    for name in ("icon.png", "icon.jpg", "icon.jpeg", "icon.webp"):
-        candidate = _safe_icon_candidate(folder, name)
-        if candidate is not None:
-            return candidate
-    return None
+    return _safe_icon_candidate(folder, "icon.png")
 
 
 def mod_manifest_path(source_dir: str | os.PathLike[str]) -> Path | None:

@@ -174,19 +174,13 @@ class Library:
                         if kind == "mod":
                             icon = info_obj.icon_path
                         else:
-                            icon = next(
-                                (
-                                    candidate
-                                    for candidate in (
-                                        entry / "icon.png",
-                                        entry / "icon.jpg",
-                                        entry / "icon.webp",
-                                    )
-                                    if candidate.is_file()
-                                    and candidate.resolve() == candidate
-                                    and candidate.stat().st_size <= 4_194_304
-                                ),
-                                None,
+                            candidate = entry / "icon.png"
+                            icon = (
+                                candidate
+                                if candidate.is_file()
+                                and candidate.resolve() == candidate
+                                and candidate.stat().st_size <= 4_194_304
+                                else None
                             )
                         if icon:
                             item["icon"] = os.fspath(icon)

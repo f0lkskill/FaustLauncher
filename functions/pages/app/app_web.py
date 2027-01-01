@@ -902,8 +902,23 @@ def _res_icon_disk_path(src_path, st):
     return os.path.join(_RES_ICON_DISK_DIR, tag + '.png')
 
 
+def _resource_icon_path(base_dir, name):
+    """解析资源图标路径：Mod 优先 manifest 配置图标，否则根目录 icon.png。"""
+    folder = os.path.join(base_dir, name)
+    if os.path.basename(os.path.normpath(str(base_dir))) == 'mods':
+        try:
+            from functions.extension.mod_loader import load_mod_info
+            info = load_mod_info(folder)
+            if info is not None and info.icon_path is not None:
+                return str(info.icon_path)
+        except Exception:
+            pass
+    p = os.path.join(folder, 'icon.png')
+    return p if os.path.isfile(p) else None
+
+
 def _res_icon_uri(base_dir, name):
-    """把 ``<base_dir>/<name>/icon.*`` 读成 data-uri（缩略 + 内存缓存 + 磁盘缓存）。
+    """把资源 PNG 图标读成 data-uri（缩略 + 内存缓存 + 磁盘缓存）。
 
     插件图标常见 474×296 / 512×512 的 PNG，而界面上只显示几十像素；这里统一
     缩到 128px 再 base64。缩略结果按「源图路径+mtime+size」落到 cache/res_icons，
@@ -911,9 +926,8 @@ def _res_icon_uri(base_dir, name):
     """
     try:
         from functions.base.common import icon_fetch
-        for fn in ('icon.png', 'icon.jpg', 'icon.jpeg'):
-            p = os.path.join(base_dir, name, fn)
-            if not os.path.isfile(p):
+        for p in [_resource_icon_path(base_dir, name)]:
+            if not p or not os.path.isfile(p):
                 continue
             try:
                 st = os.stat(p)
@@ -973,11 +987,9 @@ _ADDON_ONE_RELOAD_LOCK = threading.Lock()
 
 
 def _res_icon_exists(base_dir, name):
-    """是否有可用的图标文件（只看存在性，不读盘、不缩放）。"""
-    for fn in ('icon.png', 'icon.jpg', 'icon.jpeg'):
-        if os.path.isfile(os.path.join(base_dir, name, fn)):
-            return True
-    return False
+    """是否有可用的 PNG 图标文件（只看存在性，不读盘、不缩放）。"""
+    p = _resource_icon_path(base_dir, name)
+    return bool(p and os.path.isfile(p))
 
 
 #: 图标预热线程只跑一次
