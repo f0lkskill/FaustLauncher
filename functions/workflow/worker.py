@@ -21,10 +21,9 @@ def _loader_paths() -> tuple:
 
 
 def _loader_command() -> list:
-    """返回启动加载器的命令前缀：开发版走虚拟环境源码，打包版走内置 exe。"""
+    """返回启动加载器的命令前缀：开发版走 venv 源码，打包版走同一启动器 exe 的内嵌入口。"""
     if getattr(sys, "frozen", False):
-        exe = core.PROJECT_ROOT / "resources" / "mod_loader" / "yisangModLoader.exe"
-        return [str(exe)] if exe.is_file() else []
+        return [str(Path(sys.executable).resolve()), "--mod-loader"]
     python_exe, loader_main = _loader_paths()
     return [str(python_exe), str(loader_main)] if loader_main.is_file() else []
 
@@ -332,7 +331,10 @@ def run_worker(package_dir, debug: bool = False) -> int:
 
     loader_cmd = _loader_command()
     if not loader_cmd:
-        _, expected = _loader_paths()
+        if getattr(sys, "frozen", False):
+            expected = Path("--mod-loader")
+        else:
+            _, expected = _loader_paths()
         message = "找不到 mod_loader: %s" % expected
         core.write_job(name, status="failed", finished_at=core._now_iso(), message=message)
         core.append_worker_log(name, message)

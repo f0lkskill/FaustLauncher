@@ -86,6 +86,38 @@ for _pkg in (
     _unitypy_binaries += _b
     _unitypy_hidden += _h
 
+# FMOD / FSBANK 原生 DLL：内嵌 Mod 加载器运行时通过 fmodbank 直接加载，
+# 必须随启动器 _internal 分发（DLL 不入库，构建时按清单校验 sha256）。
+import hashlib as _hashlib
+import json as _json
+
+_fmod_manifest = _json.loads(
+    open(_os.path.join(_ROOT, 'tools', 'build', 'mod_loader_manifest.json'),
+         encoding='utf-8').read()
+)
+_fmod_search = []
+if _os.environ.get('FMOD_DLL_DIR'):
+    _fmod_search.append(_os.environ['FMOD_DLL_DIR'])
+_fmod_search.append(_os.path.join(_ROOT, 'resources', 'mod_loader', '_internal'))
+for _item in _fmod_manifest['components']['fmodbank']['dlls']:
+    _name = _item['name']
+    _expected = str(_item['sha256']).lower()
+    _found = None
+    for _folder in _fmod_search:
+        _cand = _os.path.join(_folder, _name)
+        if not _os.path.isfile(_cand):
+            continue
+        _h = _hashlib.sha256(open(_cand, 'rb').read()).hexdigest()
+        if _h != _expected:
+            raise RuntimeError(f"{_name} sha256 不匹配: {_h} != {_expected}")
+        _found = _cand
+        break
+    if not _found:
+        raise RuntimeError(
+            f"缺少 {_name}；请放到 resources/mod_loader/_internal 或设置 FMOD_DLL_DIR"
+        )
+    _unitypy_binaries.append((_found, '.'))
+
 # 显式收集 cffi, 确保 _cffi_backend 扩展模块一定被打包
 # (pywebview -> pythonnet -> clr_loader 均依赖 cffi)
 _cffi_datas, _cffi_binaries, _cffi_hidden = [], [], []
@@ -160,6 +192,16 @@ a = Analysis(
     'functions.extension.mod.skin_manifest',
     'functions.extension.mod.environment',
     'functions.extension.mod.uninstall',
+    # 内嵌 Mod 加载器运行时（--mod-loader 入口通过 runpy 动态加载，必须显式收集）
+    'functions.extension.mod.runtime',
+    'functions.extension.mod.runtime.main',
+    'functions.extension.mod.runtime.modfolder',
+    'functions.extension.mod.runtime.progress',
+    'functions.extension.mod.runtime.compress',
+    'functions.extension.mod.runtime.patch',
+    'functions.extension.mod.runtime.sound',
+    'functions.extension.mod.runtime.rebank',
+    'functions.extension.mod.runtime.fmodbank',
     'UnityPy', 'lz4', 'xxhash', 'fsspec', 'PIL',
     'etcpak', 'texture2ddecoder', 'fmod_toolkit', 'archspec',
     # hook 子系统：偏移索引（懒加载 + capstone 在 try 里 import，显式列一下更稳）

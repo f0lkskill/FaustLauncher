@@ -10,9 +10,14 @@ import threading
 import zipfile
 from argparse import Namespace
 
-import rebank
-from fmodbank import FmodDlls, default_cpu_threads, bank_integrity_problem
-import progress
+if __package__:
+    from . import rebank
+    from .fmodbank import FmodDlls, default_cpu_threads, bank_integrity_problem
+    from . import progress
+else:
+    import rebank
+    from fmodbank import FmodDlls, default_cpu_threads, bank_integrity_problem
+    import progress
 
 if sys.stdout is None:
     # 没有控制台时给个能吞掉任何字符的流(locale 编码的 devnull 在 cp950 机器上写中文会抛异常)

@@ -90,7 +90,7 @@ functions/workflow/
 ## 环境
 
 - 开发版：UI / worker / 加载器源码统一使用启动器 `venv\Scripts\python.exe`，依赖由 `requirements.txt` 安装（含 `requirements/mod_loader.txt` 的 UnityPy / FMOD / FSBank 等包），不再依赖独立的 `resources\mod_loader\_internal\venv`。
-- 打包版：worker 调用发布目录内置的 `resources\mod_loader\yisangModLoader.exe`，该 exe 在构建时由同一份 `functions\extension\mod\runtime` 源码重新生成并携带依赖。
+- 打包版：worker 通过同一个启动器 exe 的 `--mod-loader` 原生入口运行内嵌在 `_internal` 中的加载器源码与依赖，不再区分独立的 `resources\mod_loader\yisangModLoader.exe`。
 
 worker 会调用：
 

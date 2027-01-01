@@ -118,6 +118,24 @@ def run_addon_host(debug=False):
     run_host(debug=bool(debug))
 
 
+def run_mod_loader_cli():
+    """在启动器 exe 内运行统一 Mod 加载器。
+
+    打包版不再依赖独立的 ``resources/mod_loader/yisangModLoader.exe``：
+    启动器带上 ``--mod-loader`` 参数启动自身，剥离该参数后直接执行
+    ``functions.extension.mod.runtime.main``，复用启动器 _internal 中已收集的
+    运行时源码、Python 依赖与 FMOD DLL。开发版仍可直接运行源码脚本。
+    """
+    import runpy
+
+    sys.argv = [arg for arg in sys.argv if arg != "--mod-loader"]
+    runpy.run_module(
+        "functions.extension.mod.runtime.main",
+        run_name="__main__",
+        alter_sys=False,
+    )
+
+
 def run_yisang_workflow(debug: bool = False) -> int:
     """以独立进程运行 YisangMirrorFlow。
 
@@ -433,6 +451,10 @@ def launch_app():
 
     """启动app。"""
     detect_acquire_steam_ticket()
+
+    if "--mod-loader" in sys.argv:
+        run_mod_loader_cli()
+        return
 
     base_load()
 

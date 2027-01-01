@@ -38,7 +38,10 @@ import tempfile
 import zipfile
 import zlib
 
-import fmodbank
+if __package__:
+    from . import fmodbank
+else:
+    import fmodbank
 
 CONFIG_NAME = "rebank.json"          # 包内配置文件，识别名字/版本等，patch 解压时跳过
 WAV_EXT = ".wav"

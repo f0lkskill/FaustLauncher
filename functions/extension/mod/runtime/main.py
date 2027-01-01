@@ -127,7 +127,10 @@ if _opts["only_clean"]:
     _opts["no_clean"] = True
     _opts["no_monitor"] = True
 
-from modfolder import get_mod_folder, set_mod_folder
+if __package__:
+    from .modfolder import get_mod_folder, set_mod_folder
+else:
+    from modfolder import get_mod_folder, set_mod_folder
 
 if _opts.get("work_dir"):
     _work_dir_abs = set_mod_folder(_opts["work_dir"])
@@ -138,9 +141,12 @@ import UnityPy.config
 # 游戏客户端已升级到 Unity 6000, 新版 UnityPy 需要此兜底版本号才能解析 bundle
 UnityPy.config.FALLBACK_UNITY_VERSION = "6000.3.12f1"
 
-import patch
-import sound
-import progress
+if __package__:
+    from . import patch, sound, progress
+else:
+    import patch
+    import sound
+    import progress
 
 mod_zips_root_path = get_mod_folder()
 os.makedirs(mod_zips_root_path, exist_ok=True)

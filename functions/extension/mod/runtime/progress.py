@@ -13,7 +13,10 @@ import threading
 from datetime import datetime
 from collections import OrderedDict
 
-from modfolder import get_mod_folder
+if __package__:
+    from .modfolder import get_mod_folder
+else:
+    from modfolder import get_mod_folder
 
 
 STATE_NAME = "loader_state.json"

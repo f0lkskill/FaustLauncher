@@ -20,11 +20,17 @@ from UnityPy.files.SerializedFile import SerializedType, LocalSerializedObjectId
 from UnityPy.helpers.TypeTreeNode import TypeTreeNode
 from UnityPy.streams import EndianBinaryReader, EndianBinaryWriter
 
-from compress import compress_lunartique_mod, TYPE_META_NAME
+if __package__:
+    from .compress import compress_lunartique_mod, TYPE_META_NAME
+else:
+    from compress import compress_lunartique_mod, TYPE_META_NAME
 
 import UnityPy
 
-import progress
+if __package__:
+    from . import progress
+else:
+    import progress
 
 
 def get_bundle_file(env: UnityPy.Environment) -> BundleFile:

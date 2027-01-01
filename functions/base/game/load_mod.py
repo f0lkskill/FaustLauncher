@@ -242,15 +242,19 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
     runtime_dir = os.path.join(root, "functions", "extension", "mod", "runtime")
     loader_script = os.path.join(runtime_dir, "main.py")
     frozen = bool(getattr(sys, "frozen", False))
-    source_available = (not frozen) and os.path.isfile(loader_script)
-    # Dependencies are managed by the launcher environment; no separate
-    # embedded loader venv is required.
+    # 开发版直接跑源码；打包版由同一个启动器 exe 的 --mod-loader 入口运行内嵌运行时，
+    # 不再查 resources/mod_loader/yisangModLoader.exe 那套独立 exe 链路。
+    builtin_available = frozen or os.path.isfile(loader_script)
     loader_py = sys.executable
+    if frozen:
+        builtin_cmd = [os.path.abspath(sys.executable), "--mod-loader"]
+        builtin_desc = "启动器内嵌运行时"
+    else:
+        builtin_cmd = [loader_py, loader_script]
+        builtin_desc = loader_script
 
-    # 开发模式下走 venv 直跑 runtime/main.py，源码修改立即生效。yisangModLoader.exe
-    # 是 PyInstaller 打包产物，main.py 已编进 PYZ，不能靠替换 _internal/main.py 更新；
-    # 打包版由 build.py 在构建阶段从同一份 runtime 源码重新生成。
-    # --no-clean / --only-clean 等新参数也只在最新源码/重新构建的 exe 中提供。
+    # 开发模式下走 venv 直跑 runtime/main.py，源码修改立即生效；打包版通过同一 exe
+    # 的 --mod-loader 分支执行打包进来的 runtime 包，复用启动器 _internal 依赖。
     external_available = bool(extra_mod_loader and os.path.isfile(extra_mod_loader))
     mods_root = os.path.join(root, "mods")
     pack_available = False
@@ -259,7 +263,7 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
         pack_available = has_enabled_pack_skins(mods_root)
     except Exception:
         pack_available = False
-    use_source = source_available and (
+    use_builtin = builtin_available and (
         launcher_mode or only_clean or pack_available
         or not external_available or (no_clean and not external_available)
     )
@@ -276,12 +280,12 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
     except OSError:
         pass
 
-    if use_source:
-        print(f"使用内置 mod loader 启动, 线程数: {thread_count}"
+    if use_builtin:
+        print(f"使用内置 mod loader 启动（{builtin_desc}）, 线程数: {thread_count}"
               + ("，退出时不恢复资源" if no_clean else "")
               + ("，仅清理不加载 Mod" if only_clean else ""))
         proc = subprocess.Popen(
-            [loader_py, loader_script, game_exe, f"--threads={thread_count}",
+            [*builtin_cmd, game_exe, f"--threads={thread_count}",
              *mode_args, *clean_args, *mods_args, *quiet_args],
             creationflags=subprocess.CREATE_NO_WINDOW)
         _open_progress_when_active(proc)
@@ -294,20 +298,6 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
                          creationflags=flags) # type: ignore
         return
 
-    builtin_exe = os.path.join(root, "resources", "mod_loader", "yisangModLoader.exe")
-    if os.path.exists(builtin_exe):
-        print(f"使用内置 mod loader 启动: {builtin_exe}")
-        flags = subprocess.CREATE_NO_WINDOW if _settings.get_setting("hide_mod_load") else 0
-        proc = subprocess.Popen([builtin_exe, game_exe, f"--threads={thread_count}",
-                                 *mode_args, *clean_args, *mods_args, *quiet_args], creationflags=flags)
-        _open_progress_when_active(proc)
-        return
-
-    if source_available:
-        proc = subprocess.Popen([loader_py, loader_script, game_exe, f"--threads={thread_count}",
-                                 *mode_args, *clean_args, *mods_args, *quiet_args], creationflags=subprocess.CREATE_NO_WINDOW)
-        _open_progress_when_active(proc)
-        return
     if only_clean:
         print("内置 mod loader 不可用, 无法执行仅清理, 直接启动游戏")
         return _start_game(launcher_mode)
