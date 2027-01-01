@@ -28,25 +28,18 @@ def _has_loader_mods():
             mod_name = os.path.basename(mod_path)
             info = mgr.get_mod_info(mod_name)
             if info.get("settings", {}).get("enable", False):
-                # Pack-only skin content is discovered in P1 but is not yet run
-                # by the traditional yisang loader. Do not launch that loader
-                # solely because a pack declares skin manifests; P4 will join
-                # both routes inside one loader lifecycle.
-                is_pack_skin = bool(
+                # Pack-only skin content and traditional files both run inside
+                # the unified loader lifecycle (pack route first, then files).
+                if (
                     info.get("skin_manifests")
-                    and os.path.isfile(os.path.join(mod_path, "pack.json"))
-                )
-                has_traditional_content = bool(
-                    info.get("file_names")
+                    or info.get("file_names")
                     or os.path.isfile(os.path.join(mod_path, "Installer.bat"))
                     or os.path.isfile(os.path.join(mod_path, "Uninstaller.bat"))
                     or os.path.isdir(os.path.join(mod_path, "extra_files"))
                     or any(name.lower().startswith("changes") and name.lower().endswith(".json")
                            for name in os.listdir(mod_path))
-                )
-                if is_pack_skin and not has_traditional_content:
-                    continue
-                return True
+                ):
+                    return True
     except Exception:
         pass
     try:
@@ -255,7 +248,18 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
     # --no-clean / --only-clean 是新版 _internal/main.py 才认识的参数；打包版 exe
     # 里的 PYZ 无法热更新，所以开启这些参数时优先走 venv 直跑源码，保证立即生效。
     external_available = bool(extra_mod_loader and os.path.isfile(extra_mod_loader))
-    use_source = launcher_mode or only_clean or (no_clean and not external_available)
+    mods_root = os.path.join(root, "mods")
+    pack_available = False
+    try:
+        from functions.extension.mod_loader import has_enabled_pack_skins
+        pack_available = has_enabled_pack_skins(mods_root)
+    except Exception:
+        pack_available = False
+    use_source = (
+        launcher_mode or only_clean or pack_available
+        or (no_clean and not external_available)
+    )
+    mods_args = ["--mods-root", mods_root] if use_source else []
     if use_source and not (os.path.isfile(loader_py) and os.path.isfile(loader_script)):
         if only_clean:
             print("内置 mod loader 源码不可用, 无法执行仅清理, 直接启动游戏")
@@ -278,7 +282,7 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
               + ("，仅清理不加载 Mod" if only_clean else ""))
         proc = subprocess.Popen(
             [loader_py, loader_script, game_exe, f"--threads={thread_count}",
-             *mode_args, *clean_args],
+             *mode_args, *clean_args, *mods_args],
             creationflags=subprocess.CREATE_NO_WINDOW)
         _open_progress_when_active(proc)
         return
@@ -300,8 +304,10 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
         return
 
     print("使用内置 mod loader (venv 直跑) 启动...")
+    if not mods_args:
+        mods_args = ["--mods-root", mods_root]
     proc = subprocess.Popen([loader_py, loader_script, game_exe, f"--threads={thread_count}",
-                             *mode_args, *clean_args], creationflags=subprocess.CREATE_NO_WINDOW)
+                             *mode_args, *clean_args, *mods_args], creationflags=subprocess.CREATE_NO_WINDOW)
     _open_progress_when_active(proc)
 
 
