@@ -57,15 +57,32 @@ def _save_last_version(name: str, version: str) -> None:
         pass
 
 
+def _normalize_authors(value) -> dict:
+    """把界面提交的作者统一成「名字 → 主页链接」字典。"""
+    if isinstance(value, dict):
+        return {
+            str(key).strip(): str(item or "").strip()
+            for key, item in value.items()
+            if str(key).strip()
+        }
+    if isinstance(value, list):
+        return {str(item).strip(): "" for item in value if str(item).strip()}
+    if isinstance(value, str) and value.strip():
+        return {value.strip(): ""}
+    return {}
+
+
 def save_info(name, data) -> dict:
-    """就地把填写的信息写进包目录（mod_info.json / addon_info.json + icon.png）。"""
+    """就地保存填写的信息；存在 pack.json 时写 pack.json 并移除 mod_info.json。"""
     pkg = core.package_dir(name)
     if not pkg.is_dir():
         return {"ok": False, "error": "包不存在"}
+    core.normalize_pack_manifest(pkg)
     data = data or {}
     kind = core.package_kind(name)
+
     # 作者：没填时默认把自己（启动器记录的用户名 + 主页 URL）作为第一位作者
-    authors = data.get("authors") or {}
+    authors = _normalize_authors(data.get("authors"))
     if not authors:
         try:
             from functions.base import user_system
@@ -76,47 +93,84 @@ def save_info(name, data) -> dict:
                 authors = {uname: str(ui.get("profile_url") or "").strip()}
         except Exception:
             authors = {}
-    # 只覆盖界面里可编辑的字段, 其余字段（requires/tags/permanent/provides 等）
-    # 必须从现有清单继承：之前这里重建整个字典，在 YisangMirrorFlow 里改一次
-    # “信息”就会把依赖声明抹掉，发布后启动器下载时不会补依赖。
-    _, existing = core.package_info(name)
-    info = dict(existing) if isinstance(existing, dict) else {}
-    info.pop("single_file", None)
-    info.update({
-        "name": (str(data.get("name") or name)).strip() or name,
-        "desc": str(data.get("desc") or "").strip(),
-        "version": str(data.get("version") or "0.0.1").strip() or "0.0.1",
-        "authors": authors,
-    })
-    settings = dict(info.get("settings") or {})
-    settings["enable"] = True
-    info["settings"] = settings
-    if "requires" in data:
-        requires = data.get("requires")
-        if isinstance(requires, str):
-            requires = [requires]
-        info["requires"] = [str(x).strip() for x in (requires or []) if str(x).strip()]
-    if kind == "addon":
-        info_file = core.INFO_ADDON_NAME
+
+    new_name = (str(data.get("name") or name)).strip() or name
+    new_desc = str(data.get("desc") or "").strip()
+    new_version = str(data.get("version") or "0.0.1").strip() or "0.0.1"
+    pack_mode = kind == "mod" and (pkg / core.INFO_PACK_NAME).is_file()
+
+    if pack_mode:
+        # 新版 pack 包：沿用 pack.json 原生字段，云端读取时统一映射。
+        info_file = core.INFO_PACK_NAME
+        info = core._read_json(pkg / info_file)
+        if not isinstance(info, dict):
+            info = {}
+        info.pop("single_file", None)
+        info["name"] = new_name
+        info["description"] = new_desc
+        info.pop("desc", None)
+        info["version"] = new_version
+        if authors:
+            info["authors"] = authors
+            info["author"] = "、".join(authors.keys())
+        if "requires" in data:
+            requires = data.get("requires")
+            if isinstance(requires, str):
+                requires = [requires]
+            info["requires"] = [str(x).strip() for x in (requires or []) if str(x).strip()]
+        settings = info.get("settings")
+        settings = dict(settings) if isinstance(settings, dict) else {}
+        settings["enable"] = True
+        info["settings"] = settings
     else:
-        info["file_names"] = core.scan_load_files(name)
-        info_file = core.INFO_MOD_NAME
+        # 旧版清单：只覆盖界面可编辑字段，其余字段（requires/tags/permanent/provides 等）
+        # 从现有清单继承，避免改一次“信息”就丢依赖声明。
+        info_file = core.INFO_ADDON_NAME if kind == "addon" else core.INFO_MOD_NAME
+        existing = core._read_json(pkg / info_file)
+        info = dict(existing) if isinstance(existing, dict) else {}
+        info.pop("single_file", None)
+        info.update({
+            "name": new_name,
+            "desc": new_desc,
+            "version": new_version,
+            "authors": authors,
+        })
+        settings = dict(info.get("settings") or {})
+        settings["enable"] = True
+        info["settings"] = settings
+        if "requires" in data:
+            requires = data.get("requires")
+            if isinstance(requires, str):
+                requires = [requires]
+            info["requires"] = [str(x).strip() for x in (requires or []) if str(x).strip()]
+        if kind != "addon":
+            info["file_names"] = core.scan_load_files(name)
 
     try:
         icon_path = data.get("icon_path")
         if icon_path and os.path.isfile(icon_path):
             shutil.copy2(icon_path, pkg / core.ICON_NAME)
-        elif not (pkg / core.ICON_NAME).is_file():
-            pet.generate_icon(str(pkg / core.ICON_NAME), text=info["name"][:1])
+            if pack_mode:
+                info["preview"] = core.ICON_NAME
+        elif core.package_icon_path(name) is None:
+            pet.generate_icon(str(pkg / core.ICON_NAME), text=new_name[:1])
+            if pack_mode:
+                info["preview"] = core.ICON_NAME
     except Exception as e:
         return {"ok": False, "error": f"处理图标失败: {e}"}
+
+    if pack_mode:
+        files = core.scan_load_files(name)
+        if files or "file_names" in info:
+            info["file_names"] = files
 
     try:
         (pkg / info_file).write_text(
             json.dumps(info, ensure_ascii=False, indent=4), encoding="utf-8")
     except OSError as e:
         return {"ok": False, "error": f"写入信息失败: {e}"}
-    return {"ok": True, "kind": kind, "info": info}
+    core.normalize_pack_manifest(pkg)
+    return {"ok": True, "kind": kind, "info": info, "manifest": info_file}
 
 
 def _keep(rel: str, fname: str) -> bool:
@@ -139,12 +193,15 @@ def _keep(rel: str, fname: str) -> bool:
 def _materialize(name: str, dst: str) -> None:
     """把需要发布的文件复制到临时发布目录（只跳过运行时标记）。"""
     pkg = core.package_dir(name)
+    has_pack = (pkg / core.INFO_PACK_NAME).is_file()
     for root, _dirs, files in os.walk(pkg):
         for f in files:
             if f.startswith(".") or f in core.IGNORED_NAMES:
                 continue
             src = os.path.join(root, f)
             rel = os.path.relpath(src, pkg)
+            if has_pack and rel.replace("\\", "/").lower() == core.INFO_MOD_NAME:
+                continue
             if not _keep(rel, f):
                 continue
             out = os.path.join(dst, rel)
@@ -218,7 +275,9 @@ def _upload_zip(kind: str, info_dir: str, zip_path: str, log, progress) -> dict:
         raise RuntimeError(err)
     icon_path = os.path.join(info_dir, "icon.png")
     if not os.path.isfile(icon_path):
-        raise RuntimeError(f"缺少图标文件: {icon_path}")
+        icon_path = pet.resolve_extension_icon(kind, info_dir)
+    if not icon_path or not os.path.isfile(icon_path):
+        raise RuntimeError(f"缺少图标文件: {os.path.join(info_dir, 'icon.png')}")
 
     cfg = pet.get_lanzou_config()
     icons_folder = (cfg.get("icons_folder") or "FaustLauncher.icons").strip()
@@ -286,7 +345,10 @@ def publish(name, log=None, progress=None) -> dict:
     if not pkg.is_dir():
         return {"ok": False, "msg": "包不存在"}
 
-    # 兜底：打包后的 .carra2/.rebank 与 mod_info 里的单文件清单对齐，
+    # pack.json 存在时先移除并存的两套清单，后续校验与上传都只认 pack.json。
+    core.normalize_pack_manifest(pkg)
+
+    # 兜底：打包后的 .carra2/.rebank 与清单里的单文件表对齐，
     # 防止 worker 未跑到同步（被中断、手工放文件）时发布旧文件表。
     if core.read_job(name)["status"] != "running":
         core.refresh_mod_manifest(name)
@@ -303,8 +365,16 @@ def publish(name, log=None, progress=None) -> dict:
         info = dict(info)
         info["version"] = version
         info_file = core.INFO_ADDON_NAME if kind == "addon" else core.INFO_MOD_NAME
+        manifest_path = pkg / info_file
+        if kind == "mod" and (pkg / core.INFO_PACK_NAME).is_file():
+            manifest_path = pkg / core.INFO_PACK_NAME
+            raw_info = core._read_json(manifest_path)
+            if isinstance(raw_info, dict):
+                raw_info["version"] = version
+                raw_info.pop("single_file", None)
+                info = raw_info
         try:
-            (pkg / info_file).write_text(
+            manifest_path.write_text(
                 json.dumps(info, ensure_ascii=False, indent=4), encoding="utf-8")
             log(f"版本号自动更新: {current} → {version}")
         except OSError as e:

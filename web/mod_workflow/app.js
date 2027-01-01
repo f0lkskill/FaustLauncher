@@ -197,6 +197,7 @@
         (p.icon || "").length,
         p.job && p.job.status, p.job && p.job.message,
         p.installer ? 1 : 0,
+        p.has_pack ? 1 : 0, p.manifest || "",
         (p.publish_missing || []).join(","), p.publish_ready ? 1 : 0,
         p.last_version || "",
         startBusy[p.name] ? 1 : 0, publishBusy[p.name] ? 1 : 0,
@@ -252,7 +253,7 @@
     if (!packages.length) {
       var empty = el("div", "wf-empty");
       empty.appendChild(el("div", null, "还没有打包包。"));
-      empty.appendChild(el("div", null, "点“新建包”，再添加 .zip / .bank 文件；插件包可直接填写信息发布。"));
+      empty.appendChild(el("div", null, "点“导入”选择含 pack.json 的皮肤包、完整安装包或插件；点“新建包”再添加 .zip / .bank 文件。"));
       ui.list.appendChild(empty);
       return;
     }
@@ -293,6 +294,9 @@
     head.appendChild(titleBox);
 
     head.appendChild(el("span", "wf-chip kind", pkg.kind === "addon" ? "插件包" : "Mod 包"));
+    if (pkg.has_pack) {
+      head.appendChild(el("span", "wf-chip kind", "pack 清单"));
+    }
     if (pkg.kind !== "addon") {
       head.appendChild(el("span", "wf-chip " + status.cls, status.text));
     }
@@ -649,8 +653,13 @@
       }
       renderAuthors();
       setInfoIcon(r.icon);
-      $("info-hint").textContent = (r.missing && r.missing.length)
+      var hint = (r.missing && r.missing.length)
         ? ("待补全：" + r.missing.join("、")) : "";
+      if (r.manifest === "pack.json") {
+        hint = "清单：pack.json（发布时自动移除 mod_info.json，云端字段统一）"
+          + (hint ? " · " + hint : "");
+      }
+      $("info-hint").textContent = hint;
       body.hidden = false;
     } catch (e) {
       clearTimeout(infoLoadingTimer);

@@ -58,6 +58,7 @@ MANIFEST_NAME = "launcher_manifest.json"
 KIND_NAME = ".workflow_kind"           # {"kind": "mod"|"addon"}
 PUBLISH_STATE_NAME = ".workflow_publish.json"  # {"last_version": "x"}
 INFO_MOD_NAME = "mod_info.json"
+INFO_PACK_NAME = "pack.json"
 INFO_ADDON_NAME = "addon_info.json"
 ICON_NAME = "icon.png"
 LOAD_EXTS = (".bank", ".carra2", ".rebank")
@@ -475,6 +476,7 @@ def add_files(name, source_paths) -> dict:
                     errors.append("%s (没有可解压的内容)" % target.name)
             except Exception as exc:
                 errors.append("%s (%s)" % (target.name, exc))
+    normalize_pack_manifest(pkg)
     return {"ok": True, "added": added, "skipped": skipped,
             "unpacked": unpacked, "errors": errors, "error": ""}
 
@@ -507,7 +509,8 @@ def toggle_zip_mark(name, filename) -> dict:
 def _detect_package_kind(folder: Path) -> str:
     """根据包根内容自动识别类型：插件（addon_info.json / scr.py）或 Mod。
 
-    完整安装包（根目录有 installer.bat 或 Assets）一律视为 Mod。
+    完整安装包（根目录有 installer.bat 或 Assets）与新版皮肤包
+    （根目录有 pack.json）一律视为 Mod。
     """
     try:
         names = {p.name.lower() for p in folder.iterdir() if p.is_file()}
@@ -515,7 +518,8 @@ def _detect_package_kind(folder: Path) -> str:
         names = set()
     if "addon_info.json" in names:
         return "addon"
-    if ("mod_info.json" in names) or ("installer.bat" in names) or ("uninstaller.bat" in names) \
+    if ("mod_info.json" in names) or ("pack.json" in names) \
+            or ("installer.bat" in names) or ("uninstaller.bat" in names) \
             or (folder / "Assets").is_dir() or (folder / "assets").is_dir():
         return "mod"
     if (folder / "scr.py").is_file():
@@ -523,12 +527,49 @@ def _detect_package_kind(folder: Path) -> str:
     return "mod"
 
 
+def normalize_pack_manifest(target) -> bool:
+    """存在 pack.json 时自动删除同目录 mod_info.json，避免两套清单并存。
+
+    ``target`` 可以是包名，也可以是包目录路径。返回是否实际删除了旧清单。
+    """
+    if isinstance(target, Path):
+        folder = target
+    else:
+        text = str(target)
+        if "/" in text or "\\" in text or text in (".", ".."):
+            folder = Path(text)
+        else:
+            folder = package_dir(text)
+    pack_path = folder / INFO_PACK_NAME
+    legacy_path = folder / INFO_MOD_NAME
+    if not pack_path.is_file() or not legacy_path.is_file():
+        return False
+    try:
+        legacy_path.unlink()
+        return True
+    except OSError:
+        return False
+
+
+def mod_manifest_path(name) -> Path:
+    """返回 Mod 包当前生效的清单路径：pack.json 优先，否则 mod_info.json。"""
+    pkg = package_dir(name)
+    pack_path = pkg / INFO_PACK_NAME
+    if pack_path.is_file():
+        return pack_path
+    return pkg / INFO_MOD_NAME
+
+
 def _copy_import_tree(src: Path, dst: Path) -> list:
     """完整复制导入内容；跳过工作流运行时标记（保留 mod_info/addon_info 等内容）。"""
     errors = []
+    source_has_pack = (src / INFO_PACK_NAME).is_file()
     for item in src.iterdir():
         # 运行时标记 / 隐藏文件不属于包内容，避免把旧任务状态带进新包
         if item.name in IGNORED_NAMES or item.name.startswith("."):
+            continue
+        # 已带 pack.json 的包不再复制旧版 mod_info.json，保证清单唯一
+        if source_has_pack and item.name == INFO_MOD_NAME:
             continue
         target = dst / item.name
         try:
@@ -542,8 +583,8 @@ def _copy_import_tree(src: Path, dst: Path) -> list:
 
 
 def _package_identity(folder: Path) -> str:
-    """读取包内声明的名字（addon_info / mod_info），用于识别重复导入。"""
-    for filename in (INFO_ADDON_NAME, INFO_MOD_NAME):
+    """读取包内声明的名字（addon_info / pack.json / mod_info），用于识别重复导入。"""
+    for filename in (INFO_ADDON_NAME, INFO_PACK_NAME, INFO_MOD_NAME):
         value = str(_read_json(folder / filename).get("name") or "").strip()
         if value:
             return value
@@ -628,6 +669,7 @@ def import_package(src_path) -> dict:
         identity = _package_identity(folder)
         _init_package_dir(target, name, kind)
         errors = _copy_import_tree(folder, target)
+        normalize_pack_manifest(target)
         removed = _remove_import_variants(name, target, identity)
         return {"ok": True, "name": name, "kind": kind, "errors": errors,
                 "replaced": replaced, "removed": removed}
@@ -837,6 +879,14 @@ def _unpack_one_archive(pkg: Path, archive: Path) -> dict:
         installer_dirs = _installer_dirs(base)
         files = 0
 
+        # 新版 pack 皮肤包：完整保留 pack.json / skins / 资源目录到包根
+        if (base / INFO_PACK_NAME).is_file():
+            pack_files = _copy_tree_into(base, pkg)
+            normalize_pack_manifest(pkg)
+            label = "(根目录)" if at_temp else base.name
+            return {"archive": archive.name, "zip": archive.name,
+                    "dir": label, "files": pack_files, "failed": 0, "kind": "pack"}
+
         # 完整包 → 单独 zip
         used = set()
         for d in installer_dirs:
@@ -955,6 +1005,7 @@ def unpack_zips(name) -> dict:
         else:
             errors.append("%s (没有可解压的内容)" % archive.name)
 
+    normalize_pack_manifest(pkg)
     return {
         "ok": True,
         "zip_count": len(archives),
@@ -1023,15 +1074,50 @@ def package_kind(name) -> str:
 
 
 def package_info(name) -> tuple:
+    """返回包类型与统一字段视图；Mod 同时兼容 pack.json 与 mod_info.json。"""
     kind = package_kind(name)
-    info_file = INFO_ADDON_NAME if kind == "addon" else INFO_MOD_NAME
-    return kind, _read_json(package_dir(name) / info_file)
+    pkg = package_dir(name)
+    if kind == "addon":
+        return kind, _read_json(pkg / INFO_ADDON_NAME)
+    normalize_pack_manifest(pkg)
+
+    # pack.json 存在时按统一字段读取：description→desc、author/authors→authors。
+    if (pkg / INFO_PACK_NAME).is_file():
+        try:
+            from functions.extension.mod.mod_info import load_mod_info
+            info = load_mod_info(pkg)
+            if info is not None:
+                data = info.as_dict()
+                version = str(data.get("version") or "").strip()
+                if not version or version == "unknown":
+                    data["version"] = "0.0.1"
+                return kind, data
+        except (OSError, ValueError):
+            pass
+
+    info_file = INFO_MOD_NAME if (pkg / INFO_MOD_NAME).is_file() else INFO_PACK_NAME
+    return kind, _read_json(pkg / info_file)
+
+
+def package_icon_path(name) -> Path | None:
+    """解析包当前可用的 PNG 图标：Mod 兼容 pack preview，回退根目录 icon.png。"""
+    pkg = package_dir(name)
+    if package_kind(name) == "mod":
+        try:
+            from functions.extension.mod.mod_info import load_mod_info
+            info = load_mod_info(pkg)
+            if info is not None and info.icon_path is not None:
+                return info.icon_path
+        except (OSError, ValueError):
+            pass
+    path = pkg / ICON_NAME
+    return path if path.is_file() else None
 
 
 def package_icon_uri(name) -> str:
     try:
-        path = package_dir(name) / ICON_NAME
-        if path.is_file():
+        path = package_icon_path(name)
+        if path is not None and path.is_file():
             return "data:image/png;base64," + base64.b64encode(path.read_bytes()).decode("ascii")
     except OSError:
         pass
@@ -1093,9 +1179,25 @@ def refresh_mod_manifest(name) -> list:
     if package_kind(name) != "mod":
         return []
     pkg = package_dir(name)
+    normalize_pack_manifest(pkg)
+    files = scan_load_files(name)
+
+    # 新版 pack 包只有确实带可载入文件或已有 file_names 时才写回。
+    if (pkg / INFO_PACK_NAME).is_file():
+        info_path = pkg / INFO_PACK_NAME
+        info = _read_json(info_path)
+        if not isinstance(info, dict):
+            info = {}
+        if files or "file_names" in info or "single_file" in info:
+            if info.get("file_names") != files or "single_file" in info:
+                info["file_names"] = files
+                info.pop("single_file", None)
+                _write_json(info_path, info)
+        _refresh_launcher_manifest(pkg, files)
+        return files
+
     info_path = pkg / INFO_MOD_NAME
     info = _read_json(info_path)
-    files = scan_load_files(name)
     if not isinstance(info, dict):
         info = {}
     if info.get("file_names") != files or "single_file" in info:
@@ -1158,7 +1260,7 @@ def publish_missing(name) -> list:
         has_author = False
     if not has_author:
         missing.append("至少一位作者")
-    if not (package_dir(name) / ICON_NAME).is_file():
+    if package_icon_path(name) is None:
         missing.append("图标")
     # 不再限制“必须有可载入文件”：bundle、源压缩包或任何包内文件都允许直接发布。
     return missing
@@ -1175,6 +1277,11 @@ def package_summary(name) -> dict:
     # 唯一限制是打包任务仍在运行时不要发布，避免读到写一半的文件。
     installer = kind == "mod" and _has_installer_content(name)
     publish_ready = job["status"] != "running"
+    has_pack = kind == "mod" and (package_dir(name) / INFO_PACK_NAME).is_file()
+    manifest_name = (
+        INFO_ADDON_NAME if kind == "addon"
+        else (INFO_PACK_NAME if has_pack else INFO_MOD_NAME)
+    )
     return {
         "name": name,
         "path": str(package_dir(name)),
@@ -1183,6 +1290,8 @@ def package_summary(name) -> dict:
         "job": job,
         "can_start": can_start,
         "kind": kind,
+        "has_pack": has_pack,
+        "manifest": manifest_name,
         "info": {
             "name": str(info.get("name") or ""),
             "version": str(info.get("version") or ""),

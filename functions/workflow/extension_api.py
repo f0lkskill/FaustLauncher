@@ -61,6 +61,11 @@ class ExtensionToolsMixin:
                 "ok": True,
                 "name": name,
                 "kind": kind,
+                "manifest": (
+                    "addon_info.json" if kind == "addon"
+                    else ("pack.json" if (core.package_dir(name) / core.INFO_PACK_NAME).is_file()
+                          else "mod_info.json")
+                ),
                 "info": {
                     "name": str(info.get("name") or ""),
                     "desc": str(info.get("desc") or ""),
@@ -131,6 +136,7 @@ class ExtensionToolsMixin:
                                 os.path.isfile(os.path.join(path, "mod_info.json"))
                                 or os.path.isfile(os.path.join(path, "pack.json"))
                             ),
+                            "has_pack": os.path.isfile(os.path.join(path, "pack.json")),
                         })
         except Exception as e:
             print(f"[Extensions] 获取工作区列表失败: {e}")
@@ -176,7 +182,7 @@ class ExtensionToolsMixin:
                 webview.FileDialog.OPEN,
                 directory=self._default_pick_dir(),
                 allow_multiple=True,
-                file_types=("Mod文件 (*.bank;*.carra2;*.rebank;*.json)", "所有文件 (*.*)"))
+                file_types=("Mod文件 (*.zip;*.7z;*.rar;*.bank;*.carra2;*.rebank)", "所有文件 (*.*)"))
             return list(paths) if paths else []
         except Exception as e:
             print(f"[Extensions] 打开文件对话框失败: {e}")

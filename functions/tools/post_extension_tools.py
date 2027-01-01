@@ -227,6 +227,37 @@ INFO_KINDS = {
     },
 }
 
+def _drop_legacy_mod_info(folder):
+    """存在 pack.json 时自动移除旧版 mod_info.json，保证清单唯一。"""
+    folder = (folder or '').strip()
+    if not folder:
+        return
+    pack_path = os.path.join(folder, 'pack.json')
+    legacy_path = os.path.join(folder, 'mod_info.json')
+    if os.path.isfile(pack_path) and os.path.isfile(legacy_path):
+        try:
+            os.remove(legacy_path)
+        except OSError:
+            pass
+
+
+def resolve_extension_icon(kind, folder):
+    """解析扩展图标：Mod 兼容 pack.json 的 preview/icon，回退 icon.png。"""
+    folder = (folder or '').strip()
+    if not folder:
+        return ''
+    if kind == 'mod':
+        try:
+            from functions.extension.mod import load_mod_info
+            info = load_mod_info(folder)
+            if info is not None and info.icon_path is not None:
+                return str(info.icon_path)
+        except Exception:
+            pass
+    icon_path = os.path.join(folder, 'icon.png')
+    return icon_path if os.path.isfile(icon_path) else ''
+
+
 def load_extension_info(kind, folder):
     """加载extension信息。"""
     meta = INFO_KINDS.get(kind)
@@ -239,6 +270,25 @@ def load_extension_info(kind, folder):
         return None, f'请先选择 {label} 文件夹'
     if not os.path.isdir(folder):
         return None, f'{label} 文件夹不存在: {folder}'
+
+    # 新版 Mod 包以 pack.json 为唯一清单，自动删除旧 mod_info.json 后统一读取。
+    if kind == 'mod':
+        _drop_legacy_mod_info(folder)
+        try:
+            from functions.extension.mod import load_mod_info
+            loaded = load_mod_info(folder)
+        except Exception as e:
+            return None, f'读取 pack.json 失败: {e}'
+        if loaded is not None:
+            info = loaded.as_dict()
+            name = str(info.get('name') or '').strip()
+            if not name:
+                return None, f'{info_file} 缺少 name 字段'
+            version = str(info.get('version') or '').strip()
+            if not version or version == 'unknown':
+                info['version'] = '0.0.1'
+            return info, None
+
     path = os.path.join(folder, info_file)
     if not os.path.isfile(path):
         return None, f'未找到 {info_file}: {path}'
@@ -442,9 +492,9 @@ def upload_extension_to_lanzou(kind, folder, log=None, progress=None):
     if err:
         raise RuntimeError(err)
     name = info['name']  # type: ignore
-    icon_path = os.path.join(folder, 'icon.png')
-    if not os.path.isfile(icon_path):
-        raise RuntimeError(f'缺少图标文件: {icon_path} '
+    icon_path = resolve_extension_icon(kind, folder)
+    if not icon_path or not os.path.isfile(icon_path):
+        raise RuntimeError(f'缺少图标文件: {os.path.join(folder, "icon.png")} '
                            f'(Mod 请先包装；插件请先生成模板/放上 icon.png)')
 
     cfg = get_lanzou_config()
