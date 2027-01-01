@@ -87,6 +87,8 @@ def write_manifest(
     mod_root: str | os.PathLike[str],
     entries: dict[str, dict[str, Any]],
     loader: dict[str, Any] | None = None,
+    *,
+    replace_loader: bool = False,
 ) -> None:
     """写入统一投放清单。
 
@@ -120,6 +122,8 @@ def write_manifest(
             normalized = normalize_skin_targets(kept_targets)
             if normalized:
                 new_loader[SKIN_TARGETS_KEY] = normalized
+    elif replace_loader:
+        new_loader = dict(loader)
     else:
         new_loader = dict(existing_loader)
         new_loader.update(loader)
@@ -174,7 +178,30 @@ def update_loader(
     return loader
 
 
-def invalidate_loader(mod_root: str | os.PathLike[str]) -> None:
-    """清除已应用状态（保留 ``skin_targets`` 目标索引）。"""
+def invalidate_loader(
+    mod_root: str | os.PathLike[str],
+    *,
+    skin_targets: Any = _UNSET,
+) -> None:
+    """Clear applied state while preserving traditional entries.
+
+    ``skin_targets`` defaults to keeping the existing target index; pass a list
+    to replace it (for example after restoring some pack targets) or an empty
+    list to clear it.
+    """
     data = read_manifest(mod_root)
-    write_manifest(mod_root, _entries(data), loader=None)
+    entries = _entries(data)
+    if skin_targets is _UNSET:
+        write_manifest(mod_root, entries, loader=None)
+        return
+    existing = data.get(LOADER_KEY)
+    existing = dict(existing) if isinstance(existing, dict) else {}
+    normalized = normalize_skin_targets(skin_targets)
+    existing.pop(FILES_KEY, None)
+    existing.pop(SKIN_SIGNATURE_KEY, None)
+    existing.pop(APPLIED_AT_KEY, None)
+    if normalized:
+        existing[SKIN_TARGETS_KEY] = normalized
+    else:
+        existing.pop(SKIN_TARGETS_KEY, None)
+    write_manifest(mod_root, entries, loader=existing, replace_loader=True)

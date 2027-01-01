@@ -34,6 +34,11 @@ def default_workspace_root() -> Path:
 def resolve_locallow_dir() -> Path:
     """Resolve current user's AppData/LocalLow directory cleanly across Windows environments."""
     if os.name == "nt":
+        # Respect APPDATA overrides (tests/sandboxes and the rest of the loader
+        # use APPDATA/../LocalLow as the cache root).
+        appdata = os.environ.get("APPDATA")
+        if appdata:
+            return Path(appdata).parent / "LocalLow"
         try:
             class GUID(ctypes.Structure):
                 _fields_ = [

@@ -472,6 +472,23 @@ def scan(mod_name: str = None):
                 "targets": targets,
                 "exists": any(_exists(kind, t) for t in targets),
             })
+    # Pack-route skin targets recorded in launcher_manifest.json::__loader__.
+    try:
+        from functions.extension.mod_loader.uninstall import collect_pack_scan_items
+        game_path = get_settings_manager().get_setting("game_path") or ""
+        for item in collect_pack_scan_items(
+            mod_name=mod_name,
+            mod_root=mods_dir(),
+            game_path=game_path,
+            launcher_mods_dir=launcher_mods_dir(),
+        ):
+            key = (item["kind"], item["target"])
+            if key in seen_targets:
+                continue
+            seen_targets.add(key)
+            items.append(item)
+    except Exception:
+        pass
     return items
 
 
@@ -738,6 +755,7 @@ def _run_uninstall(items, *, dry_run: bool = False, log=None):
                     "kind": item["kind"],
                     "action": action,
                     "path": target,
+                    "skin_target": item.get("skin_target"),
                 })
                 if log:
                     log(f"[ModForceUninstall] 已还原 {target}  <-  {name}")
@@ -776,6 +794,13 @@ def force_uninstall_all(*, dry_run: bool = False, log=None):
     result["orphans_cleaned"] = 0
     if not dry_run:
         try:
+            from functions.extension.mod_loader.uninstall import prune_skin_targets
+            restored = {r.get("skin_target") for r in result.get("removed") or [] if r.get("skin_target")}
+            prune_skin_targets(mods_dir(), restored)
+        except Exception as exc:
+            if log:
+                log(f"[ModForceUninstall] 失效加载状态失败: {exc}")
+        try:
             result["orphans_cleaned"] += cleanup_orphan_carra2_backups(
                 active_carra2_hashes(), log=log)
         except Exception as exc:
@@ -812,9 +837,10 @@ def force_uninstall_mod(mod_name: str, *, dry_run: bool = False, log=None):
     name = str(mod_name or "").strip()
     items = scan_mod(name)
     if items and name:
+        pack_items = [i for i in items if i.get("origin") == "pack"]
         # 只登记在源目录、从未投放且清单里也没有来源记录的 Mod，说明它从未
         # 实际改写游戏资源，删除它时完全不碰游戏资源（残留由孤儿清理处理）。
-        if not _mod_has_deployment_evidence(name):
+        if not _mod_has_deployment_evidence(name) and not pack_items:
             if log:
                 log(f"[ModForceUninstall] {name} 未部署，跳过游戏资源处理")
             items = []
@@ -843,6 +869,14 @@ def force_uninstall_mod(mod_name: str, *, dry_run: bool = False, log=None):
     result = _run_uninstall(items, dry_run=dry_run, log=log)
     result["mod_name"] = name
     result["package_cleaned"] = False
+    if not dry_run:
+        try:
+            from functions.extension.mod_loader.uninstall import prune_skin_targets
+            restored = {r.get("skin_target") for r in result.get("removed") or [] if r.get("skin_target")}
+            prune_skin_targets(mods_dir(), restored)
+        except Exception as exc:
+            if log:
+                log(f"[ModForceUninstall] 失效加载状态失败: {exc}")
     if not dry_run and name:
         if result["ok"]:
             # 第二步：资源已全部还原，再清理投放目录里的包副本并校验无残留。
