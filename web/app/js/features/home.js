@@ -274,19 +274,19 @@ function setRecommendWatermark(rec) {
   if (!url) { clearRecommendWatermark(); return Promise.resolve(); }
   // 令牌: 快速刷新推荐时丢弃过期的图标解析结果
   const token = ++_recWatermarkSeq;
-  wm.classList.remove('show');
-  img.removeAttribute('src');
-  return resolveIconUri(url, it.name || '').then(uri => {
+  const apply = (src) => {
     if (token !== _recWatermarkSeq) return;
-    img.src = uri || PROJECT_ICON;
-    void img.offsetWidth;   // 重排, 让动画每次都能从缩放状态重播
+    // 同一张图只更新地址, 不重播淡入, 避免点击换推荐时水印闪烁
+    const changed = img.getAttribute('src') !== src;
+    if (changed) img.src = src;
+    if (wm.classList.contains('show') && !changed) return;
+    wm.classList.remove('show');
+    void wm.offsetWidth;    // 重排, 让动画每次都能从缩放状态重播
     wm.classList.add('show');
-  }).catch(() => {
-    if (token !== _recWatermarkSeq) return;
-    img.src = PROJECT_ICON;
-    void img.offsetWidth;
-    wm.classList.add('show');
-  });
+  };
+  return resolveIconUri(url, it.name || '')
+    .then(uri => apply(uri || PROJECT_ICON))
+    .catch(() => apply(PROJECT_ICON));
 }
 
 let _recRenderSeq = 0;
@@ -302,6 +302,23 @@ function setRecFailure(message) {
   const foot = $('#rec-foot');
   if (foot) foot.innerHTML = '';
   setHomeCardState('rec-card', 'failed');
+}
+
+function _recKey(rec) {
+  return rec && rec.item ? rec.kind + ':' + rec.item.name : '';
+}
+
+function pickRecommend() {
+  if (!recPool.length) return null;
+  let idx = Math.floor(Math.random() * recPool.length);
+  if (recPool.length > 1) {
+    const current = _recKey(typeof _currentRec !== 'undefined' ? _currentRec : null);
+    let tries = 0;
+    while (tries++ < recPool.length && _recKey(recPool[idx]) === current) {
+      idx = (idx + 1) % recPool.length;
+    }
+  }
+  return recPool[idx];
 }
 
 async function loadRecommend() {
@@ -337,7 +354,7 @@ async function loadRecommend() {
   if (seq !== _recRenderSeq) return;
   if (recPool.length) {
     try {
-      renderRecommend(recPool[Math.floor(Math.random() * recPool.length)]);
+      renderRecommend(pickRecommend(), { loading: true });
     } catch (e) {
       setRecFailure(icoText('caution', '渲染失败: ' + esc(String(e && e.message || e))));
     }
@@ -347,21 +364,29 @@ async function loadRecommend() {
 }
 
 function refreshRecommend() {
-  if (recPool.length) {
-    renderRecommend(recPool[Math.floor(Math.random() * recPool.length)]);
-  } else {
+  if (!recPool.length) {
     loadRecommend();
+    return;
   }
+  const next = pickRecommend();
+  if (!next) return;
+  // 候选只有当前这一条时不重画, 点击不应触发整卡刷新或图标闪烁
+  if (recPool.length === 1 && _recKey(next) === _recKey(_currentRec)) return;
+  renderRecommend(next);
 }
 
-function renderRecommend(rec) {
+function renderRecommend(rec, opts) {
+  const fullLoading = !!(opts && opts.loading);
   const seq = ++_recRenderSeq;
+  const frame = $('#rec-card');
   const body = $('#rec-body');
   const foot = $('#rec-foot');
-  clearRecommendWatermark();
-  if (body) body.onclick = null;
-  if (foot) foot.innerHTML = '';
-  setHomeCardState('rec-card', 'loading');
+  if (fullLoading) {
+    clearRecommendWatermark();
+    if (body) body.onclick = null;
+    if (foot) foot.innerHTML = '';
+    setHomeCardState('rec-card', 'loading');
+  }
   if (!rec || !rec.item) {
     if (seq !== _recRenderSeq) return Promise.resolve();
     if (body) body.innerHTML = '<span class="changelog-empty">' + esc((rec && rec.error) || '暂无推荐') + '</span>';
@@ -392,9 +417,14 @@ function renderRecommend(rec) {
   const iconDone = Promise.all(hydrateIcons(body)).catch(() => {});
   const watermarkDone = setRecommendWatermark(rec);
   foot.innerHTML = it.url
-    ? '<button class="btn btn-primary btn-mini" id="rec-dl" disabled><svg class="ico" data-icon="download-two.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 下载</button>'
+    ? '<button class="btn btn-primary btn-mini" id="rec-dl"' + (fullLoading ? ' disabled' : '') + '><svg class="ico" data-icon="download-two.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 下载</button>'
     : '';
   _currentRec = rec;
+  body.onclick = (e) => {
+    if (e.target.closest('#rec-dl') || e.target.closest('a')) return;
+    if (frame.dataset.state !== 'ready') return;
+    refreshRecommend();
+  };
   const dl = $('#rec-dl');
   if (dl) {
     dl.onclick = (e) => {
@@ -416,10 +446,6 @@ function renderRecommend(rec) {
   return Promise.all([iconDone, watermarkDone]).then(() => {
     if (seq !== _recRenderSeq) return;
     if (dl) dl.disabled = false;
-    body.onclick = (e) => {
-      if (e.target.closest('#rec-dl') || e.target.closest('a')) return;
-      refreshRecommend();
-    };
-    setHomeCardState('rec-card', 'ready');
+    if (fullLoading) setHomeCardState('rec-card', 'ready');
   });
 }

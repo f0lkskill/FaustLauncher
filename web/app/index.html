@@ -368,7 +368,7 @@
 <script src="js/features/resources.js?v=188"></script>
 <script src="js/features/downloads.js?v=188"></script>
 <script src="js/features/tools.js?v=172"></script>
-<script src="js/features/home.js?v=176"></script>
+<script src="js/features/home.js?v=177"></script>
 <script src="js/features/settings.js?v=186"></script>
 <script src="js/features/about.js?v=171"></script>
 <!-- 玻璃窗 (皮肤系统) -->
@@ -382,7 +382,7 @@
 <script src="js/app.js?v=184"></script>
 <script>
 /* 独立兜底: 完全不依赖 app.js。初始化正常时由业务代码显式结束 loading；
-   只有极端卡死到 30 秒仍处于 loading 才按初始化失败展示占位文本并保持不可点击。 */
+   只有超过初始化等待上限仍处于 loading 才按初始化失败展示占位文本并保持不可点击。 */
 (function () {
   function fail(id, text) {
     var f = document.getElementById(id);
