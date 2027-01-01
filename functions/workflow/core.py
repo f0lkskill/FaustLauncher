@@ -527,8 +527,91 @@ def _detect_package_kind(folder: Path) -> str:
     return "mod"
 
 
+def _ensure_pack_minimum_fields(folder: Path) -> None:
+    """为已存在的 pack.json 补齐最小可用字段，不覆盖已有有效内容。"""
+    pack_path = folder / INFO_PACK_NAME
+    if not pack_path.is_file():
+        return
+    data = _read_json(pack_path)
+    if not isinstance(data, dict):
+        data = {}
+    changed = False
+
+    # 基础标识与展示字段：缺失时给出安全默认值。
+    if data.get("schema_version") in (None, ""):
+        data["schema_version"] = 2
+        changed = True
+    if not str(data.get("pack_id") or "").strip():
+        data["pack_id"] = folder.name
+        changed = True
+    if not str(data.get("name") or "").strip():
+        data["name"] = folder.name
+        changed = True
+    if not str(data.get("version") or "").strip():
+        data["version"] = "0.0.1"
+        changed = True
+
+    # 兼容 desc → description，确保 pack 使用自己的描述字段。
+    if not str(data.get("description") or "").strip():
+        legacy_desc = str(data.get("desc") or "").strip()
+        if legacy_desc:
+            data["description"] = legacy_desc
+            changed = True
+        elif "description" not in data:
+            data["description"] = ""
+            changed = True
+    if "desc" in data:
+        data.pop("desc", None)
+        changed = True
+
+    # 作者字段：优先与 authors 字典保持一致，其次补空字符串占位。
+    authors = data.get("authors")
+    author_from_authors = ""
+    if isinstance(authors, dict):
+        names = [str(key).strip() for key in authors if str(key).strip()]
+        author_from_authors = "、".join(names)
+    elif isinstance(authors, str):
+        author_from_authors = authors.strip()
+    author = str(data.get("author") or "").strip()
+    if author_from_authors and author != author_from_authors:
+        data["author"] = author_from_authors
+        changed = True
+    elif "author" not in data:
+        data["author"] = ""
+        changed = True
+
+    # settings 必须存在且包含 enable 开关。
+    settings = data.get("settings")
+    if not isinstance(settings, dict):
+        settings = {}
+        data["settings"] = settings
+        changed = True
+    if "enable" not in settings:
+        settings["enable"] = True
+        changed = True
+
+    # 缺少 skins 时按目录中的标准皮肤清单自动补齐声明列表。
+    skins = data.get("skins")
+    if not isinstance(skins, list) or not skins:
+        skins_dir = folder / "skins"
+        if skins_dir.is_dir():
+            skin_ids = []
+            try:
+                for child in sorted(skins_dir.iterdir(), key=lambda item: item.name.casefold()):
+                    if child.is_dir() and (child / "manifest.json").is_file():
+                        skin_ids.append(child.name)
+            except OSError:
+                skin_ids = []
+            if skin_ids:
+                data["skins"] = skin_ids
+                changed = True
+
+    if changed:
+        _write_json(pack_path, data)
+
+
 def normalize_pack_manifest(target) -> bool:
-    """存在 pack.json 时自动删除同目录 mod_info.json，避免两套清单并存。
+    """存在 pack.json 时自动删除同目录 mod_info.json，并补齐最小字段。
 
     ``target`` 可以是包名，也可以是包目录路径。返回是否实际删除了旧清单。
     """
@@ -541,14 +624,18 @@ def normalize_pack_manifest(target) -> bool:
         else:
             folder = package_dir(text)
     pack_path = folder / INFO_PACK_NAME
+    if not pack_path.is_file():
+        return False
     legacy_path = folder / INFO_MOD_NAME
-    if not pack_path.is_file() or not legacy_path.is_file():
-        return False
-    try:
-        legacy_path.unlink()
-        return True
-    except OSError:
-        return False
+    removed = False
+    if legacy_path.is_file():
+        try:
+            legacy_path.unlink()
+            removed = True
+        except OSError:
+            removed = False
+    _ensure_pack_minimum_fields(folder)
+    return removed
 
 
 def mod_manifest_path(name) -> Path:
@@ -867,57 +954,46 @@ def _zip_installer_dir(src_dir: Path, zip_path: Path, top_name: str) -> int:
 
 
 def _unpack_one_archive(pkg: Path, archive: Path) -> dict:
-    """按“打包流需求”提取：
-    - 含 Installer.bat 的完整包目录 → 单独压成 <目录名>.zip（保留顶层目录，打包流只认 zip）；
-    - `.bank/.rebank/.carra2` 音效 → 复制到包根（完整包 zip 内的除外）；
-    - json/txt 等其它无用文件一律忽略。"""
+    """把压缩包自动解压到包根，供后续查看、识别或打包使用。"""
     temp = Path(tempfile.mkdtemp(prefix="wf_unpack_"))
     try:
         _extract_archive(archive, temp)
         base = _content_root(temp)
         at_temp = os.path.normcase(str(base)) == os.path.normcase(str(temp))
         installer_dirs = _installer_dirs(base)
-        files = 0
 
-        # 新版 pack 皮肤包：完整保留 pack.json / skins / 资源目录到包根
+        # 单个完整安装包目录：把 Installer.bat / Uninstaller.bat / Assets
+        # 等内容直接展开到包根，打包时再重新压成 zip 转 carra2。
+        source = base
+        kind = "archive"
         if (base / INFO_PACK_NAME).is_file():
-            pack_files = _copy_tree_into(base, pkg)
-            normalize_pack_manifest(pkg)
-            label = "(根目录)" if at_temp else base.name
-            return {"archive": archive.name, "zip": archive.name,
-                    "dir": label, "files": pack_files, "failed": 0, "kind": "pack"}
+            kind = "pack"
+        elif len(installer_dirs) == 1:
+            source = installer_dirs[0]
+            kind = "installer"
 
-        # 完整包 → 单独 zip
-        used = set()
-        for d in installer_dirs:
-            if d == base:
-                top = "mod" if at_temp else (base.name or "mod")
-            else:
-                top = d.name or "mod"
-            fname = top + ".zip"
-            if fname in used:
-                fname = "%s_%d.zip" % (top, len(used) + 1)
-            used.add(fname)
-            files += _zip_installer_dir(d, pkg / fname, top)
+        files = _copy_tree_into(source, pkg)
 
-        # 音效文件 → 包根（排除已进入完整包 zip 的）
-        for root, _dirs, fs in os.walk(base):
-            for f in fs:
-                if os.path.splitext(f)[1].lower() not in AUDIO_EXTS:
-                    continue
-                full = Path(root) / f
-                if _is_under(full, installer_dirs):
-                    continue
-                try:
-                    pkg.mkdir(parents=True, exist_ok=True)
-                    shutil.copy2(full, pkg / f)
-                    files += 1
-                except OSError:
-                    pass
+        # 混合归档里安装包目录之外的有效音效文件也放到包根。
+        if source != base:
+            for root, _dirs, fs in os.walk(base):
+                for name in fs:
+                    if os.path.splitext(name)[1].lower() not in AUDIO_EXTS:
+                        continue
+                    full = Path(root) / name
+                    if _is_under(full, installer_dirs):
+                        continue
+                    try:
+                        pkg.mkdir(parents=True, exist_ok=True)
+                        shutil.copy2(full, pkg / name)
+                        files += 1
+                    except OSError:
+                        pass
 
+        normalize_pack_manifest(pkg)
         label = "(根目录)" if at_temp else base.name
         return {"archive": archive.name, "zip": archive.name,
-                "dir": label, "files": files, "failed": 0}
+                "dir": label, "files": files, "failed": 0, "kind": kind}
     finally:
         shutil.rmtree(temp, ignore_errors=True)
 
@@ -1272,10 +1348,10 @@ def package_summary(name) -> dict:
     job = read_job(name)
     kind, info = package_info(name)
     missing = publish_missing(name)
-    can_start = job["status"] != "running" and counts["total"] > 0
+    installer = kind == "mod" and _has_installer_content(name)
+    can_start = job["status"] != "running" and (counts["total"] > 0 or installer)
     # 发布不再要求打包成功：失败的包也可以按当前包内文件直接发布。
     # 唯一限制是打包任务仍在运行时不要发布，避免读到写一半的文件。
-    installer = kind == "mod" and _has_installer_content(name)
     publish_ready = job["status"] != "running"
     has_pack = kind == "mod" and (package_dir(name) / INFO_PACK_NAME).is_file()
     manifest_name = (
@@ -1345,7 +1421,8 @@ def start_package(name) -> dict:
 
     files = package_files(name)
     counts = _file_counts(files)
-    if not counts["total"]:
+    installer = _has_installer_content(name)
+    if not counts["total"] and not installer:
         return {"ok": False, "error": "包内还没有文件"}
 
     if counts[".bank"]:

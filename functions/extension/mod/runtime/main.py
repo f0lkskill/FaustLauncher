@@ -2,6 +2,7 @@ import atexit
 import gc
 import json
 import glob
+import shutil
 import signal
 import subprocess
 import sys
@@ -623,6 +624,84 @@ def _launch_and_wait():
     os._exit(0)
 
 
+def _prepare_extracted_installer_archives(work_dir: str) -> list:
+    """把根目录已解压的 Assets + 两个 BAT 重新压成 zip 供 carra2 转换。"""
+    try:
+        entries = {}
+        for item in os.scandir(work_dir):
+            entries[item.name.lower()] = item.name
+    except OSError:
+        return []
+
+    installer = entries.get("installer.bat")
+    uninstaller = entries.get("uninstaller.bat")
+    assets = entries.get("assets")
+    if not installer or not uninstaller or not assets:
+        return []
+    assets_path = os.path.join(work_dir, assets)
+    if not os.path.isdir(assets_path):
+        return []
+
+    base_name = os.path.basename(os.path.normpath(work_dir)) or "mod"
+    zip_path = os.path.join(work_dir, base_name + ".zip")
+    seq = 2
+    while os.path.exists(zip_path):
+        zip_path = os.path.join(work_dir, "%s_%d.zip" % (base_name, seq))
+        seq += 1
+
+    # 按 lunartime 结构写入带顶层目录的 zip：<包名>/Assets/... + 两个 BAT。
+    try:
+        from zipfile import ZipFile, ZIP_DEFLATED
+        with ZipFile(zip_path, "w", ZIP_DEFLATED) as zf:
+            for name in (installer, uninstaller, assets):
+                full = os.path.join(work_dir, name)
+                if os.path.isfile(full):
+                    zf.write(full, "%s/%s" % (base_name, name))
+                    continue
+                for root, _dirs, files in os.walk(full):
+                    for filename in files:
+                        file_path = os.path.join(root, filename)
+                        rel = os.path.relpath(file_path, work_dir).replace("\\", "/")
+                        zf.write(file_path, "%s/%s" % (base_name, rel))
+    except Exception:
+        try:
+            if os.path.isfile(zip_path):
+                os.remove(zip_path)
+        except OSError:
+            pass
+        logging.exception("重新打包已解压的安装包内容失败")
+        return []
+
+    logging.info("检测到已解压的安装包内容（%s / %s / %s），已重新打包为 %s",
+                 installer, uninstaller, assets, os.path.basename(zip_path))
+    return [{
+        "zip": zip_path,
+        "carra2": zip_path.replace(".zip", ".carra2"),
+        "sources": [installer, uninstaller, assets],
+    }]
+
+
+def _finalize_extracted_installer_archives(work_dir: str, prepared: list) -> None:
+    """carra2 生成成功后清理源 Assets / BAT，保持包目录为成品状态。"""
+    for item in prepared:
+        carra2 = item.get("carra2") or ""
+        if not carra2 or not os.path.isfile(carra2):
+            logging.warning("未生成 %s，保留源 Assets / BAT 供排查",
+                            os.path.basename(carra2 or "carra2"))
+            continue
+        for name in item.get("sources") or []:
+            path = os.path.join(work_dir, name)
+            try:
+                if os.path.isdir(path):
+                    shutil.rmtree(path)
+                elif os.path.isfile(path):
+                    os.remove(path)
+            except OSError as exc:
+                logging.warning("清理安装包源文件 %s 失败: %s", name, exc)
+        logging.info("安装包内容已转换为 %s，并清理源 Assets / BAT",
+                     os.path.basename(carra2))
+
+
 def run_package_only(work_dir: str, thread_count: int) -> None:
     """只打包: zip -> carra2, bank -> rebank。
 
@@ -633,6 +712,10 @@ def run_package_only(work_dir: str, thread_count: int) -> None:
     logging.info("开始只打包流程: %s", work_dir)
     progress.stage(1, "准备打包")
 
+    # 已解压的完整安装包内容（Assets + Installer.bat + Uninstaller.bat）
+    # 先重新压成 zip，再走统一的 lunartime zip -> carra2 转换。
+    prepared_installers = _prepare_extracted_installer_archives(work_dir)
+
     zip_count = len(glob.glob(os.path.join(work_dir, "*.zip")))
     if zip_count:
         logging.info("发现 %d 个 lunartime .zip, 开始压缩为 carra2", zip_count)
@@ -642,9 +725,16 @@ def run_package_only(work_dir: str, thread_count: int) -> None:
         # 这里按"还有没有 zip 剩下"判定失败, 避免工作流把失败显示成完成。
         leftovers = sorted(glob.glob(os.path.join(work_dir, "*.zip")))
         if leftovers:
+            for item in prepared_installers:
+                try:
+                    if os.path.isfile(item["zip"]):
+                        os.remove(item["zip"])
+                except OSError:
+                    pass
             raise RuntimeError("有 %d 个 zip 压缩失败: %s"
                                % (len(leftovers),
                                   ", ".join(os.path.basename(p) for p in leftovers)))
+        _finalize_extracted_installer_archives(work_dir, prepared_installers)
     else:
         logging.info("未发现 .zip, 跳过 carra2 压缩")
 
