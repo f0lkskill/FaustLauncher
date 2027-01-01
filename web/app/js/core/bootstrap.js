@@ -107,7 +107,7 @@ setTimeout(function () {
     var body = document.getElementById(cards[id][0]);
     if (body) body.innerHTML = '<span class="changelog-empty">' + cards[id][1] + '</span>';
   });
-}, 30000);
+}, 65000);
 
 let api = (window.pywebview && window.pywebview.api) ? window.pywebview.api : null;
 

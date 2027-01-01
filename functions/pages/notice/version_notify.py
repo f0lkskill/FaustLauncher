@@ -27,7 +27,7 @@ _DEDUPE_SECONDS = 8.0
 _DOWNLOAD_LOCK = Lock()
 _DOWNLOAD_STATE = {"running": False}
 
-_MEM = {"info": None, "payload": None, "t": 0.0}
+_MEM = {"info": None, "payload": None, "text": None, "t": 0.0}
 
 #: 保护 ``version_info`` 的读取：并发调用（首页更新内容、启动更新检查、版本弹窗）
 #: 只让一个线程走网络，其余等待并复用刚拿到的最新内容。
@@ -48,12 +48,40 @@ def load_version_info_text(cache_only=False, allow_refresh=False):
     from functions.webFunc.Webnote import Note
 
     with _VERSION_NOTE_LOCK:
+        if cache_only:
+            cached = _MEM.get("text")
+            if isinstance(cached, str) and cached.strip():
+                return cached, True
         note = Note("version_info", get_webnote("version_info")[0])
         if cache_only:
             note.read_memory_note_info()
         else:
             note.fetch_note_info(allow_refresh=bool(allow_refresh))
-        return str(note.note_content or ""), bool(getattr(note, "used_cache", False))
+        text = str(note.note_content or "")
+        if text.strip() and not cache_only:
+            # 首次初始化或显式刷新后记住原文，后续首页只读这份内存数据。
+            _MEM["text"] = text
+            _MEM["t"] = time.time()
+        return text, bool(getattr(note, "used_cache", False))
+
+
+def ensure_version_info_text():
+    """主页冷配置初始化：首次读取云端 version_info，成功后只读进程内原文。
+
+    初始化成功后再调用不会重新访问网络，前端拿到内容后自行持有；只有首次
+    数据尚未就绪时才等待加载，失败返回空串交给前端展示初始化失败占位。
+
+    Returns:
+        tuple[str, bool]: ``(笔记原文, 是否来自本地缓存)``。
+    """
+    cached = _MEM.get("text")
+    if isinstance(cached, str) and cached.strip():
+        return cached, True
+    text, used_cache = load_version_info_text(cache_only=False, allow_refresh=False)
+    if text.strip():
+        _MEM["text"] = text
+        _MEM["t"] = time.time()
+    return text, used_cache
 
 def remember_version_info(info):
     """把最近一次版本信息放进进程内缓存。"""
@@ -84,6 +112,7 @@ def forget_version_cache(clear_info=True):
     _MEM["payload"] = None
     if clear_info:
         _MEM["info"] = None
+        _MEM["text"] = None
 
 def _invalidate_download_url(url):
     """下载失败时同时清理蓝奏直链缓存、版本笔记缓存和版本弹窗缓存。"""

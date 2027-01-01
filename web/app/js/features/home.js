@@ -223,14 +223,15 @@ async function loadHomeExtras() {
     return;
   }
   try {
-    const md = await withTimeout(api.get_changelog(), 20000, null);
+    const md = await withTimeout(api.get_changelog(), 60000, null);
     if (seq !== _homeChangelogSeq) return;
-    if (md == null) {
-      if (body) body.innerHTML = '<span class="changelog-empty">' + icoText('caution', '更新内容加载超时') + '</span>';
+    const text = typeof md === 'string' ? md.trim() : '';
+    if (!text) {
+      if (body) body.innerHTML = '<span class="changelog-empty">' + icoText('caution', md == null ? '更新内容加载超时' : '更新内容加载失败') + '</span>';
       setHomeCardState('stat-version-card', 'failed');
       return;
     }
-    if (body) body.innerHTML = mdToHtml(md);
+    if (body) body.innerHTML = mdToHtml(text);
     setHomeCardState('stat-version-card', 'ready');
   } catch (e) {
     if (seq !== _homeChangelogSeq) return;

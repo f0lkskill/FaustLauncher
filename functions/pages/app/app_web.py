@@ -5205,11 +5205,11 @@ if %errorlevel% equ 0 (
         return True
 
     def get_changelog(self):
-        """获取changelog：只读进程内版本信息，无数据时回退本地 CHANGELOG。"""
+        """获取changelog：首次初始化 version_info，之后只读内存，无数据时回退本地 CHANGELOG。"""
         try:
-            from functions.pages.notice.version_notify import load_version_info_text
+            from functions.pages.notice.version_notify import ensure_version_info_text
             from json import loads
-            text, _used_cache = load_version_info_text(cache_only=True)
+            text, _used_cache = ensure_version_info_text()
             if text.strip():
                 info = loads(text)
                 versions = info.get('versions', {})
