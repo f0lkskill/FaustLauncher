@@ -331,8 +331,7 @@ def load_manifest(
         compat = raw.get("compat") if isinstance(raw.get("compat"), dict) else {}
         visual = raw.get("visual") if isinstance(raw.get("visual"), dict) else {}
         combo = raw.get("combo") if isinstance(raw.get("combo"), dict) else {}
-        # locale/Lang resources are intentionally not read or planned.
-        locale: dict[str, Any] = {}
+        locale = raw.get("locale") if isinstance(raw.get("locale"), dict) else {}
         voice_cfg = raw.get("voice") if isinstance(raw.get("voice"), dict) else {}
         fx_cfg = raw.get("fx") if isinstance(raw.get("fx"), dict) else {}
         priv = raw.get("private_server") if isinstance(raw.get("private_server"), dict) else {}
@@ -364,7 +363,12 @@ def load_manifest(
         fx_rel = str(fx_cfg.get("dir") or "").strip()
         fx_dir = (mod_dir / fx_rel) if (fx_rel and (mod_dir / fx_rel).is_dir()) else _resolve_first_existing_dir(mod_dir, ("assets/fx", "fx_sprites"))
 
-        locale_exclusive_dir = None
+        excl_rel = str(locale.get("exclusive_dir") or "").strip()
+        locale_exclusive_dir = (
+            (mod_dir / excl_rel)
+            if (excl_rel and (mod_dir / excl_rel).is_dir())
+            else _resolve_first_existing_dir(mod_dir, ("locale/exclusive", "locale_patches", "custom_limbus_locale/EN"))
+        )
         locale_shared_optional_dir = None
         v_rel = str(voice_cfg.get("dir") or "").strip()
         voice_dir = (
@@ -408,8 +412,8 @@ def load_manifest(
         ]
         extra_fx_specs = list(fx_shared_bundle_patches)
 
-        skill_names: dict[str, Any] = {}
-        skill_flavors: dict[str, Any] = {}
+        skill_names = dict(locale.get("skill_names") or {})
+        skill_flavors = dict(locale.get("skill_flavors") or {})
         unit_keywords: dict[str, str] = {}
 
         compat_targets = [str(x) for x in (compat.get("targets") or (pack_meta or {}).get("compat_targets") or [])]
@@ -449,7 +453,7 @@ def load_manifest(
         sd_frames_dir = _resolve_first_existing_dir(mod_dir, ("sd_frames", "assets/sd_frames"))
         spine_dir = _resolve_first_existing_dir(mod_dir, ("spine", "assets/spine"))
         fx_dir = _resolve_first_existing_dir(mod_dir, ("fx_sprites", "assets/fx"))
-        locale_exclusive_dir = None
+        locale_exclusive_dir = _resolve_first_existing_dir(mod_dir, ("locale/exclusive", "locale_patches", "custom_limbus_locale/EN"))
         locale_shared_optional_dir = None
         voice_dir = _resolve_first_existing_dir(mod_dir, ("voice", "custom_sounds/Voice", "optional_voice/custom_sounds/Voice"))
 
@@ -491,8 +495,8 @@ def load_manifest(
         extra_fx_specs = [_normalize_shared_fx_patch(x) for x in _normalize_dict_list(raw_extra_fx)]
         fx_shared_bundle_patches = list(extra_fx_specs)
 
-        skill_names: dict[str, Any] = {}
-        skill_flavors: dict[str, Any] = {}
+        skill_names = dict(raw.get("skill_names") or {})
+        skill_flavors = dict(raw.get("skill_flavors") or {})
         unit_keywords: dict[str, str] = {}
         compat_targets = [str(c) for c in (raw.get("compat_targets") or [])]
         capabilities = raw.get("capabilities") if isinstance(raw.get("capabilities"), (list, dict)) else []

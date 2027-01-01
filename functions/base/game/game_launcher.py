@@ -364,6 +364,13 @@ class GameLauncher:
         slot = index.setdefault(changes_file, {})
         if rel in slot:
             return False
+        # Multiple text layers (changes*.json / pack_lang) may touch the same
+        # game file; every slot must reference the original snapshot, not a
+        # later layer's intermediate state.
+        for other in index.values():
+            if isinstance(other, dict) and rel in other:
+                slot[rel] = other[rel]
+                return True
         name = hashlib.md5(rel.encode('utf-8')).hexdigest()[:16] + '.json'
         try:
             os.makedirs(backup_dir, exist_ok=True)
@@ -569,13 +576,20 @@ class GameLauncher:
             # 最后覆盖它们。用户目录内主层也排最后，保证优先级最高。
             is_user_lang = dir_path == 'lang'
             changes_files = self._list_changes_files(dir_path, primary_last=is_user_lang)
-            if not changes_files:
-                continue
-
             src_label = '插件' if dir_path.startswith('addons') else ('Mod' if dir_path.startswith('mods') else '汉化')
             src_name = os.path.basename(dir_path)
             kind = ('addons' if dir_path.startswith('addons')
                     else ('mods' if dir_path.startswith('mods') else 'lang'))
+            has_pack_lang = False
+            if kind == 'mods':
+                try:
+                    from functions.extension.mod_loader import pack_lang
+                    has_pack_lang = pack_lang.has_pack_lang_patches(dir_path)
+                except Exception as exc:
+                    print(f"  警告: 检查 {src_name} 的 pack 语言补丁失败: {exc}")
+            if not changes_files and not has_pack_lang:
+                continue
+
             backup_dir = None if kind == 'lang' else self._changes_backup_dir(kind, src_name)
             index = self._load_backup_index(backup_dir) # type: ignore
             index_dirty = False
@@ -592,6 +606,33 @@ class GameLauncher:
                             print(f"[TextPatch] {dir_path} 的图层 {changes_file} 已禁用 -> 还原 {n} 个文本文件")
 
             self._progress(f"正在应用 {src_label} {src_name} 的文本补丁...", "🚀")
+
+            # pack 皮肤 manifest 的 locale/exclusive 文本补丁与 changes*.json
+            # 共用同一套快照/还原/禁用清理流程；先应用 pack 默认文本，再由
+            # changes 图层覆盖。
+            if has_pack_lang:
+                target_folder = cur_folder or self._current_lang_folder(lang_data_dir)
+                if target_folder:
+                    from functions.extension.mod_loader import pack_lang
+                    def _snapshot_pack_lang(game_file, _bd=backup_dir, _idx=index):
+                        nonlocal index_dirty
+                        if self._snapshot_before_patch(
+                            _bd, _idx, pack_lang.PATCH_SOURCE_KEY, lang_data_dir, game_file
+                        ):
+                            index_dirty = True
+                    try:
+                        summary = pack_lang.apply_pack_lang(
+                            dir_path,
+                            os.path.join(lang_data_dir, target_folder),
+                            snapshot=_snapshot_pack_lang,
+                            log=print,
+                        )
+                        if summary.get("files"):
+                            print(f"[TextPatch] Mod {src_name} 的 pack 语言补丁 -> 修改 {summary['files']} 个文本文件")
+                    except Exception as exc:
+                        print(f"  警告: 应用 {src_name} 的 pack 语言补丁失败: {exc}")
+                else:
+                    print(f"[TextPatch] 未检测到当前语言目录，跳过 {src_name} 的 pack 语言补丁")
 
             for changes_file in changes_files:
                 m = CHANGES_PATTERN.match(changes_file)
