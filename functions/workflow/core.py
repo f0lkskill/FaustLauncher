@@ -527,6 +527,113 @@ def _detect_package_kind(folder: Path) -> str:
     return "mod"
 
 
+def _is_empty_manifest_value(value) -> bool:
+    """判断清单字段是否视为空值（None/空串/空列表/空字典）。"""
+    if value is None:
+        return True
+    if isinstance(value, str):
+        return not value.strip()
+    if isinstance(value, (list, tuple, dict)):
+        return len(value) == 0
+    return False
+
+
+def _authors_to_dict(value) -> dict:
+    """把作者字段统一成“名字 → 主页链接”字典。"""
+    if isinstance(value, dict):
+        return {
+            str(key).strip(): str(item or "").strip()
+            for key, item in value.items()
+            if str(key).strip()
+        }
+    if isinstance(value, str) and value.strip():
+        return {value.strip(): ""}
+    if isinstance(value, (list, tuple)):
+        result = {}
+        for item in value:
+            if isinstance(item, dict):
+                name = str(item.get("name") or "").strip()
+                if name:
+                    result[name] = str(item.get("url") or item.get("link") or "").strip()
+            elif str(item or "").strip():
+                result[str(item).strip()] = ""
+        return result
+    return {}
+
+
+def _merge_legacy_pack_data(pack: dict, legacy: dict) -> dict:
+    """把旧 mod_info.json 中缺失的信息合并进 pack.json，pack 非空字段优先。"""
+    merged = dict(pack) if isinstance(pack, dict) else {}
+    legacy = legacy if isinstance(legacy, dict) else {}
+    if not legacy:
+        return merged
+
+    # 基本信息：pack 已有有效值则保留，缺失时从旧清单补全。
+    for legacy_key, pack_key in (
+        ("name", "name"),
+        ("version", "version"),
+        ("description", "description"),
+    ):
+        if not _is_empty_manifest_value(merged.get(pack_key)):
+            continue
+        value = legacy.get(legacy_key)
+        if not _is_empty_manifest_value(value):
+            merged[pack_key] = value
+    if _is_empty_manifest_value(merged.get("description")):
+        for value in (merged.get("desc"), legacy.get("description"), legacy.get("desc")):
+            if not _is_empty_manifest_value(value):
+                merged["description"] = value
+                break
+    if "desc" in merged:
+        merged.pop("desc", None)
+
+    # 作者：两边字典合并，同一位作者保留有效主页链接。
+    legacy_authors = _authors_to_dict(
+        legacy.get("authors") or legacy.get("author"))
+    pack_authors = _authors_to_dict(
+        merged.get("authors") or merged.get("author"))
+    if legacy_authors or pack_authors or "authors" in merged or "authors" in legacy:
+        merged_authors = dict(legacy_authors)
+        for key, value in pack_authors.items():
+            if key not in merged_authors or value:
+                merged_authors[key] = value
+        merged["authors"] = merged_authors
+
+    # settings 按字段合并，pack 自己的开关优先。
+    legacy_settings = legacy.get("settings")
+    pack_settings = merged.get("settings")
+    if isinstance(legacy_settings, dict) or isinstance(pack_settings, dict):
+        settings = {}
+        if isinstance(legacy_settings, dict):
+            settings.update(legacy_settings)
+        if isinstance(pack_settings, dict):
+            settings.update(pack_settings)
+        merged["settings"] = settings
+
+    # 常见可选元数据在 pack 为空时继承旧清单。
+    for key in (
+        "requires", "tags", "tags_style", "provides", "permanent",
+        "extra_files", "file_names", "icon", "icon_path", "preview",
+        "compat_targets",
+    ):
+        if _is_empty_manifest_value(merged.get(key)) and not _is_empty_manifest_value(legacy.get(key)):
+            merged[key] = legacy.get(key)
+
+    # 其余旧清单扩展字段也尽量保留，避免兼容迁移时丢数据。
+    handled = {
+        "name", "version", "description", "desc", "authors", "author",
+        "settings", "requires", "tags", "tags_style", "provides",
+        "permanent", "extra_files", "file_names", "single_file",
+    }
+    for key, value in legacy.items():
+        if key in handled or _is_empty_manifest_value(value):
+            continue
+        if key not in merged or _is_empty_manifest_value(merged.get(key)):
+            merged[key] = value
+
+    return merged
+
+
 def _ensure_pack_minimum_fields(folder: Path) -> None:
     """为已存在的 pack.json 补齐最小可用字段，不覆盖已有有效内容。"""
     pack_path = folder / INFO_PACK_NAME
@@ -564,21 +671,26 @@ def _ensure_pack_minimum_fields(folder: Path) -> None:
         data.pop("desc", None)
         changed = True
 
-    # 作者字段：优先与 authors 字典保持一致，其次补空字符串占位。
-    authors = data.get("authors")
-    author_from_authors = ""
-    if isinstance(authors, dict):
-        names = [str(key).strip() for key in authors if str(key).strip()]
-        author_from_authors = "、".join(names)
-    elif isinstance(authors, str):
-        author_from_authors = authors.strip()
+    # 作者字段：确保 authors 字典和 author 字符串都存在且保持一致。
+    authors = _authors_to_dict(data.get("authors"))
     author = str(data.get("author") or "").strip()
-    if author_from_authors and author != author_from_authors:
-        data["author"] = author_from_authors
-        changed = True
-    elif "author" not in data:
-        data["author"] = ""
-        changed = True
+    if not authors and author:
+        authors = {author: ""}
+    if authors:
+        joined = "、".join(authors.keys())
+        if data.get("authors") != authors:
+            data["authors"] = authors
+            changed = True
+        if str(data.get("author") or "").strip() != joined:
+            data["author"] = joined
+            changed = True
+    else:
+        if "authors" not in data:
+            data["authors"] = {}
+            changed = True
+        if "author" not in data:
+            data["author"] = ""
+            changed = True
 
     # settings 必须存在且包含 enable 开关。
     settings = data.get("settings")
@@ -627,14 +739,24 @@ def normalize_pack_manifest(target) -> bool:
     if not pack_path.is_file():
         return False
     legacy_path = folder / INFO_MOD_NAME
-    removed = False
+    pack_data = _read_json(pack_path)
+    if not isinstance(pack_data, dict):
+        pack_data = {}
+    merged_ok = True
     if legacy_path.is_file():
+        legacy_data = _read_json(legacy_path)
+        if isinstance(legacy_data, dict) and legacy_data:
+            merged = _merge_legacy_pack_data(pack_data, legacy_data)
+            if merged != pack_data:
+                merged_ok = _write_json(pack_path, merged)
+    _ensure_pack_minimum_fields(folder)
+    removed = False
+    if legacy_path.is_file() and merged_ok:
         try:
             legacy_path.unlink()
             removed = True
         except OSError:
             removed = False
-    _ensure_pack_minimum_fields(folder)
     return removed
 
 
@@ -650,13 +772,9 @@ def mod_manifest_path(name) -> Path:
 def _copy_import_tree(src: Path, dst: Path) -> list:
     """完整复制导入内容；跳过工作流运行时标记（保留 mod_info/addon_info 等内容）。"""
     errors = []
-    source_has_pack = (src / INFO_PACK_NAME).is_file()
     for item in src.iterdir():
         # 运行时标记 / 隐藏文件不属于包内容，避免把旧任务状态带进新包
         if item.name in IGNORED_NAMES or item.name.startswith("."):
-            continue
-        # 已带 pack.json 的包不再复制旧版 mod_info.json，保证清单唯一
-        if source_has_pack and item.name == INFO_MOD_NAME:
             continue
         target = dst / item.name
         try:

@@ -228,13 +228,21 @@ INFO_KINDS = {
 }
 
 def _drop_legacy_mod_info(folder):
-    """存在 pack.json 时自动移除旧版 mod_info.json，保证清单唯一。"""
+    """存在 pack.json 时合并旧版 mod_info.json 信息并补齐 pack 最小字段。"""
     folder = (folder or '').strip()
     if not folder:
         return
     pack_path = os.path.join(folder, 'pack.json')
+    if not os.path.isfile(pack_path):
+        return
+    try:
+        from functions.workflow.core import normalize_pack_manifest
+        normalize_pack_manifest(folder)
+        return
+    except Exception:
+        pass
     legacy_path = os.path.join(folder, 'mod_info.json')
-    if os.path.isfile(pack_path) and os.path.isfile(legacy_path):
+    if os.path.isfile(legacy_path):
         try:
             os.remove(legacy_path)
         except OSError:
@@ -287,6 +295,16 @@ def load_extension_info(kind, folder):
             version = str(info.get('version') or '').strip()
             if not version or version == 'unknown':
                 info['version'] = '0.0.1'
+            authors = info.get('authors')
+            if isinstance(authors, dict):
+                info['authors'] = {
+                    str(key).strip(): str(value or '').strip()
+                    for key, value in authors.items() if str(key).strip()
+                }
+            elif isinstance(authors, str) and authors.strip():
+                info['authors'] = {authors.strip(): ''}
+            else:
+                info['authors'] = {}
             return info, None
 
     path = os.path.join(folder, info_file)
@@ -603,6 +621,26 @@ def _workshop_submit(payload, log=None):
     return True, str(data.get("msg") or "已提交审核，请等待管理员审核")
 
 
+def _compact_cloud_payload(payload, required=()):
+    """提交云端前移除空的可选字段，但保留必要字段。"""
+    required = set(required)
+    result = {}
+    for key, value in (payload or {}).items():
+        if key in required:
+            result[key] = value
+            continue
+        if value is None or value is False:
+            continue
+        if isinstance(value, str):
+            if not value.strip():
+                continue
+        elif isinstance(value, (list, tuple, dict)):
+            if len(value) == 0:
+                continue
+        result[key] = value
+    return result
+
+
 def publish_extension(kind, folder, address=None, log=None, progress=None,
                       tags=None, tags_style=None):
     """发布 = 上传资格测验 → 上传文件 → 提交审核（审核通过后由服务端并入资源库）。"""
@@ -672,6 +710,10 @@ def publish_extension(kind, folder, address=None, log=None, progress=None,
         style = normalize_tags_style(style_source)
         if style:
             payload['tags_style'] = style
+    payload = _compact_cloud_payload(
+        payload,
+        required=('kind', 'name', 'version', 'authors', 'download_url', 'icon_url'),
+    )
     if progress:
         progress(100, '提交审核...')
     log('提交审核...')
@@ -790,6 +832,11 @@ def upload_extension_info(kind, folder, address=None, log=None, urls=None,
         elif 'tags_style' in header:
             header['tags_style'] = normalize_tags_style(header.get('tags_style'))
 
+        item = _compact_cloud_payload(
+            item,
+            required=('name', 'authors', 'version', 'dowload_url', 'icon_url',
+                      'download_count', 'disabled', 'is_new'),
+        )
         items = [item]
         for page in data[1:]:
             if not isinstance(page, list):
