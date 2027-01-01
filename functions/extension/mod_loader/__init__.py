@@ -17,3 +17,6 @@ __all__ = [
     "mod_manifest_path",
     "update_mod_settings",
 ]
+
+# Pack route modules are imported lazily by callers because they pull in
+# optional Unity/Pillow dependencies at runtime.
