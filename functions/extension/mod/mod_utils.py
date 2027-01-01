@@ -280,7 +280,7 @@ def _remove_stale_packages(target_dir: str, stale_names: List[str]) -> None:
         except OSError as e:
             print(f"删除残留文件 {name} 失败: {e}", flush=True)
     if removed:
-        print(f"已删除 {len(removed)} 个不再使用的附属文件: {', '.join(removed)}", flush=True)
+        print(f"已清理 {len(removed)} 个不再使用的附属文件", flush=True)
     legacy_orphan = os.path.join(target_dir, _ORPHAN_DIR_NAME)
     if os.path.isdir(legacy_orphan):
         try:
@@ -693,11 +693,9 @@ class ModManager:
                                     "built_from": source_key,
                                     "result": result,
                                 }
-                                print(f"跳过 {file_name}: 差分已是最新 (源 bank 未变化)")
                                 continue
 
                             if os.path.isfile(rebank_path):
-                                print(f"检测到 mod 更新: {file_name} 已变化, 重新生成差分")
                                 _remove_quietly(rebank_path, "旧差分")
                             new_entries[rebank_name] = {
                                 "kind": "package",
@@ -710,19 +708,16 @@ class ModManager:
                             }
                             os.makedirs(os.path.dirname(target_file), exist_ok=True)
                             shutil.copy2(source_file, target_file)
-                            print(f"复制 Mod 文件: {source_file} -> {target_file}")
                             continue
 
                         # 源文件指纹未变且投放文件仍在：无需再复制
                         old_entry = old_entries.get(target_name) or {}
                         if old_entry.get("fingerprint") == source_key and os.path.isfile(target_file):
-                            print(f"跳过 {file_name}: 投放内容未变化")
                             continue
 
                         os.makedirs(os.path.dirname(target_file), exist_ok=True)
 
                         shutil.copy2(source_file, target_file)
-                        print(f"复制 Mod 文件: {source_file} -> {target_file}")
 
                     self.load_language(mod_name, self.mod_dir)
                     
@@ -885,8 +880,7 @@ class ModManager:
                 protected.add(key)
 
         if unresolved:
-            print("存在无法解析的音效包，跳过孤儿音效备份清理（避免误还原）: "
-                  + ", ".join(unresolved), flush=True)
+            print(f"有 {len(unresolved)} 个无法解析的音效包，跳过陈旧音效备份清理", flush=True)
             return 0
 
         cleaned = 0
@@ -906,21 +900,20 @@ class ModManager:
             try:
                 if not os.path.isfile(target):
                     os.remove(backup)
-                    print(f"清理孤儿音效备份: {name}（目标 bank 不存在）", flush=True)
                     cleaned += 1
                     continue
                 if (os.path.getsize(backup) == os.path.getsize(target)
                         and self._file_md5(backup) == self._file_md5(target)):
                     os.remove(backup)
-                    print(f"清理冗余音效备份: {name}（目标已是原版）", flush=True)
                     cleaned += 1
                     continue
                 shutil.copy2(backup, target)
                 os.remove(backup)
-                print(f"还原孤儿音效备份: {name} -> {bank_name}", flush=True)
                 cleaned += 1
             except OSError as exc:
-                print(f"清理孤儿音效备份失败: {name}: {exc}", flush=True)
+                print(f"清理陈旧音效备份失败: {name}: {exc}", flush=True)
+        if cleaned:
+            print(f"已清理 {cleaned} 个陈旧的音效备份", flush=True)
         return cleaned
         
     def _sync_bat_install(self, mod_path: str, mod_name: str) -> None:

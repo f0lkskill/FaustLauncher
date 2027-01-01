@@ -551,12 +551,9 @@ def _restore_carra2_originals(hash1_dir: str, *, log=None) -> int:
         try:
             if _restore_carra2_backup(backup):
                 restored += 1
-                data = os.path.join(os.path.dirname(backup), "__data")
-                if log:
-                    log(f"[ModForceUninstall] 已还原 {data}  <-  __original")
         except OSError as exc:
             if log:
-                log(f"[ModForceUninstall] 还原失败: {backup} ({exc})")
+                log(f"[ModForceUninstall] 还原失败: {exc}")
     return restored
 
 
@@ -637,10 +634,9 @@ def cleanup_orphan_carra2_backups(active_hashes=None, *, cache_root=None, log=No
         hash1_dir = os.path.join(root, name)
         if not os.path.isdir(hash1_dir):
             continue
-        count = _restore_carra2_originals(hash1_dir, log=log)
-        if count and log:
-            log(f"[ModForceUninstall] 已还原孤儿资源缓存 {name}（{count} 个 bundle）")
-        restored += count
+        restored += _restore_carra2_originals(hash1_dir, log=log)
+    if restored and log:
+        log(f"[ModForceUninstall] 已还原孤儿资源缓存（{restored} 个 bundle）")
     return restored
 
 
@@ -757,16 +753,16 @@ def _run_uninstall(items, *, dry_run: bool = False, log=None):
                     "path": target,
                     "skin_target": item.get("skin_target"),
                 })
-                if log:
-                    log(f"[ModForceUninstall] 已还原 {target}  <-  {name}")
             except OSError as exc:
                 errors.append({"name": name, "error": str(exc)})
                 if log:
-                    log(f"[ModForceUninstall] 失败: {target}  ({exc})")
+                    log(f"[ModForceUninstall] 还原失败: {name} ({exc})")
                 action = None
                 break
 
         if action is not None:
+            if log:
+                log(f"[ModForceUninstall] 已还原 Mod 内容: {name}（{cleaned} 个 bundle）")
             actions.append({"name": name, "action": action, "count": cleaned})
             uninstalled.append(name if cleaned == 1 else f"{name}（{cleaned} 处）")
         elif len(errors) == error_count:

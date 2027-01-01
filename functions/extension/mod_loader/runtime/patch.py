@@ -645,7 +645,7 @@ def _patch_one_bundle(bundle_root: str, mod_asset_root: str, thread_name: str = 
                 progress.thread_update(thread_name, "保存", os.path.basename(bundle_path))
             with open(bundle_path, "wb") as out:
                 out.write(bundle.save(packer="original"))
-            logging.info("[Mod] 完成 bundle: %s", os.path.basename(os.path.dirname(bundle_path)))
+            logging.debug("[Mod] 完成 bundle 修补")
             if thread_name:
                 progress.thread_complete(thread_name, f"完成: {os.path.basename(bundle_path)}")
         except Exception:
