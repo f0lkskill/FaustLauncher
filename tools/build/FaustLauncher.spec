@@ -70,7 +70,11 @@ if _os.path.isdir(_web_src_dir):
 _unitypy_datas, _unitypy_binaries, _unitypy_hidden = [], [], []
 try:
     from PyInstaller.utils.hooks import collect_all
-    _unitypy_datas, _unitypy_binaries, _unitypy_hidden = collect_all('UnityPy')
+    for _pkg in ('UnityPy', 'fmod_toolkit', 'archspec'):
+        _d, _b, _h = collect_all(_pkg)
+        _unitypy_datas += _d
+        _unitypy_binaries += _b
+        _unitypy_hidden += _h
 except Exception:
     pass
 

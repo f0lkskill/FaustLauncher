@@ -262,6 +262,8 @@ def _candidate_dirs():
     desktop = os.path.join(os.path.expanduser("~"), "Desktop")
     dirs = [
         script_dir,
+        getattr(sys, "_MEIPASS", "") or "",
+        os.path.dirname(os.path.abspath(sys.executable)),
         os.getcwd(),
         os.path.join(desktop, "fmodbank-cli"),
         os.path.join(desktop, "Fmod - 副本"),

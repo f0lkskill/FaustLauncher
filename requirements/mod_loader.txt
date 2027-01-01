@@ -1,4 +1,4 @@
-UnityPy>=1.25.0
+UnityPy==1.25.0
 lz4>=4.3.3
 xxhash>=3.5.0
 fsspec>=2024.9.0

@@ -16,10 +16,11 @@ if _ROOT not in _sys.path:
 _datas, _binaries, _hidden = [], [], []
 try:
     from PyInstaller.utils.hooks import collect_all
-    _d, _b, _h = collect_all('UnityPy')
-    _datas += _d
-    _binaries += _b
-    _hidden += _h
+    for _pkg in ('UnityPy', 'fmod_toolkit', 'archspec'):
+        _d, _b, _h = collect_all(_pkg)
+        _datas += _d
+        _binaries += _b
+        _hidden += _h
 except Exception:
     pass
 
