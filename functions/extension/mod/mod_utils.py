@@ -883,6 +883,16 @@ class ModManager:
             print(f"有 {len(unresolved)} 个无法解析的音效包，跳过陈旧音效备份清理", flush=True)
             return 0
 
+        if mfu is not None:
+            try:
+                _pack_hashes, pack_banks, pack_unresolved = mfu.pack_active_targets(target_root)
+            except Exception:
+                pack_banks, pack_unresolved = set(), False
+            if pack_unresolved:
+                print("存在无法解析的 pack 目标，跳过陈旧音效备份清理", flush=True)
+                return 0
+            protected.update(pack_banks)
+
         cleaned = 0
         suffix = '.bank.orig'
         for name in entries:

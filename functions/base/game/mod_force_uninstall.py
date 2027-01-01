@@ -339,12 +339,100 @@ def unresolved_carra2_packages() -> list:
     return unresolved
 
 
-def active_carra2_hashes(exclude_mod: str = None) -> set:
-    """收集当前已投放 carra2 包引用的 `<hash1>` 集合。
+def _pack_skin_targets(root: str) -> list:
+    """读取清单中 pack 路线记录的目标标识（``__loader__.skin_targets``）。"""
+    try:
+        from functions.extension.mod.manifest_store import read_skin_targets
 
-    只认 `%APPDATA%/LimbusCompanyMods` 里真正投放的包：卸载/删除某 Mod 后
-    它的包已经不在，残留缓存才能被判定为孤儿。传入 `exclude_mod` 时排除
-    该 Mod 自己的投放包，供单 Mod 强卸载在删包前判断。
+        return [
+            entry["target"]
+            for entry in read_skin_targets(root)
+            if entry.get("target")
+        ]
+    except Exception:
+        return []
+
+
+def pack_active_targets(root: str, exclude_mod: str = None) -> tuple:
+    """解析当前生效的 pack 目标，返回 ``(hash1 集合, bank 基名集合, 是否有未解析目标)``。
+
+    pack 路线修改的是 Unity 缓存里的 ``__data`` 或游戏 bank，不会在投放目录
+    留下 ``.carra2`` / ``.rebank`` 文件；孤儿清理必须把清单里登记的目标也
+    算作生效引用，否则会把 pack 刚写好的资源误判成孤儿并还原。
+    """
+    targets = _pack_skin_targets(root)
+    hashes = set()
+    banks = set()
+    unresolved = False
+    if not targets:
+        return hashes, banks, unresolved
+
+    try:
+        from functions.extension.mod.environment import (
+            find_bundle_by_query,
+            index_personalities,
+            parse_catalog,
+        )
+        from functions.extension.mod.pack_apply import build_project_config
+
+        game_path = get_settings_manager().get_setting("game_path") or ""
+        cfg = build_project_config(game_path, launcher_mods_dir(), mod_root=root)
+        excluded = set()
+        if exclude_mod:
+            from functions.extension.mod.uninstall import _matches, _mod_candidates
+
+            folder = os.path.join(launcher_mods_dir(), str(exclude_mod))
+            if os.path.isdir(folder):
+                excluded = _mod_candidates(folder, cfg)
+        records = None
+        personalities = None
+        for target in targets:
+            if excluded and any(_matches(candidate, target) for candidate in excluded):
+                continue
+            if target.startswith("bank:"):
+                key = _bank_key(target.split(":", 1)[1])
+                if key:
+                    banks.add(key)
+                else:
+                    unresolved = True
+            elif target.startswith("personality:"):
+                parts = target.split(":")
+                try:
+                    pid = int(parts[1])
+                    role = ":".join(parts[2:])
+                except (IndexError, ValueError):
+                    unresolved = True
+                    continue
+                if records is None:
+                    records = parse_catalog(cfg)
+                    personalities = index_personalities(records)
+                record = (personalities or {}).get(pid, {}).get(role)
+                if record is None or not record.top_hash:
+                    unresolved = True
+                else:
+                    hashes.add(str(record.top_hash).lower())
+            elif target.startswith("shared:"):
+                query = target.split(":", 1)[1]
+                if records is None:
+                    records = parse_catalog(cfg)
+                record = find_bundle_by_query(records, query)
+                if record is None or not record.top_hash:
+                    unresolved = True
+                else:
+                    hashes.add(str(record.top_hash).lower())
+            else:
+                unresolved = True
+    except Exception:
+        return hashes, banks, True
+    return hashes, banks, unresolved
+
+
+def active_carra2_hashes(exclude_mod: str = None) -> set:
+    """收集当前已投放 carra2 包与 pack 目标引用的 `<hash1>` 集合。
+
+    传统投放包优先按 ``%APPDATA%/LimbusCompanyMods`` 里的 `.carra2` 文件名
+    解析；pack 路线从清单 ``__loader__.skin_targets`` 解析 Unity 缓存索引。
+    传入 ``exclude_mod`` 时排除该 Mod 自己的投放包与 pack 目标。
     """
     exclude = str(exclude_mod or "").strip()
     active = set()
@@ -363,11 +451,14 @@ def active_carra2_hashes(exclude_mod: str = None) -> set:
         pair = _carra2_target(path)
         if pair and pair[0]:
             active.add(pair[0].lower())
+    pack_hashes, _pack_banks, _unresolved = pack_active_targets(
+        root, exclude_mod=exclude or None)
+    active.update(pack_hashes)
     return active
 
 
 def active_bank_targets(exclude_mod: str = None) -> set:
-    """收集当前已投放音效包会改写的游戏 bank 基名（小写）。"""
+    """收集当前已投放音效包与 pack 目标会改写的游戏 bank 基名（小写）。"""
     exclude = str(exclude_mod or "").strip()
     active = set()
     root = mods_dir()
@@ -391,6 +482,9 @@ def active_bank_targets(exclude_mod: str = None) -> set:
         key = _bank_key(base)
         if key:
             active.add(key)
+    _pack_hashes, pack_banks, _unresolved = pack_active_targets(
+        root, exclude_mod=exclude or None)
+    active.update(pack_banks)
     return active
 
 
@@ -623,8 +717,15 @@ def cleanup_orphan_carra2_backups(active_hashes=None, *, cache_root=None, log=No
             log("[ModForceUninstall] 存在无法解析的资源包，跳过孤儿缓存清理"
                 f"（避免误还原仍被引用的资源）: {', '.join(unresolved)}")
         return 0
+    pack_hashes, _pack_banks, pack_unresolved = pack_active_targets(mods_dir())
+    if pack_unresolved:
+        if log:
+            log("[ModForceUninstall] 存在无法解析的 pack 目标，跳过孤儿缓存清理"
+                "（避免误还原仍被引用的资源）: __loader__.skin_targets")
+        return 0
     root = cache_root or unity_cache_root()
     active = {str(name).lower() for name in (active_hashes or set()) if name}
+    active.update(pack_hashes)
     if not root or not os.path.isdir(root):
         return 0
     restored = 0
