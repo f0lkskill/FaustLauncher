@@ -482,7 +482,7 @@ def cmd_compare(args, dlls, log):
     log.log("临时目录: %s" % work)
     if audioop is None:
         log.warn("当前 Python 没有 audioop（3.13+ 已移除），差异判定只能用分块 CRC 兜底："
-                 "会漏报或误报，建议用加载器自带的 python（resources/mod_loader/_internal/venv）运行。")
+                 "会漏报或误报，建议使用启动器虚拟环境中的 Python（requirements/mod_loader.txt）运行。")
     try:
         a_wav = os.path.join(work, "a_wav"); a_fsb = os.path.join(work, "a_fsb")
         b_wav = os.path.join(work, "b_wav"); b_fsb = os.path.join(work, "b_fsb")

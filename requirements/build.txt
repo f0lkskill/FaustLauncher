@@ -1,0 +1,4 @@
+# 构建启动器与 Mod 加载器冻结版所需的完整依赖。
+-r legacy.txt
+-r mod_loader.txt
+pyinstaller>=6.16,<7

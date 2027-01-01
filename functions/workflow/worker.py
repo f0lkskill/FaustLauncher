@@ -20,6 +20,15 @@ def _loader_paths() -> tuple:
     return Path(sys.executable), runtime / "main.py"
 
 
+def _loader_command() -> list:
+    """返回启动加载器的命令前缀：开发版走虚拟环境源码，打包版走内置 exe。"""
+    if getattr(sys, "frozen", False):
+        exe = core.PROJECT_ROOT / "resources" / "mod_loader" / "yisangModLoader.exe"
+        return [str(exe)] if exe.is_file() else []
+    python_exe, loader_main = _loader_paths()
+    return [str(python_exe), str(loader_main)] if loader_main.is_file() else []
+
+
 def _read_progress(pkg: Path) -> str:
     """从 loader_state.json 读取进度字段；缺失或损坏时返回空串。"""
     try:
@@ -321,16 +330,16 @@ def run_worker(package_dir, debug: bool = False) -> int:
         message="",
     )
 
-    python_exe, loader_main = _loader_paths()
-    if not loader_main.is_file():
-        message = "找不到 mod_loader: %s" % loader_main
+    loader_cmd = _loader_command()
+    if not loader_cmd:
+        _, expected = _loader_paths()
+        message = "找不到 mod_loader: %s" % expected
         core.write_job(name, status="failed", finished_at=core._now_iso(), message=message)
         core.append_worker_log(name, message)
         return 1
 
     cmd = [
-        str(python_exe),
-        str(loader_main),
+        *loader_cmd,
         "--package-only",
         "--work-dir",
         str(pkg),

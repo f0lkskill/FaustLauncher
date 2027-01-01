@@ -239,7 +239,7 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
         clean_args.append('--only-clean')
 
     root = project_root()
-    runtime_dir = os.path.join(root, "functions", "extension", "mod_loader", "runtime")
+    runtime_dir = os.path.join(root, "functions", "extension", "mod", "runtime")
     loader_script = os.path.join(runtime_dir, "main.py")
     frozen = bool(getattr(sys, "frozen", False))
     source_available = (not frozen) and os.path.isfile(loader_script)
@@ -247,12 +247,10 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
     # embedded loader venv is required.
     loader_py = sys.executable
 
-    # launcher-mode 下必须走 venv 直跑的 _internal/main.py。yisangModLoader.exe 是
-    # PyInstaller 打包的，main.py 被编进了 PYZ，改 _internal/main.py 对它无效：它不认识
-    # --file-mode，仍会回头调 steam://rungameid，而 Steam 启动项此刻正指向启动器，
-    # 结果是启动器套启动器，游戏永远起不来。
-    # --no-clean / --only-clean 是新版 _internal/main.py 才认识的参数；打包版 exe
-    # 里的 PYZ 无法热更新，所以开启这些参数时优先走 venv 直跑源码，保证立即生效。
+    # 开发模式下走 venv 直跑 runtime/main.py，源码修改立即生效。yisangModLoader.exe
+    # 是 PyInstaller 打包产物，main.py 已编进 PYZ，不能靠替换 _internal/main.py 更新；
+    # 打包版由 build.py 在构建阶段从同一份 runtime 源码重新生成。
+    # --no-clean / --only-clean 等新参数也只在最新源码/重新构建的 exe 中提供。
     external_available = bool(extra_mod_loader and os.path.isfile(extra_mod_loader))
     mods_root = os.path.join(root, "mods")
     pack_available = False

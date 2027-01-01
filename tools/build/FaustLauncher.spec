@@ -70,16 +70,21 @@ if _os.path.isdir(_web_src_dir):
 _unitypy_datas, _unitypy_binaries, _unitypy_hidden = [], [], []
 try:
     from PyInstaller.utils.hooks import collect_all
-    for _pkg in (
-        'UnityPy', 'fmod_toolkit', 'archspec', 'PIL',
-        'lz4', 'xxhash', 'fsspec', 'etcpak', 'texture2ddecoder',
-    ):
+except Exception as _exc:
+    raise RuntimeError(f"PyInstaller 缺少 collect_all 工具: {_exc}")
+for _pkg in (
+    'UnityPy', 'fmod_toolkit', 'archspec', 'PIL',
+    'lz4', 'xxhash', 'fsspec', 'etcpak', 'texture2ddecoder',
+):
+    try:
         _d, _b, _h = collect_all(_pkg)
-        _unitypy_datas += _d
-        _unitypy_binaries += _b
-        _unitypy_hidden += _h
-except Exception:
-    pass
+    except Exception as _exc:
+        raise RuntimeError(
+            f"启动器环境缺少 Mod 加载器依赖包 {_pkg}，请先安装 requirements/build.txt: {_exc}"
+        )
+    _unitypy_datas += _d
+    _unitypy_binaries += _b
+    _unitypy_hidden += _h
 
 # 显式收集 cffi, 确保 _cffi_backend 扩展模块一定被打包
 # (pywebview -> pythonnet -> clr_loader 均依赖 cffi)

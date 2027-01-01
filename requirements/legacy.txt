@@ -1,0 +1,3 @@
+# 原版 Web/Tk 兼容界面依赖，包含原生启动器所需运行库。
+-r native.txt
+pywebview>=6.2.1,<7

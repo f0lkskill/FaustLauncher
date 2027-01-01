@@ -89,13 +89,13 @@ functions/workflow/
 
 ## 环境
 
-- UI / worker：启动器 `venv\Scripts\python.exe`（pywebview）。
-- 实际打包：`resources\mod_loader\_internal\venv\Bins\python.exe`（UnityPy / FMOD / FSBank）。
+- 开发版：UI / worker / 加载器源码统一使用启动器 `venv\Scripts\python.exe`，依赖由 `requirements.txt` 安装（含 `requirements/mod_loader.txt` 的 UnityPy / FMOD / FSBank 等包），不再依赖独立的 `resources\mod_loader\_internal\venv`。
+- 打包版：worker 调用发布目录内置的 `resources\mod_loader\yisangModLoader.exe`，该 exe 在构建时由同一份 `functions\extension\mod\runtime` 源码重新生成并携带依赖。
 
 worker 会调用：
 
 ```text
-mod_loader/_internal/main.py --package-only --work-dir <包目录> --threads <N>
+mod_loader --package-only --work-dir <包目录> --threads <N>
 ```
 
 工作目录同时也是 `log.txt`、`loader_state.json` 的位置。

@@ -16,16 +16,21 @@ if _ROOT not in _sys.path:
 _datas, _binaries, _hidden = [], [], []
 try:
     from PyInstaller.utils.hooks import collect_all
-    for _pkg in (
-        'UnityPy', 'fmod_toolkit', 'archspec', 'PIL',
-        'lz4', 'xxhash', 'fsspec', 'etcpak', 'texture2ddecoder',
-    ):
+except Exception as _exc:
+    raise RuntimeError(f"PyInstaller 缺少 collect_all 工具: {_exc}")
+for _pkg in (
+    'UnityPy', 'fmod_toolkit', 'archspec', 'PIL',
+    'lz4', 'xxhash', 'fsspec', 'etcpak', 'texture2ddecoder',
+):
+    try:
         _d, _b, _h = collect_all(_pkg)
-        _datas += _d
-        _binaries += _b
-        _hidden += _h
-except Exception:
-    pass
+    except Exception as _exc:
+        raise RuntimeError(
+            f"启动器环境缺少 Mod 加载器依赖包 {_pkg}，请先安装 requirements/mod_loader.txt: {_exc}"
+        )
+    _datas += _d
+    _binaries += _b
+    _hidden += _h
 
 _dll_dir = _os.environ.get('MOD_LOADER_DLL_DIR', '')
 if _dll_dir and _os.path.isdir(_dll_dir):

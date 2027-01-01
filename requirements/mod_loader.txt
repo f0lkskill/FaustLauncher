@@ -1,3 +1,4 @@
+# Mod 加载器与 pack 资源处理运行库，统一安装到启动器虚拟环境。
 UnityPy==1.25.0
 lz4>=4.3.3
 xxhash>=3.5.0
@@ -5,3 +6,5 @@ fsspec>=2024.9.0
 Pillow>=10.4.0
 etcpak>=0.9.8
 texture2ddecoder>=1.0.5
+fmod_toolkit>=0.1.3
+archspec>=0.2.9
