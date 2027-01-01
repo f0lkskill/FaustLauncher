@@ -92,6 +92,7 @@ def apply_pack_route(
     log: LogFn | None = None,
 ) -> dict[str, object]:
     """执行 pack 皮肤路线并返回结果摘要。"""
+    # 1. 生成计划并准备统一结果结构。
     cfg = build_project_config(
         game_root,
         mods_dir,
@@ -109,19 +110,26 @@ def apply_pack_route(
         "skin_targets": [],
         "applied_mods": [item.dir_name for item in plan.selected],
     }
+
+    # 2. 计划存在阻塞错误时直接返回，不触碰任何游戏文件。
     if plan.blocked:
         return result
 
+    # 3. 逐个目标处理 bundle：建立备份、生成临时文件、原子替换。
     for key, bundle_plan in plan.bundles.items():
         data_path = Path(bundle_plan.bundle.data_path)
         if not data_path.is_file():
             continue
+
+        # 3.1 准备干净输入与临时输出路径。
         if dry_run:
             clean_source = data_path
             staging = data_path.with_name("__data.packdry")
         else:
             clean_source = _ensure_original_backup(data_path)
             staging = data_path.with_name("__data.packtmp")
+
+        # 3.2 调用 bundle 引擎执行纹理替换。
         try:
             patched = patch_bundle(bundle_plan, clean_source, staging, log=log)
         except Exception as exc:
@@ -131,6 +139,8 @@ def apply_pack_route(
             except OSError:
                 pass
             continue
+
+        # 3.3 没有实际修改时清理临时文件并记录提示。
         if patched is None:
             try:
                 staging.unlink()
@@ -139,6 +149,8 @@ def apply_pack_route(
             if bundle_plan.sd_frames:
                 result["warnings"].append(f"目标 {key.key} 只包含 SD 帧，当前版本未写入")
             continue
+
+        # 3.4 正式模式替换目标并登记清单目标，演练模式只清理临时文件。
         if not dry_run:
             os.replace(staging, data_path)
             result["bundle_targets"].append(key.key)
@@ -149,8 +161,10 @@ def apply_pack_route(
             except OSError:
                 pass
             result["bundle_targets"].append(key.key)
+
         if log:
             log(f"完成 bundle: {key.key}")
+
     return result
 
 

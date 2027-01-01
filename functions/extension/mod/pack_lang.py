@@ -122,6 +122,7 @@ def load_pack_lang_plan(
     log: LogFn | None = None,
 ) -> dict[str, Any]:
     """收集一个 Mod 的 pack 独占文本补丁计划。"""
+    # 1. 初始化各类独占表的容器。
     plan: dict[str, Any] = {
         "personality": {},
         "skills": {},
@@ -135,6 +136,8 @@ def load_pack_lang_plan(
     info = load_mod_info(mod_dir)
     if info is None or not info.skin_manifests:
         return plan
+
+    # 2. 解析 pack 声明的皮肤清单，只保留启用项。
     pack_meta = dict(info.raw)
     pack_meta["_pack_dir"] = str(info.source_dir)
     manifests = []
@@ -148,10 +151,14 @@ def load_pack_lang_plan(
         if manifest.enabled:
             manifests.append(manifest)
     manifests.sort(key=lambda item: (item.priority, item.mod_id))
+
+    # 3. 逐个皮肤读取 locale/exclusive 目录，后读取的覆盖先读取的。
     for manifest in manifests:
         base = manifest.locale_dir
         if base is None or not base.is_dir():
             continue
+
+        # 3.1 通用 dataList 表。
         for name, config in _TABLE_CONFIG.items():
             plan[name].update(
                 _read_table(
@@ -161,12 +168,16 @@ def load_pack_lang_plan(
                     log=log,
                 )
             )
+
+        # 3.2 技能表与语音台词表。
         plan["skills"].update(
             _read_table(base, ("skillList",), int_keys=True, log=log)
         )
         plan["voice_dlg"].update(
             _read_table(base, ("personalityVoiceDlg",), int_keys=False, log=log)
         )
+
+        # 3.3 清单内声明的技能名称/描述规则。
         _merge_rules(plan["skill_names"], manifest.skill_names or {})
         _merge_rules(plan["skill_flavors"], manifest.skill_flavors or {})
     return plan
@@ -339,6 +350,7 @@ def apply_pack_lang(
     log: LogFn | None = None,
 ) -> dict[str, Any]:
     """把 Mod 的 pack 独占文本补丁写入当前语言目录。"""
+    # 1. 检查语言目录并读取该 Mod 的补丁计划。
     lang_path = Path(lang_dir)
     summary: dict[str, Any] = {"files": 0, "changed_files": []}
     if not lang_path.is_dir():
@@ -348,6 +360,7 @@ def apply_pack_lang(
         return summary
     changed: list[str] = []
 
+    # 2. 应用通用 dataList 表（人格、被动、气泡、立绘条件）。
     for name, config in _TABLE_CONFIG.items():
         entries = plan.get(name) or {}
         if not entries:
@@ -366,6 +379,7 @@ def apply_pack_lang(
             changed_files=changed,
         )
 
+    # 3. 应用技能表（按技能 ID 与等级匹配）。
     if plan["skills"] or plan["skill_names"] or plan["skill_flavors"]:
         skill_files: list[Path] = []
         for pattern in ("Skills_personality-*.json", "Skills_Ego_Personality-*.json"):
@@ -382,6 +396,7 @@ def apply_pack_lang(
                 changed_files=changed,
             )
 
+    # 4. 应用语音台词表（遍历 PersonalityVoiceDlg 下的所有 JSON）。
     if plan["voice_dlg"]:
         voice_dir = lang_path / "PersonalityVoiceDlg"
         if voice_dir.is_dir():
@@ -399,6 +414,7 @@ def apply_pack_lang(
                     changed_files=changed,
                 )
 
+    # 5. 返回修改统计。
     summary["files"] = len(changed)
     summary["changed_files"] = changed
     return summary

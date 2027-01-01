@@ -222,6 +222,7 @@ def load_mod_info(
     strict: bool = False,
 ) -> ModInfo | None:
     """加载并标准化单个 Mod 目录的信息，目录无清单时返回 None。"""
+    # 1. 检查目录并读取两份可能存在的清单。
     folder = Path(source_dir).resolve()
     pack_path = folder / "pack.json"
     legacy_path = folder / "mod_info.json"
@@ -230,8 +231,11 @@ def load_mod_info(
 
     pack = _read_object(pack_path, strict=strict) if pack_path.is_file() else {}
     legacy = _read_object(legacy_path, strict=strict) if legacy_path.is_file() else {}
+
+    # 2. 合并字段：pack 非空值优先，旧字段负责补缺。
     raw = _merge_manifests(pack, legacy)
 
+    # 3. 归一化作者、描述与启用设置。
     authors = _normalize_authors(
         pack.get("authors")
         or pack.get("author")
@@ -249,6 +253,7 @@ def load_mod_info(
     settings = dict(settings) if isinstance(settings, dict) else {}
     settings.setdefault("enable", True)
 
+    # 4. 生成稳定 ID，并解析 pack 声明的皮肤清单路径。
     pack_id = str(pack.get("pack_id") or "").strip()
     mod_id = str(
         pack_id
@@ -258,6 +263,9 @@ def load_mod_info(
         or legacy.get("mod_id")
         or folder.name
     )
+    skin_manifests = _declared_skin_manifests(folder, pack) if pack_path.is_file() else ()
+
+    # 5. 组装统一对象，bat 入口按约定文件名自动识别。
     return ModInfo(
         id=mod_id,
         name=str(raw.get("name") or folder.name),
@@ -270,7 +278,7 @@ def load_mod_info(
         extra_files=_string_list(raw.get("extra_files")),
         source_dir=folder,
         raw=raw,
-        skin_manifests=_declared_skin_manifests(folder, pack) if pack_path.is_file() else (),
+        skin_manifests=skin_manifests,
         installer=(folder / "Installer.bat") if (folder / "Installer.bat").is_file() else None,
         uninstaller=(folder / "Uninstaller.bat") if (folder / "Uninstaller.bat").is_file() else None,
     )
@@ -283,11 +291,14 @@ def update_mod_settings(
     enabled: bool | None = None,
 ) -> ModInfo:
     """把设置写回 Mod 实际拥有的清单，并清理已废弃的 single_file 字段。"""
+    # 1. 定位需要写回的清单文件。
     folder = Path(source_dir).resolve()
     path = mod_manifest_path(folder)
     if path is None:
         raise FileNotFoundError("Mod 清单不存在（pack.json 或 mod_info.json）")
     data = _read_object(path, strict=True)
+
+    # 2. 合并新的 settings 字段，并同步启用开关。
     settings = data.get("settings")
     settings = dict(settings) if isinstance(settings, dict) else {}
     if updates is not None:
@@ -296,9 +307,13 @@ def update_mod_settings(
         settings.update(updates)
     if enabled is not None:
         settings["enable"] = bool(enabled)
+
+    # 3. 写回清单并清除已废弃字段。
     data["settings"] = settings
     data.pop("single_file", None)
     write_json(str(path), data, indent=4)
+
+    # 4. 重新读取，返回标准化后的对象。
     info = load_mod_info(folder)
     if info is None:
         raise ValueError("Mod 清单不存在（pack.json 或 mod_info.json）")
@@ -307,11 +322,14 @@ def update_mod_settings(
 
 def discover_mods(mods_dir: str | os.PathLike[str] | None = None) -> list[ModInfo]:
     """扫描 mods 目录，返回全部带清单的 Mod。"""
+    # 1. 确定扫描根目录并读取排序后的目录项。
     root = Path(mods_dir) if mods_dir is not None else Path(get_app_root(create=False)) / "mods"
     try:
         entries = sorted(root.iterdir(), key=lambda item: item.name.casefold())
     except OSError:
         return []
+
+    # 2. 逐个目录解析清单，忽略没有清单的普通文件夹。
     result: list[ModInfo] = []
     for folder in entries:
         if not folder.is_dir():

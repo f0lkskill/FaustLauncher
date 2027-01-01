@@ -43,6 +43,7 @@ class ResourceTargetPlanner:
         Args:
             selected_dir_names: 需要选中的皮肤目录名或皮肤 ID；为空表示全部启用。
         """
+        # 1. 收集启用皮肤，并按调用方指定的目录名/ID 过滤。
         skins = discover_mods(self.paths)
         if selected_dir_names:
             wanted = {str(item).strip() for item in selected_dir_names if str(item).strip()}
@@ -61,6 +62,7 @@ class ResourceTargetPlanner:
             )
             return plan
 
+        # 2. 解析游戏资源索引，准备按人格编号查询 bundle。
         records = parse_catalog(self.paths)
         if not records:
             plan.issues.append(
@@ -73,11 +75,14 @@ class ResourceTargetPlanner:
             return plan
         bundles_by_pid = index_personalities(records)
 
+        # 3. 逐个皮肤合并资源到目标 bundle 计划。
         for skin in plan.selected:
             plan.issues.extend(
                 PlanIssue(level=ConflictLevel.WARNING, code="SKIN_WARNING", message=text)
                 for text in skin.warnings
             )
+
+            # 3.1 检查目标类型与人格编号。
             if skin.target_kind != "personality" or skin.personality_id <= 0:
                 plan.issues.append(
                     PlanIssue(
@@ -88,6 +93,8 @@ class ResourceTargetPlanner:
                     )
                 )
                 continue
+
+            # 3.2 只使用已经缓存到本地的 bundle。
             role_map = bundles_by_pid.get(skin.personality_id, {})
             cached_roles = {
                 role: info for role, info in role_map.items()
@@ -105,10 +112,12 @@ class ResourceTargetPlanner:
                 )
                 continue
 
+            # 3.3 收集该皮肤各资源目录中的 PNG 文件。
             illusts = _collect_pngs(skin.illust_dir)
             spine_tex = _collect_pngs(skin.spine_dir)
             frames = _collect_pngs(skin.sd_dir)
 
+            # 3.4 按目标 bundle 合并资源，已存在的同名资源保留先加载的。
             for role, record in cached_roles.items():
                 key = BundleKey.personality(skin.personality_id, role)
                 target = plan.bundles.get(key)
@@ -127,6 +136,7 @@ class ResourceTargetPlanner:
                     for name, path in frames.items():
                         target.sd_frames.setdefault(name, path)
 
+        # 4. 清理空计划并补充无修改提示。
         plan.bundles = {k: v for k, v in plan.bundles.items() if not v.empty}
         if not plan.bundles and not plan.blocked:
             plan.issues.append(

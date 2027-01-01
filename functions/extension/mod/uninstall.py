@@ -104,10 +104,13 @@ def collect_pack_scan_items(
     log=None,
 ) -> list[dict[str, Any]]:
     """根据清单生成强卸载扫描项。"""
+    # 1. 读取清单中记录的目标索引，没有记录时直接返回。
     stored = read_skin_targets(mod_root)
     if not stored:
         return []
     cfg = build_project_config(game_path, launcher_mods_dir, mod_root=mod_root)
+
+    # 2. 单 Mod 卸载时，先计算该 Mod 可能拥有的目标范围。
     candidates: set[str] | None = None
     if mod_name:
         folder = os.path.join(launcher_mods_dir, mod_name)
@@ -115,19 +118,27 @@ def collect_pack_scan_items(
             return []
         candidates = _mod_candidates(folder, cfg)
 
+    # 3. 逐个目标解析为实际游戏路径，并转换成强卸载扫描项。
     items: list[dict[str, Any]] = []
     for entry in stored:
         target = entry["target"]
+
+        # 3.1 按 Mod 归属过滤，避免单 Mod 卸载影响其他皮肤。
         if candidates is not None and not any(_matches(c, target) for c in candidates):
             continue
+
+        # 3.2 把目标标识解析成游戏文件路径。
         resolved = resolve_skin_target(target, cfg)
         if resolved is None:
             continue
         kind, path = resolved
+
+        # 3.3 carra2 目标按现有卸载约定使用 <hash1> 缓存目录。
         if kind == "carra2" and Path(path).name == "__data":
             target_path = str(Path(path).parent.parent)
         else:
             target_path = path
+
         items.append(
             {
                 "name": f"pack:{target}",
@@ -146,8 +157,16 @@ def collect_pack_scan_items(
 
 def prune_skin_targets(mod_root: str, restored_targets) -> None:
     """移除已还原目标并失效加载器已应用状态。"""
+    # 1. 清单不存在时无需处理。
     if not os.path.isfile(manifest_path(mod_root)):
         return
+
+    # 2. 从目标索引中剔除本次已还原的目标。
     restored = {str(item) for item in (restored_targets or []) if item}
-    remaining = [entry for entry in read_skin_targets(mod_root) if entry["target"] not in restored]
+    remaining = [
+        entry for entry in read_skin_targets(mod_root)
+        if entry["target"] not in restored
+    ]
+
+    # 3. 失效已应用状态，保证下次加载会按当前启用集合重新执行。
     invalidate_loader(mod_root, skin_targets=remaining)
