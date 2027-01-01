@@ -375,7 +375,7 @@ def _init_package_dir(path: Path, name: str, kind: str) -> None:
             _write_json(path / INFO_MOD_NAME, {
                 "name": name, "desc": "", "version": "0.0.1",
                 "authors": {}, "settings": {"enable": True}, "requires": [],
-                "single_file": True, "file_names": [],
+                "file_names": [],
             })
     except OSError:
         pass
@@ -1096,9 +1096,11 @@ def refresh_mod_manifest(name) -> list:
     info_path = pkg / INFO_MOD_NAME
     info = _read_json(info_path)
     files = scan_load_files(name)
-    if info.get("file_names") != files or info.get("single_file") is not True:
+    if not isinstance(info, dict):
+        info = {}
+    if info.get("file_names") != files or "single_file" in info:
         info["file_names"] = files
-        info["single_file"] = True
+        info.pop("single_file", None)
         _write_json(info_path, info)
     _refresh_launcher_manifest(pkg, files)
     return files

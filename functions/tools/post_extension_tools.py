@@ -132,14 +132,14 @@ def _validate_wrap_source(source_folder):
         return 'Assets 必须是文件夹'
     return None
 
-def wrap_mod(source_folder, info=None, icon_path=None, extra_files=None, single_file=False):
-    """wrapMod相关处理。"""
+def wrap_mod(source_folder, info=None, icon_path=None, extra_files=None, files_only=False):
+    """wrapMod相关处理；files_only 只决定包装输入布局，不进入 Mod 元信息。"""
     source = (source_folder or '').strip()
     if not source:
         return False, '请先选择原始文件夹'
     if not os.path.isdir(source):
         return False, f'原始文件夹不存在: {source}'
-    if not single_file:
+    if not files_only:
         err = _validate_wrap_source(source)
         if err:
             return False, err
@@ -160,7 +160,7 @@ def wrap_mod(source_folder, info=None, icon_path=None, extra_files=None, single_
                 return False, f'mods 下已存在同名 Mod: {target}'
             os.makedirs(target, exist_ok=True)
             created_target = True
-            if not single_file:
+            if not files_only:
                 for entry in ('installer.bat', 'uninstaller.bat', 'assets', 'changes.json'):
                     real = entries.get(entry)
                     if not real:
@@ -204,8 +204,6 @@ def wrap_mod(source_folder, info=None, icon_path=None, extra_files=None, single_
         info_json['version'] = (info.get('version') or '0.0.1').strip() or '0.0.1'
         info_json['file_names'] = file_names
         info_json['settings'] = {'enable': True}
-        if single_file:
-            info_json['single_file'] = True
         write_json(os.path.join(target, 'mod_info.json'), info_json, indent=4)
         return True, f'Mod 包装完成: {target}'
     except Exception as e:

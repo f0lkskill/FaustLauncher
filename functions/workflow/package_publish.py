@@ -81,6 +81,7 @@ def save_info(name, data) -> dict:
     # “信息”就会把依赖声明抹掉，发布后启动器下载时不会补依赖。
     _, existing = core.package_info(name)
     info = dict(existing) if isinstance(existing, dict) else {}
+    info.pop("single_file", None)
     info.update({
         "name": (str(data.get("name") or name)).strip() or name,
         "desc": str(data.get("desc") or "").strip(),
@@ -98,7 +99,6 @@ def save_info(name, data) -> dict:
     if kind == "addon":
         info_file = core.INFO_ADDON_NAME
     else:
-        info["single_file"] = True
         info["file_names"] = core.scan_load_files(name)
         info_file = core.INFO_MOD_NAME
 

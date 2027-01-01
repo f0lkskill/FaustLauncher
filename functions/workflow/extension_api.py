@@ -127,7 +127,10 @@ class ExtensionToolsMixin:
                         result.append({
                             "name": d,
                             "path": path,
-                            "wrapped": os.path.isfile(os.path.join(path, "mod_info.json")),
+                            "wrapped": (
+                                os.path.isfile(os.path.join(path, "mod_info.json"))
+                                or os.path.isfile(os.path.join(path, "pack.json"))
+                            ),
                         })
         except Exception as e:
             print(f"[Extensions] 获取工作区列表失败: {e}")
@@ -276,13 +279,14 @@ class ExtensionToolsMixin:
         except Exception as e:
             return {"ok": False, "error": str(e)}
 
-    def scan_mod_files(self, folder, single_file=False):
+    def scan_mod_files(self, folder, files_only=False):
+        """扫描包装源文件；files_only 只影响包装输入，不写入 Mod 元信息。"""
         folder = (folder or "").strip()
         if not folder:
             return {"ok": False, "files": [], "error": "请先选择原始文件夹"}
         if not os.path.isdir(folder):
             return {"ok": False, "files": [], "error": f"原始文件夹不存在: {folder}"}
-        if not single_file:
+        if not files_only:
             err = pet._validate_wrap_source(folder)
             if err:
                 return {"ok": False, "files": [], "error": err}
@@ -302,7 +306,7 @@ class ExtensionToolsMixin:
             icon_path = data.get("icon_path") or None
             ok, msg = pet.wrap_mod(data.get("folder", ""), info=info,
                                    icon_path=icon_path,
-                                   single_file=bool(data.get("single_file")))
+                                   files_only=bool(data.get("files_only")))
             return {"ok": ok, "msg": msg}
         except Exception as e:
             return {"ok": False, "msg": f"包装 Mod 失败: {e}"}

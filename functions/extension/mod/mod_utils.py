@@ -65,12 +65,18 @@ def _decode_output(data):
     return data.decode('utf-8', errors='replace')
 
 
-# 投放目录里的清单文件名：唯一记录投放文件、来源与指纹的状态文件
-MANIFEST_NAME = "launcher_manifest.json"
-# 清单结构版本：顶层文件名 -> 条目，另含 __meta__ / __loader__ 两个保留键
-MANIFEST_VERSION = 2
-META_KEY = "__meta__"
-LOADER_KEY = "__loader__"
+# 统一清单读写集中在 mod_loader.manifest_store；这里保留原名称作为兼容别名
+from functions.extension.mod_loader.manifest_store import (  # noqa: E402
+    LOADER_KEY,
+    MANIFEST_NAME,
+    MANIFEST_VERSION,
+    META_KEY,
+    is_reserved as _is_reserved,
+    manifest_path as _manifest_path,
+    read_manifest as _read_manifest,
+    write_manifest as _write_manifest,
+)
+
 # loader 的实时运行状态（阶段进度 / 线程状态），与投放清单分开存放
 LOADER_STATE_NAME = "loader_state.json"
 # 旧版分散状态文件：内容不迁移，但每次加载都兜底删除，避免残留干扰
@@ -79,30 +85,6 @@ LEGACY_STATE_FILES = ("single_mods.json", "loader_progress.txt", "loader_threads
 _ORPHAN_DIR_NAME = "_orphan"
 # 旧版差分包版本标记的后缀：`<xxx>.rebank.src`，仅为兼容读取，不再写入
 STAMP_SUFFIX = ".src"
-
-
-def _is_reserved(name: str) -> bool:
-    """判断清单键是否为保留键（不是投放文件）。
-
-    Args:
-        name: 清单顶层的键名。
-
-    Returns:
-        `__meta__` / `__loader__` 返回 True。
-    """
-    return name in (META_KEY, LOADER_KEY)
-
-
-def _manifest_path(mod_root: str) -> str:
-    """返回投放目录下清单文件的完整路径。
-
-    Args:
-        mod_root: 投放目录（`%APPDATA%/LimbusCompanyMods`）。
-
-    Returns:
-        清单文件路径，如 `.../LimbusCompanyMods/launcher_manifest.json`。
-    """
-    return os.path.join(mod_root, MANIFEST_NAME)
 
 
 def _purge_legacy_state_files(mod_root: str) -> None:
@@ -119,64 +101,6 @@ def _purge_legacy_state_files(mod_root: str) -> None:
         path = os.path.join(mod_root, name)
         if os.path.isfile(path):
             _remove_quietly(path, "旧状态文件")
-
-
-def _read_manifest(mod_root: str) -> Dict[str, Any]:
-    """读取投放清单。
-
-    清单只是「上一轮状态的缓存」，不是权威数据：文件缺失、内容损坏、不是
-    字典时都返回空字典，让调用方按「第一次运行」处理，绝不能因此中断加载。
-
-    Args:
-        mod_root: 投放目录。
-
-    Returns:
-        清单内容字典；读取失败时返回 `{}`。
-    """
-    try:
-        with open(_manifest_path(mod_root), "r", encoding="utf-8") as f:
-            data = json.load(f)
-        return data if isinstance(data, dict) else {}
-    except (OSError, ValueError):
-        return {}
-
-
-def _write_manifest(mod_root: str, entries: Dict[str, Dict[str, Any]],
-                    loader: Dict[str, Any] | None = None) -> None:
-    """写入统一投放清单（先写临时文件再原子替换）。
-
-    顶层就是「文件名 -> 条目」的字典，另加 `__meta__`（版本/写入时间）和
-    可选的 `__loader__`（loader 上次应用状态）。用 `os.replace` 而不是直接
-    覆盖，避免写到一半崩溃留下半截 JSON。
-
-    Args:
-        mod_root: 投放目录。
-        entries: 文件名到条目字典的映射；每个条目含 `kind`（`package` /
-            `manual`）、`source`（来源 Mod 名或 None）、`origin`（源文件名）、
-            `derived`（`rebank` / None）与 `fingerprint`；`.rebank` 条目还含
-            `built_from`（构建时源 bank 指纹）与 `result`（`rebank` / `same`）。
-        loader: loader 已应用状态；None 表示清除该状态，强制下次重新应用。
-    """
-    tmp = _manifest_path(mod_root) + ".tmp"
-    try:
-        payload = {name: info for name, info in entries.items()
-                   if not _is_reserved(name)}
-        payload[META_KEY] = {
-            "version": MANIFEST_VERSION,
-            "written": datetime.datetime.now().isoformat(timespec="seconds"),
-        }
-        if loader is not None:
-            payload[LOADER_KEY] = loader
-        with open(tmp, "w", encoding="utf-8") as f:
-            json.dump(payload, f, ensure_ascii=False, indent=2)
-        os.replace(tmp, _manifest_path(mod_root))
-    except OSError as e:
-        print(f"写入 mod 清单失败: {e}", flush=True)
-    finally:
-        try:
-            os.remove(tmp)
-        except OSError:
-            pass
 
 
 def _read_stamp(path: str) -> str:
