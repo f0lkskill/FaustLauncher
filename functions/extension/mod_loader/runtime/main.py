@@ -223,9 +223,16 @@ def _pack_selection_signature() -> list:
 
 def _ensure_launcher_imports() -> None:
     """Expose the launcher source root when running the loader from source."""
-    root = os.path.dirname(os.path.dirname(os.path.dirname(file_dir)))
-    if os.path.isdir(os.path.join(root, "functions")) and root not in sys.path:
-        sys.path.insert(0, root)
+    cur = os.path.abspath(file_dir)
+    for _ in range(8):
+        if os.path.isdir(os.path.join(cur, "functions")):
+            if cur not in sys.path:
+                sys.path.insert(0, cur)
+            return
+        parent = os.path.dirname(cur)
+        if parent == cur:
+            break
+        cur = parent
 
 
 def _check_single_mod_manifest(folder: str, pack_signature=None) -> bool:
@@ -403,8 +410,7 @@ logging.basicConfig(
     handlers=[file_handler, console_handler]
 )
 
-logging.info("Limbus Mod Loader 版本: v0.2.11")
-logging.info("汉化 & 改装 Made By FolkSkill")
+logging.info("[Mod] 加载器启动")
 
 if _opts.get("game_path"):
     game_path = os.path.abspath(os.path.expanduser(_opts["game_path"]))
@@ -413,7 +419,6 @@ elif _opts.get("game_exe"):
 else:
     game_path = ""
 
-logging.info("游戏路径: %s", game_path or "(未指定)")
 if _opts["package_only"]:
     logging.info("运行模式: 只打包 (package-only), 工作目录: %s", mod_zips_root_path)
 
@@ -710,7 +715,7 @@ if __name__ == "__main__":
         # 未指定时的默认值：与启动器设置默认值(5)对齐，方便直接用 qs.bat/命令行启动也能并行
         thread_count = _resolve_thread_count(_opts)
         
-        logging.info(f"使用 {thread_count} 个线程进行并行处理")
+        logging.info("[Mod] 并行进程: %d", thread_count)
         
         # 并行执行carra2处理（压缩/提取）和rebank处理（音效）
         tmp_asset_root = tempfile.mkdtemp()

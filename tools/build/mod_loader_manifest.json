@@ -1,0 +1,38 @@
+{
+  "components": {
+    "runtime": {
+      "source": "functions/extension/mod_loader/runtime",
+      "upstream": "LEAGUE-OF-NINE/LimbusModLoader (FolkSkill modified loader) + local unified Mod lifecycle",
+      "entry": "main.py",
+      "build": "PyInstaller onedir -> resources/mod_loader/yisangModLoader.exe; collect functions.extension.mod_loader hidden imports and Python deps"
+    },
+    "skin_engine": {
+      "source": "functions/extension/mod_loader",
+      "upstream": "LimbusSkinManager",
+      "version": "2.6.4",
+      "license": "MIT (functions/extension/mod_loader/LICENSE_LIMBUS_SKIN_MANAGER.txt)",
+      "notes": "manifest/planner/patchers/voice helpers merged directly; locale/Lang and .state transaction/ledger systems intentionally excluded"
+    },
+    "fmodbank": {
+      "source": "functions/extension/mod_loader/runtime/fmodbank.py",
+      "upstream": "FMOD Bank Tools Python wrapper (bundled with LimbusModLoader)",
+      "dlls": [
+        {
+          "name": "fmod64.dll",
+          "sha256": "c914d9ec1befc30211a669eee661c37e39b724919886e61945849446e27fe21f"
+        },
+        {
+          "name": "fsbank64.dll",
+          "sha256": "83131dc5947cc2201382abf23461f101cc5f67954b027b60442520eaecab9bde"
+        },
+        {
+          "name": "libfsbvorbis64.dll",
+          "sha256": "b9bd6cd999f52bec64324e7d447bef8cbf215b0b00c0e03b7b5b47f2a021a63b"
+        }
+      ],
+      "dll_source": "FMOD Studio API / FSBANK redistributables shipped with LimbusModLoader; DLLs are not committed to git",
+      "build": "verify sha256 from local resources/mod_loader/_internal or FMOD SDK, then copy into the loader _internal directory during packaging"
+    }
+  },
+  "python_dependencies": "requirements/mod_loader.txt (installed into the FaustLauncher main environment; no standalone resources/mod_loader/_internal/venv)"
+}

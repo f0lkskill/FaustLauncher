@@ -3,6 +3,7 @@
 import glob
 import subprocess
 import os
+import sys
 import threading
 
 from functions.base.config.settings_manager import get_settings_manager
@@ -238,8 +239,13 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
         clean_args.append('--only-clean')
 
     root = project_root()
-    loader_py = os.path.join(root, "resources", "mod_loader", "_internal", "venv", "Bins", "python.exe")
-    loader_script = os.path.join(root, "resources", "mod_loader", "_internal", "main.py")
+    runtime_dir = os.path.join(root, "functions", "extension", "mod_loader", "runtime")
+    loader_script = os.path.join(runtime_dir, "main.py")
+    frozen = bool(getattr(sys, "frozen", False))
+    source_available = (not frozen) and os.path.isfile(loader_script)
+    # Dependencies are managed by the launcher environment; no separate
+    # resources/mod_loader/_internal/venv is required.
+    loader_py = sys.executable
 
     # launcher-mode 下必须走 venv 直跑的 _internal/main.py。yisangModLoader.exe 是
     # PyInstaller 打包的，main.py 被编进了 PYZ，改 _internal/main.py 对它无效：它不认识
@@ -255,16 +261,11 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
         pack_available = has_enabled_pack_skins(mods_root)
     except Exception:
         pack_available = False
-    use_source = (
+    use_source = source_available and (
         launcher_mode or only_clean or pack_available
-        or (no_clean and not external_available)
+        or not external_available or (no_clean and not external_available)
     )
-    mods_args = ["--mods-root", mods_root] if use_source else []
-    if use_source and not (os.path.isfile(loader_py) and os.path.isfile(loader_script)):
-        if only_clean:
-            print("内置 mod loader 源码不可用, 无法执行仅清理, 直接启动游戏")
-            return _start_game(launcher_mode)
-        use_source = False
+    mods_args = ["--mods-root", mods_root]
 
     # 清掉上一次留下的 loader_state.json，避免进度窗口把旧的 LAUNCH 状态
     # 当成“本次已启动”而立刻隐藏。
@@ -290,7 +291,7 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
     if external_available:
         print(f"使用外部 mod loader 启动: {extra_mod_loader}, 线程数: {thread_count}")
         flags = subprocess.CREATE_NO_WINDOW if _settings.get_setting("hide_mod_load") else 0
-        subprocess.Popen([extra_mod_loader, game_exe, f"--threads={thread_count}", *mode_args, *clean_args], # type: ignore
+        subprocess.Popen([extra_mod_loader, game_exe, f"--threads={thread_count}", *mode_args, *clean_args, *mods_args], # type: ignore
                          creationflags=flags) # type: ignore
         return
 
@@ -299,15 +300,20 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
         print(f"使用内置 mod loader 启动: {builtin_exe}")
         flags = subprocess.CREATE_NO_WINDOW if _settings.get_setting("hide_mod_load") else 0
         proc = subprocess.Popen([builtin_exe, game_exe, f"--threads={thread_count}",
-                                 *mode_args, *clean_args], creationflags=flags)
+                                 *mode_args, *clean_args, *mods_args], creationflags=flags)
         _open_progress_when_active(proc)
         return
 
-    print("使用内置 mod loader (venv 直跑) 启动...")
-    if not mods_args:
-        mods_args = ["--mods-root", mods_root]
-    proc = subprocess.Popen([loader_py, loader_script, game_exe, f"--threads={thread_count}",
-                             *mode_args, *clean_args, *mods_args], creationflags=subprocess.CREATE_NO_WINDOW)
+    if source_available:
+        proc = subprocess.Popen([loader_py, loader_script, game_exe, f"--threads={thread_count}",
+                                 *mode_args, *clean_args, *mods_args], creationflags=subprocess.CREATE_NO_WINDOW)
+        _open_progress_when_active(proc)
+        return
+    if only_clean:
+        print("内置 mod loader 不可用, 无法执行仅清理, 直接启动游戏")
+        return _start_game(launcher_mode)
+    print("未找到可用的 mod loader, 直接启动游戏")
+    return _start_game(launcher_mode)
     _open_progress_when_active(proc)
 
 

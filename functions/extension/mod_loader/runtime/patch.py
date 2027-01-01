@@ -149,7 +149,7 @@ def detect_lunartique_mods(mod_zips_root: str, max_threads: int = None):
         return
 
     # 多线程模式：使用信号量控制并发
-    logging.info("使用 %d 个线程并行压缩 lunartique 模组", max_threads)
+    logging.debug("使用 %d 个线程并行压缩 lunartique 模组", max_threads)
     semaphore = threading.Semaphore(max_threads)
     threads = []
 
@@ -188,7 +188,7 @@ def _extract_one(mod_zip: str, mod_asset_root: str, thread_name: str = None):
     mod_zip = os.path.normpath(mod_zip)
     try:
         with ZipFile(mod_zip) as z:
-            logging.info("正在提取 %s", mod_zip)
+            logging.debug("正在提取 %s", mod_zip)
             z.extractall(mod_asset_root)
         if thread_name:
             progress.thread_complete(thread_name, f"完成: {os.path.basename(mod_zip)}")
@@ -213,7 +213,7 @@ def extract_assets(mod_asset_root: str, mod_zips_root: str, max_threads: int = 1
             _extract_one(mod_zip, mod_asset_root)
     else:
         # 多线程模式
-        logging.info("使用 %d 个线程并行提取 carra 资源", max_threads)
+        logging.debug("使用 %d 个线程并行提取 carra 资源", max_threads)
         semaphore = threading.Semaphore(max_threads)
         threads = []
 
@@ -249,7 +249,7 @@ def cleanup_assets(bundle_data=bundle_data_paths):
     （旧版一旦 os.replace 报错就直接跳出, 结果 main.cleanup_assets 里
      紧跟在后面的 sound.restore_sound 一起被跳过, 音效也回不去原版）
     """
-    logging.info("正在恢复数据")
+    logging.debug("正在恢复数据")
     failed = []
     for bundle_root in bundle_data():
         bundle_path = os.path.join(bundle_root, "__data")
@@ -288,9 +288,9 @@ def _restore_one_bundle(bundle_path: str, new_path: str) -> bool:
             logging.warning("删除多余备份 %s 失败: %s", new_path, e)
         return True
 
-    logging.info("正在恢复 %s", bundle_path)
+    logging.debug("正在恢复 %s", bundle_path)
     if replace_file_with_retry(new_path, bundle_path, copy_fallback=True):
-        logging.info("已还原原版 bundle: %s", bundle_path)
+        logging.debug("已还原原版 bundle: %s", bundle_path)
         return True
     return False
 
@@ -388,7 +388,7 @@ def _merge_script_types(serialized_file: SerializedFile, entry: dict) -> None:
         item.local_identifier_in_file = local_id
         serialized_file.script_types.append(item)
     if len(wanted) > len(current):
-        logging.info("- 补充 %d 个脚本类型索引", len(wanted) - len(current))
+        logging.debug("- 补充 %d 个脚本类型索引", len(wanted) - len(current))
 
 
 def _merge_externals(serialized_file: SerializedFile, entry: dict) -> None:
@@ -416,7 +416,7 @@ def _merge_externals(serialized_file: SerializedFile, entry: dict) -> None:
         item.type = desc.get("type")
         serialized_file.externals.append(item)
     if len(wanted) > len(current):
-        logging.info("- 补充 %d 个外部引用", len(wanted) - len(current))
+        logging.debug("- 补充 %d 个外部引用", len(wanted) - len(current))
 
 
 def _build_type_resolver(serialized_file: SerializedFile, entry: Optional[dict]):
@@ -482,7 +482,7 @@ def _build_type_resolver(serialized_file: SerializedFile, entry: Optional[dict])
         index = len(serialized_file.types) - 1
         signature_to_index[signature] = index
         cache[type_id] = index
-        logging.info("- 补充 Mod 新增类型索引 %d -> %d (class %d)",
+        logging.debug("- 补充 Mod 新增类型索引 %d -> %d (class %d)",
                      type_id, index, serialized_type.class_id)
         return index
 
@@ -522,7 +522,7 @@ def _apply_carra2_resources(bundle: BundleFile, mod_path: str) -> None:
         writer.name = entry
         writer.write(data)
         bundle.files[entry] = writer
-        logging.info("- 替换资源节点 %s (%.1f MB)", entry, len(data) / 1048576)
+        logging.debug("- 替换资源节点 %s (%.1f MB)", entry, len(data) / 1048576)
 
 
 def patch_bundle_asset(env: UnityPy.Environment, mod_path: str):
@@ -537,7 +537,7 @@ def patch_bundle_asset(env: UnityPy.Environment, mod_path: str):
             # 旧版这里直接 return: 一旦这些节点排在前面, 整个 bundle 一个对象都不会注入,
             # 表现为"mod 没生效但日志显示修补成功" -> 改成 continue
             # 这是每个带 .resS 的 bundle 都会走到的正常分支, 所以用 INFO, 不用 WARNING 惊吓用户
-            logging.info("- 跳过非序列化节点 %s（.resS/.resource 资源节点, 属正常）", type(f).__name__)
+            logging.debug("- 跳过非序列化节点 %s（.resS/.resource 资源节点, 属正常）", type(f).__name__)
             continue
 
         entry = type_meta.get(f.name)
@@ -563,7 +563,7 @@ def patch_bundle_asset(env: UnityPy.Environment, mod_path: str):
                 if not isinstance(obj, ObjectReader):
                     logging.error("- 对象不是 ObjectReader，什么情况？")
                     continue
-                # logging.info("- 正在加载 %s", mod_part_path)
+                # logging.debug("- 正在加载 %s", mod_part_path)
                 expected_type = type_id
                 if type_id > 0 and resolver:
                     mapped = resolver(type_id)
@@ -584,7 +584,7 @@ def patch_bundle_asset(env: UnityPy.Environment, mod_path: str):
                         logging.warning("- 未知类型索引 %d 对应 %s, 已跳过", type_id, mod_part_path)
                         continue
                 serialized_type = f.types[mapped_type_id]
-                # logging.info("- 添加未使用的模组资源类型 %d: %s", type_id, mod_part_path)
+                # logging.debug("- 添加未使用的模组资源类型 %d: %s", type_id, mod_part_path)
                 with open(mod_part_path, "rb") as mf:
                     data = lzma.decompress(mf.read(), format=lzma.FORMAT_XZ)
                 obj = ObjectReader(
@@ -620,7 +620,6 @@ def _patch_one_bundle(bundle_root: str, mod_asset_root: str, thread_name: str = 
         os.chmod(bundle_path, 0o777)
         if thread_name:
             progress.thread_update(thread_name, "备份", os.path.basename(bundle_path))
-        logging.info("已备份 %s", bundle_path)
         had_backup = os.path.isfile(new_path)
         pre_patch_path = bundle_path + ".prepatch"
         if had_backup:
@@ -635,7 +634,6 @@ def _patch_one_bundle(bundle_root: str, mod_asset_root: str, thread_name: str = 
         try:
             if thread_name:
                 progress.thread_update(thread_name, "UnityPy 加载", os.path.basename(bundle_path))
-            logging.info("正在修补 %s", bundle_path)
             # 用 load_bundle 而不是 UnityPy.load(路径): 后者会留下一个直到进程结束
             # 都回收不掉的文件句柄, 导致游戏退出后还原 __original 报 WinError 32
             env = load_bundle(load_path)
@@ -647,8 +645,7 @@ def _patch_one_bundle(bundle_root: str, mod_asset_root: str, thread_name: str = 
                 progress.thread_update(thread_name, "保存", os.path.basename(bundle_path))
             with open(bundle_path, "wb") as out:
                 out.write(bundle.save(packer="original"))
-            logging.info("\u001b[92m* 修补完成 %s (%d) -> %s (%d)\u001b[0m", file_digest(load_path), os.path.getsize(load_path),
-                         file_digest(bundle_path), os.path.getsize(bundle_path), stacklevel=100)
+            logging.info("[Mod] 完成 bundle: %s", os.path.basename(os.path.dirname(bundle_path)))
             if thread_name:
                 progress.thread_complete(thread_name, f"完成: {os.path.basename(bundle_path)}")
         except Exception:
@@ -695,7 +692,7 @@ def patch_assets(mod_asset_root: str, bundle_data=bundle_data_paths, max_threads
                     if os.path.isdir(os.path.join(mod_asset_root, Path(b).parent.name))]
 
     # 诊断日志
-    logging.info("patch_assets: max_threads=%s, bundle_roots count=%d, roots=%s", max_threads, len(bundle_roots), bundle_roots[:5])
+    logging.debug("patch_assets: max_threads=%s, bundle_roots count=%d, roots=%s", max_threads, len(bundle_roots), bundle_roots[:5])
 
     if not bundle_roots:
         progress.thread_complete("data-patch-main", "无可修补的 bundle")
@@ -710,7 +707,7 @@ def patch_assets(mod_asset_root: str, bundle_data=bundle_data_paths, max_threads
         return
 
     # 多线程模式
-    logging.info("使用 %d 个线程并行修补 %d 个 bundle", max_threads, len(bundle_roots))
+    logging.debug("使用 %d 个线程并行修补 %d 个 bundle", max_threads, len(bundle_roots))
     progress.thread_update("data-patch-main", "并行修补", f"{len(bundle_roots)} 个 bundle，{max_threads} 线程")
     semaphore = threading.Semaphore(max_threads)
     threads = []

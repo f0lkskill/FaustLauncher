@@ -1,2 +1,3 @@
 # Keep the original Web/Tk entry point working after pip install -r requirements.txt.
 -r requirements/legacy.txt
+-r requirements/mod_loader.txt

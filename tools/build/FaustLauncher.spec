@@ -65,6 +65,15 @@ if _os.path.isdir(_web_src_dir):
             _dest = 'web' if _rel == '.' else _os.path.join('web', _rel)
             _datas.append((_src, _dest))
 
+# Mod loader 资源引擎依赖：UnityPy 的数据文件与原生扩展必须随包收集，
+# 不再依赖独立的 resources/mod_loader/_internal/venv。
+_unitypy_datas, _unitypy_binaries, _unitypy_hidden = [], [], []
+try:
+    from PyInstaller.utils.hooks import collect_all
+    _unitypy_datas, _unitypy_binaries, _unitypy_hidden = collect_all('UnityPy')
+except Exception:
+    pass
+
 # 显式收集 cffi, 确保 _cffi_backend 扩展模块一定被打包
 # (pywebview -> pythonnet -> clr_loader 均依赖 cffi)
 _cffi_datas, _cffi_binaries, _cffi_hidden = [], [], []
@@ -123,9 +132,26 @@ if _web_embedded:
 a = Analysis(
     [_os.path.join(_ROOT, 'main.py')],
     pathex=_pathex,
-    binaries=_cffi_binaries + _web_binaries,
-    datas=_datas + _cffi_datas + _web_datas,
-    hiddenimports=_cffi_hidden + _web_hidden + (['web_config_data'] if _web_embedded else []) + [
+    binaries=_cffi_binaries + _web_binaries + _unitypy_binaries,
+    datas=_datas + _cffi_datas + _web_datas + _unitypy_datas,
+    hiddenimports=_cffi_hidden + _web_hidden + _unitypy_hidden + (['web_config_data'] if _web_embedded else []) + [
+    # 统一 Mod 加载器（pack 皮肤资源 + 传统文件路线）
+    'functions.extension.mod_loader',
+    'functions.extension.mod_loader.mod_info',
+    'functions.extension.mod_loader.manifest_store',
+    'functions.extension.mod_loader.dispatcher',
+    'functions.extension.mod_loader.pack_apply',
+    'functions.extension.mod_loader.planner',
+    'functions.extension.mod_loader.skin_manifest',
+    'functions.extension.mod_loader.environment',
+    'functions.extension.mod_loader.external_sd',
+    'functions.extension.mod_loader.uninstall',
+    'functions.extension.mod_loader.patchers.bundle_patcher',
+    'functions.extension.mod_loader.patchers.fx_patcher',
+    'functions.extension.mod_loader.patchers.spine_patcher',
+    'functions.extension.mod_loader.patchers.sd_frame_builder',
+    'functions.extension.mod_loader.patchers.atlas_packer',
+    'functions.extension.mod_loader.patchers.voice_patcher',
     # hook 子系统：偏移索引（懒加载 + capstone 在 try 里 import，显式列一下更稳）
     'functions.hook',
     'functions.hook.updater',

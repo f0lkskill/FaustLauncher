@@ -1,0 +1,7 @@
+UnityPy>=1.25.0
+lz4>=4.3.3
+xxhash>=3.5.0
+fsspec>=2024.9.0
+Pillow>=10.4.0
+etcpak>=0.9.8
+texture2ddecoder>=1.0.5
