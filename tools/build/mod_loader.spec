@@ -1,15 +1,15 @@
 # -*- mode: python ; coding: utf-8 -*-
 """PyInstaller spec for the unified Mod loader runtime (yisangModLoader.exe).
 
-Built from functions/extension/mod_loader/runtime/main.py with the unified
-mod_loader package available as hidden imports. FMOD DLLs are not committed;
+Built from functions/extension/mod/runtime/main.py with the unified
+mod package available as hidden imports. FMOD DLLs are not committed;
 build_mod_loader.py verifies/copies them into the loader _internal directory.
 """
 import os as _os
 import sys as _sys
 
 _ROOT = _os.path.abspath(_os.path.join(SPECPATH, '..', '..'))
-_RUNTIME = _os.path.join(_ROOT, 'functions', 'extension', 'mod_loader', 'runtime')
+_RUNTIME = _os.path.join(_ROOT, 'functions', 'extension', 'mod', 'runtime')
 if _ROOT not in _sys.path:
     _sys.path.insert(0, _ROOT)
 
@@ -32,21 +32,21 @@ if _dll_dir and _os.path.isdir(_dll_dir):
             _binaries.append((_p, '.'))
 
 _hidden += [
-    'functions.extension.mod_loader',
-    'functions.extension.mod_loader.mod_info',
-    'functions.extension.mod_loader.manifest_store',
-    'functions.extension.mod_loader.pack_apply',
-    'functions.extension.mod_loader.planner',
-    'functions.extension.mod_loader.skin_manifest',
-    'functions.extension.mod_loader.environment',
-    'functions.extension.mod_loader.external_sd',
-    'functions.extension.mod_loader.uninstall',
-    'functions.extension.mod_loader.patchers.bundle_patcher',
-    'functions.extension.mod_loader.patchers.fx_patcher',
-    'functions.extension.mod_loader.patchers.spine_patcher',
-    'functions.extension.mod_loader.patchers.sd_frame_builder',
-    'functions.extension.mod_loader.patchers.atlas_packer',
-    'functions.extension.mod_loader.patchers.voice_patcher',
+    'functions.extension.mod',
+    'functions.extension.mod.mod_info',
+    'functions.extension.mod.manifest_store',
+    'functions.extension.mod.pack_apply',
+    'functions.extension.mod.planner',
+    'functions.extension.mod.skin_manifest',
+    'functions.extension.mod.environment',
+    'functions.extension.mod.external_sd',
+    'functions.extension.mod.uninstall',
+    'functions.extension.mod.patchers.bundle_patcher',
+    'functions.extension.mod.patchers.fx_patcher',
+    'functions.extension.mod.patchers.spine_patcher',
+    'functions.extension.mod.patchers.sd_frame_builder',
+    'functions.extension.mod.patchers.atlas_packer',
+    'functions.extension.mod.patchers.voice_patcher',
     'UnityPy', 'lz4', 'xxhash', 'fsspec', 'PIL',
 ]
 

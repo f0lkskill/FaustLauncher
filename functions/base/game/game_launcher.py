@@ -583,7 +583,7 @@ class GameLauncher:
             has_pack_lang = False
             if kind == 'mods':
                 try:
-                    from functions.extension.mod_loader import pack_lang
+                    from functions.extension.mod import pack_lang
                     has_pack_lang = pack_lang.has_pack_lang_patches(dir_path)
                 except Exception as exc:
                     print(f"  警告: 检查 {src_name} 的 pack 语言补丁失败: {exc}")
@@ -613,7 +613,7 @@ class GameLauncher:
             if has_pack_lang:
                 target_folder = cur_folder or self._current_lang_folder(lang_data_dir)
                 if target_folder:
-                    from functions.extension.mod_loader import pack_lang
+                    from functions.extension.mod import pack_lang
                     def _snapshot_pack_lang(game_file, _bd=backup_dir, _idx=index):
                         nonlocal index_dirty
                         if self._snapshot_before_patch(

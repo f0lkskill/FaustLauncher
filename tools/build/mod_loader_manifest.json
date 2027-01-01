@@ -1,20 +1,20 @@
 {
   "components": {
     "runtime": {
-      "source": "functions/extension/mod_loader/runtime",
+      "source": "functions/extension/mod/runtime",
       "upstream": "LEAGUE-OF-NINE/LimbusModLoader (FolkSkill modified loader) + local unified Mod lifecycle",
       "entry": "main.py",
-      "build": "PyInstaller onedir -> resources/mod_loader/yisangModLoader.exe; collect functions.extension.mod_loader hidden imports and Python deps"
+      "build": "PyInstaller onedir -> resources/mod_loader/yisangModLoader.exe; collect functions.extension.mod hidden imports and Python deps"
     },
     "skin_engine": {
-      "source": "functions/extension/mod_loader",
+      "source": "functions/extension/mod",
       "upstream": "LimbusSkinManager",
       "version": "2.6.4",
-      "license": "MIT (functions/extension/mod_loader/LICENSE_LIMBUS_SKIN_MANAGER.txt)",
-      "notes": "manifest/planner/patchers/voice helpers merged directly; locale/Lang and .state transaction/ledger systems intentionally excluded"
+      "license": "MIT (functions/extension/mod/LICENSE_LIMBUS_SKIN_MANAGER.txt)",
+      "notes": "manifest/planner/patchers/voice helpers merged directly; exclusive locale text handled by pack_lang, shared/global locale and .state transaction/ledger systems excluded"
     },
     "fmodbank": {
-      "source": "functions/extension/mod_loader/runtime/fmodbank.py",
+      "source": "functions/extension/mod/runtime/fmodbank.py",
       "upstream": "FMOD Bank Tools Python wrapper (bundled with LimbusModLoader)",
       "dlls": [
         {

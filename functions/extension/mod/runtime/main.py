@@ -208,8 +208,8 @@ def _pack_selection_signature() -> list:
         return []
     try:
         _ensure_launcher_imports()
-        from functions.extension.mod_loader.pack_apply import build_project_config
-        from functions.extension.mod_loader.skin_manifest import discover_mods
+        from functions.extension.mod.pack_apply import build_project_config
+        from functions.extension.mod.skin_manifest import discover_mods
 
         cfg = build_project_config(game_path or mods_root, mods_root)
         return sorted(
@@ -297,7 +297,7 @@ def _run_pack_route() -> list:
         return []
     try:
         _ensure_launcher_imports()
-        from functions.extension.mod_loader.pack_apply import apply_pack_route
+        from functions.extension.mod.pack_apply import apply_pack_route
 
         result = apply_pack_route(
             game_path,

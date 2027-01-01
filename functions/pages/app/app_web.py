@@ -907,7 +907,7 @@ def _resource_icon_path(base_dir, name):
     folder = os.path.join(base_dir, name)
     if os.path.basename(os.path.normpath(str(base_dir))) == 'mods':
         try:
-            from functions.extension.mod_loader import load_mod_info
+            from functions.extension.mod import load_mod_info
             info = load_mod_info(folder)
             if info is not None and info.icon_path is not None:
                 return str(info.icon_path)
@@ -1823,7 +1823,7 @@ def _find_local_dep(name, kind=None):
         for folder in sorted(os.listdir(root)):
             folder_path = os.path.join(root, folder)
             if dep_kind == 'mod':
-                from functions.extension.mod_loader import load_mod_info
+                from functions.extension.mod import load_mod_info
                 normalized = load_mod_info(folder_path)
                 if normalized is None:
                     continue
@@ -3423,7 +3423,7 @@ class AppApi:
         folder_path = os.path.join(root, local_dir)
         try:
             if kind == 'mod':
-                from functions.extension.mod_loader import load_mod_info
+                from functions.extension.mod import load_mod_info
                 normalized = load_mod_info(folder_path)
                 if normalized is None:
                     return {'ok': False, 'error': f'资源信息不存在: {local_dir}'}
@@ -3575,7 +3575,7 @@ class AppApi:
                 raise ValueError(f'插件格式不合格: {error}')
             return name
 
-        from functions.extension.mod_loader import load_mod_info
+        from functions.extension.mod import load_mod_info
         try:
             info = load_mod_info(directory, strict=True)
         except Exception as exc:
@@ -3839,7 +3839,7 @@ class AppApi:
         内容；把旧配置合并进去会让新版本声明的默认值、设置项被旧数据污染。
         """
         if kind == 'mod':
-            from functions.extension.mod_loader import load_mod_info
+            from functions.extension.mod import load_mod_info
             try:
                 normalized = load_mod_info(existing)
                 old_info = normalized.as_dict() if normalized is not None else {}
@@ -3941,7 +3941,7 @@ class AppApi:
         import os
         path = os.path.join('mods', str(name))
         try:
-            from functions.extension.mod_loader import load_mod_info, update_mod_settings
+            from functions.extension.mod import load_mod_info, update_mod_settings
             if load_mod_info(path) is None:
                 return {'error': f"Mod 信息文件不存在: {path}"}
             # 详情面板不再渲染 enable，保存时保留原有启用状态。
@@ -4119,7 +4119,7 @@ class AppApi:
         import os
         path = os.path.join('mods', str(name))
         try:
-            from functions.extension.mod_loader import load_mod_info, update_mod_settings
+            from functions.extension.mod import load_mod_info, update_mod_settings
             if load_mod_info(path) is None:
                 return {'error': f"Mod 信息文件不存在: {path}"}
             update_mod_settings(path, enabled=bool(enabled))
@@ -4600,7 +4600,7 @@ if %errorlevel% equ 0 (
                     return {'downloaded': True}
                 try:
                     if kind == 'mod':
-                        from functions.extension.mod_loader import load_mod_info
+                        from functions.extension.mod import load_mod_info
                         normalized = load_mod_info(path)
                         if normalized is None:
                             continue

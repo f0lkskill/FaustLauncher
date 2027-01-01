@@ -16,13 +16,8 @@ from functions.workflow import core
 
 
 def _loader_paths() -> tuple:
-    base = core.PROJECT_ROOT / "resources" / "mod_loader" / "_internal"
-    candidates = [
-        base / "venv" / "Bins" / "python.exe",
-        base / "venv" / "Scripts" / "python.exe",
-    ]
-    python_exe = next((p for p in candidates if p.is_file()), Path(sys.executable))
-    return python_exe, base / "main.py"
+    runtime = core.PROJECT_ROOT / "functions" / "extension" / "mod" / "runtime"
+    return Path(sys.executable), runtime / "main.py"
 
 
 def _read_progress(pkg: Path) -> str:

@@ -244,7 +244,7 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
     frozen = bool(getattr(sys, "frozen", False))
     source_available = (not frozen) and os.path.isfile(loader_script)
     # Dependencies are managed by the launcher environment; no separate
-    # resources/mod_loader/_internal/venv is required.
+    # embedded loader venv is required.
     loader_py = sys.executable
 
     # launcher-mode 下必须走 venv 直跑的 _internal/main.py。yisangModLoader.exe 是
@@ -257,7 +257,7 @@ def _start_with_mod_loader(launcher_mode: bool = False, only_clean: bool = False
     mods_root = os.path.join(root, "mods")
     pack_available = False
     try:
-        from functions.extension.mod_loader import has_enabled_pack_skins
+        from functions.extension.mod import has_enabled_pack_skins
         pack_available = has_enabled_pack_skins(mods_root)
     except Exception:
         pack_available = False

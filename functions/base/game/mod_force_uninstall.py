@@ -176,7 +176,7 @@ def _launcher_mod_files(mod_name: str = None):
         if not (os.path.isfile(info_path) or os.path.isfile(pack_path)):
             continue
         try:
-            from functions.extension.mod_loader.mod_info import load_mod_info
+            from functions.extension.mod.mod_info import load_mod_info
             normalized = load_mod_info(mod_path)
             info = normalized.as_dict() if normalized is not None else {}
         except Exception:
@@ -474,7 +474,7 @@ def scan(mod_name: str = None):
             })
     # Pack-route skin targets recorded in launcher_manifest.json::__loader__.
     try:
-        from functions.extension.mod_loader.uninstall import collect_pack_scan_items
+        from functions.extension.mod.uninstall import collect_pack_scan_items
         game_path = get_settings_manager().get_setting("game_path") or ""
         for item in collect_pack_scan_items(
             mod_name=mod_name,
@@ -790,7 +790,7 @@ def force_uninstall_all(*, dry_run: bool = False, log=None):
     result["orphans_cleaned"] = 0
     if not dry_run:
         try:
-            from functions.extension.mod_loader.uninstall import prune_skin_targets
+            from functions.extension.mod.uninstall import prune_skin_targets
             restored = {r.get("skin_target") for r in result.get("removed") or [] if r.get("skin_target")}
             prune_skin_targets(mods_dir(), restored)
         except Exception as exc:
@@ -867,7 +867,7 @@ def force_uninstall_mod(mod_name: str, *, dry_run: bool = False, log=None):
     result["package_cleaned"] = False
     if not dry_run:
         try:
-            from functions.extension.mod_loader.uninstall import prune_skin_targets
+            from functions.extension.mod.uninstall import prune_skin_targets
             restored = {r.get("skin_target") for r in result.get("removed") or [] if r.get("skin_target")}
             prune_skin_targets(mods_dir(), restored)
         except Exception as exc:

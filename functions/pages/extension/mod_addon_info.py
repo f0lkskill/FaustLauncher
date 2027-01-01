@@ -349,7 +349,7 @@ class ModAddonManagerPage:
         d[item['name']] = not current
         if item_type == 'mod':
             try:
-                from functions.extension.mod_loader import update_mod_settings
+                from functions.extension.mod import update_mod_settings
                 update_mod_settings(item['path'], enabled=not current)
                 return not current
             except Exception as exc:
@@ -491,7 +491,7 @@ class ModAddonManagerPage:
             else:
                 return
             
-            from functions.extension.mod_loader import update_mod_settings
+            from functions.extension.mod import update_mod_settings
             update_mod_settings(mod['path'], {setting_key: new_value})
             
             self.refresh_mods_tab()

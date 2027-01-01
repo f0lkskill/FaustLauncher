@@ -228,13 +228,10 @@ def _rebank_info(raw_name):
     path = os.path.join(_get_mod_dir(), safe)
     if not os.path.exists(path):
         return {'error': f"文件不存在: {safe}"}
-    script = os.path.join(_PROJECT_ROOT, "resources", "mod_loader", "_internal", "rebank.py")
-    py = os.path.join(_PROJECT_ROOT, "resources", "mod_loader", "_internal",
-                      "venv", "Bins", "python.exe")
+    script = os.path.join(_PROJECT_ROOT, "functions", "extension", "mod", "runtime", "rebank.py")
+    py = sys.executable
     if not os.path.exists(script):
         return {'error': f"找不到 rebank 工具: {script}"}
-    if not os.path.exists(py):
-        py = sys.executable
     code = ("import sys;"
             "sys.path.insert(0, %r);"
             "sys.argv = ['rebank.py', 'info', %r];"

@@ -9,14 +9,14 @@ import os
 from pathlib import Path
 
 from functions.base.common.json_io import read_json
-from functions.extension.mod_loader import (
+from functions.extension.mod import (
     load_mod_info,
     mod_manifest_path,
     update_mod_settings,
 )
 
 # 资源类型 -> (本地目录名, 传统清单文件名)。
-# Mod 同时支持新式 pack.json，实际清单由公共 mod_loader 接口解析。
+# Mod 同时支持新式 pack.json，实际清单由公共 mod 接口解析。
 KINDS = {
     "addon": ("addons", "addon_info.json"),
     "mod": ("mods", "mod_info.json"),

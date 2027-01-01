@@ -65,8 +65,8 @@ def _decode_output(data):
     return data.decode('utf-8', errors='replace')
 
 
-# 统一清单读写集中在 mod_loader.manifest_store；这里保留原名称作为兼容别名
-from functions.extension.mod_loader.manifest_store import (  # noqa: E402
+# 统一清单读写集中在 mod.manifest_store；这里保留原名称作为兼容别名
+from functions.extension.mod.manifest_store import (  # noqa: E402
     LOADER_KEY,
     MANIFEST_NAME,
     MANIFEST_VERSION,
@@ -520,7 +520,7 @@ class ModManager:
         Raises:
             FileNotFoundError: Mod 目录及其两个 manifest 均不存在。
         """
-        from functions.extension.mod_loader.mod_info import load_mod_info
+        from functions.extension.mod.mod_info import load_mod_info
 
         source = Path(mod_name)
         if not source.is_absolute():
@@ -543,7 +543,7 @@ class ModManager:
         Returns:
             形如 `['mods/A', 'mods/B']` 的相对路径列表。
         """
-        from functions.extension.mod_loader.mod_info import discover_mods
+        from functions.extension.mod.mod_info import discover_mods
 
         return [str(info.source_dir) for info in discover_mods('mods')]
     
@@ -1127,7 +1127,7 @@ class ModManager:
         mod_path = source_dir if source_dir is not None else os.path.join(self.mod_dir, mod_name)
 
         # pack.json 或 mod_info.json 任一存在即视为 Mod，统一走公共读取接口
-        from functions.extension.mod_loader.mod_info import load_mod_info
+        from functions.extension.mod.mod_info import load_mod_info
 
         normalized = load_mod_info(mod_path) if os.path.isdir(mod_path) else None
         if normalized is not None:
@@ -1223,7 +1223,7 @@ class ModManager:
             Mod 信息字典列表，每项至少包含 `name`（目录名），其余字段来自
             `mod_info.json`。
         """
-        from functions.extension.mod_loader.mod_info import discover_mods
+        from functions.extension.mod.mod_info import discover_mods
 
         result = []
         for info in discover_mods('mods'):
