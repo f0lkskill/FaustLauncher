@@ -18,7 +18,10 @@ import re
 
 _ROOT = os.path.abspath(os.path.join(os.path.dirname(os.path.abspath(__file__)), "..", ".."))
 
-SETTINGS_PATH = os.path.join(_ROOT, "config", "settings.json")
+SETTINGS_PATHS = (
+    os.path.join(_ROOT, "config", "settings.json"),
+    os.path.join(_ROOT, "config", "example.settings.json"),
+)
 OUT_PATH = os.path.join(os.path.dirname(os.path.abspath(__file__)), "version_info.txt")
 
 FILE_DESCRIPTION = "FaustLauncher - 边狱公司浮士德启动器"
@@ -28,25 +31,25 @@ LEGAL_COPYRIGHT = "Copyright (c) 2025-2026 folkskill. CC BY-NC-SA 4.0."
 
 
 def read_project_version() -> str:
-    """读 config/settings.json 的 version_info。
+    """读取 config/settings.json 的 version_info（缺失时回退 example 模板）。
 
-    该文件是 GBK 编码（老版本写下的中文设置项），直接按 UTF-8 读会炸，
-    所以按 utf-8-sig → gbk 顺序试。
+    兼容 UTF-8/UTF-8-SIG/GBK 编码，防止旧版本写入的中文导致解析失败。
     """
-    try:
-        with open(SETTINGS_PATH, "rb") as fh:
-            raw = fh.read()
-    except OSError:
-        return "0.0.0"
-
-    for enc in ("utf-8-sig", "gbk", "utf-8"):
+    for settings_path in SETTINGS_PATHS:
         try:
-            data = json.loads(raw.decode(enc))
-        except (UnicodeDecodeError, ValueError):
+            with open(settings_path, "rb") as fh:
+                raw = fh.read()
+        except OSError:
             continue
-        version = _extract_version((data or {}).get("version_info"))
-        if version:
-            return version
+
+        for enc in ("utf-8-sig", "gbk", "utf-8"):
+            try:
+                data = json.loads(raw.decode(enc))
+            except (UnicodeDecodeError, ValueError):
+                continue
+            version = _extract_version((data or {}).get("version_info"))
+            if version:
+                return version
     return "0.0.0"
 
 

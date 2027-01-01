@@ -73,6 +73,16 @@ class SettingsManager:
             self.save_settings()
             return
 
+        # 主文件和备份都不可用时，尝试用同目录的 example.settings.json 初始化本机配置。
+        template_path = os.path.join(
+            os.path.dirname(self.config_path) or ".", "example.settings.json")
+        loaded = self._load_from_file(template_path)
+        if loaded is not None:
+            print(f"未找到本机配置，已从模板初始化: {template_path} → {self.config_path}")
+            self.settings = loaded
+            self.save_settings()
+            return
+
         print("警告: 配置损坏且无可用备份，请检查 config/settings.json")
         self.settings = {}
 

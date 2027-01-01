@@ -27,25 +27,29 @@ _PACKAGES = os.path.join(_ARTIFACTS, "packages")
 
 
 def read_project_version() -> str:
-    """读 config/settings.json 的 version_info（可能是裸字符串，也可能是设置项对象）。"""
+    """读取 version_info（优先 config/settings.json，缺失回退 example 模板）。"""
     import json
 
-    path = os.path.join(_ROOT, "config", "settings.json")
-    try:
-        raw = open(path, "rb").read()
-    except OSError:
-        return ""
-    for enc in ("utf-8-sig", "gbk", "utf-8"):
+    paths = (
+        os.path.join(_ROOT, "config", "settings.json"),
+        os.path.join(_ROOT, "config", "example.settings.json"),
+    )
+    for path in paths:
         try:
-            data = json.loads(raw.decode(enc))
-        except (UnicodeDecodeError, ValueError):
+            raw = open(path, "rb").read()
+        except OSError:
             continue
-        value = (data or {}).get("version_info")
-        if isinstance(value, dict):
-            value = value.get("value") or value.get("default") or ""
-        text = str(value or "").strip()
-        if text:
-            return text
+        for enc in ("utf-8-sig", "gbk", "utf-8"):
+            try:
+                data = json.loads(raw.decode(enc))
+            except (UnicodeDecodeError, ValueError):
+                continue
+            value = (data or {}).get("version_info")
+            if isinstance(value, dict):
+                value = value.get("value") or value.get("default") or ""
+            text = str(value or "").strip()
+            if text:
+                return text
     return ""
 
 

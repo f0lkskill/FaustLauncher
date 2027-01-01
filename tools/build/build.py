@@ -472,19 +472,20 @@ class BuildApi(WindowChromeBridge):
         self._step(5, "done")
         self._progress(54)
 
-        # ---- 6. 复制配置（排除内嵌的 web_config.json） ----
+        # ---- 6. 复制配置（排除内嵌的 web_config.json 与本机业务配置） ----
         self._step(6, "running")
         self._status("复制配置文件…")
+        config_dst = os.path.join(build_dir, "config")
+        template_src = os.path.join("config", "example.settings.json")
         try:
-            sys.path.insert(0, ".")
-            from functions.base.settings_manager import get_settings_manager
-            get_settings_manager().reset_all_settings()
-        except Exception:  # noqa: BLE001
-            pass
-        try:
-            shutil.copytree("config", os.path.join(build_dir, "config"), dirs_exist_ok=True,
+            if not os.path.isfile(template_src):
+                raise FileNotFoundError("未找到 config/example.settings.json")
+            shutil.copytree("config", config_dst, dirs_exist_ok=True,
                             ignore=shutil.ignore_patterns(
-                                "web_config.json", "*.key", "*.env", ".env"))
+                                "web_config.json", "*.key", "*.env", ".env",
+                                "settings.json", "settings.json.bak"))
+            # 发布目录统一使用仓库里的模板生成默认 settings.json。
+            shutil.copy2(template_src, os.path.join(config_dst, "settings.json"))
         except Exception as exc:  # noqa: BLE001
             self._fail(6, f"复制 config 失败：{exc}")
             self._building = False
