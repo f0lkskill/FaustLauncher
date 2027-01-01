@@ -242,7 +242,8 @@ def ensure_packet_ids(force: bool = False, game_version=None,
     - 没有记录、已过期、跨过周四 11:00、协议版本不匹配或服务器返回的
       packetId 仍与旧记录相同：从服务器重新拉取并写回；周四更新周期内若
       拉到的 packetId 与旧记录完全一样，则视为服务器尚未更新，不写回确认
-      标记，下次调用继续重试。
+      标记并抛 :class:`PacketIdsError`，下次调用继续重试；周四 11:00 后
+      拉取失败也不再沿用上一周期的旧记录。
     """
     current = _cached_section()
     operation = _operation()
@@ -258,9 +259,10 @@ def ensure_packet_ids(force: bool = False, game_version=None,
         data = fetch_packet_ids()
     except PacketIdsError:
         pair = _entry_pair(current, operation)
-        if pair is not None:
+        if pair is not None and not weekly_due:
             print("[Player] packetId 拉取失败，沿用上次记录")
             return current
+        # 周四 11:00 后旧周期记录已过期，拉取失败也不能继续拿来用。
         raise
     _validate_fetched(data, game_version, synchronous_data_version)
     if weekly_due:
