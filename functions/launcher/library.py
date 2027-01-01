@@ -171,20 +171,23 @@ class Library:
                                 raise ValueError("清单不是 JSON 对象")
                         item = profile(kind, entry.name, info)
 
-                        icon = next(
-                            (
-                                candidate
-                                for candidate in (
-                                    entry / "icon.png",
-                                    entry / "icon.jpg",
-                                    entry / "icon.webp",
-                                )
-                                if candidate.is_file()
-                                and candidate.resolve() == candidate
-                                and candidate.stat().st_size <= 4_194_304
-                            ),
-                            None,
-                        )
+                        if kind == "mod":
+                            icon = info_obj.icon_path
+                        else:
+                            icon = next(
+                                (
+                                    candidate
+                                    for candidate in (
+                                        entry / "icon.png",
+                                        entry / "icon.jpg",
+                                        entry / "icon.webp",
+                                    )
+                                    if candidate.is_file()
+                                    and candidate.resolve() == candidate
+                                    and candidate.stat().st_size <= 4_194_304
+                                ),
+                                None,
+                            )
                         if icon:
                             item["icon"] = os.fspath(icon)
 

@@ -53,6 +53,11 @@ class ModInfo:
         return self.enabled and bool(self.skin_manifests)
 
     @property
+    def icon_path(self) -> Path | None:
+        """Resolve the Mod icon: manifest-configured image first, then root icon.*."""
+        return resolve_mod_icon(self.source_dir, self.raw)
+
+    @property
     def has_loadable_content(self) -> bool:
         return bool(
             self.skin_manifests
@@ -84,6 +89,50 @@ class ModInfo:
         )
         result.pop("single_file", None)
         return result
+
+
+_ICON_EXTS = {".png", ".jpg", ".jpeg", ".webp"}
+_ICON_MAX_BYTES = 4_194_304
+
+
+def _safe_icon_candidate(source_dir: Path, value: Any) -> Path | None:
+    raw = str(value or "").strip()
+    if not raw:
+        return None
+    candidate = Path(raw)
+    if candidate.is_absolute():
+        return None
+    try:
+        base = source_dir.resolve()
+        resolved = (source_dir / candidate).resolve()
+        resolved.relative_to(base)
+    except (OSError, ValueError):
+        return None
+    if resolved.suffix.lower() not in _ICON_EXTS:
+        return None
+    if not resolved.is_file():
+        return None
+    try:
+        if resolved.stat().st_size > _ICON_MAX_BYTES:
+            return None
+    except OSError:
+        return None
+    return resolved
+
+
+def resolve_mod_icon(source_dir: str | os.PathLike[str], raw: dict[str, Any] | None = None) -> Path | None:
+    """Resolve a Mod icon from manifest settings, falling back to root icon.*."""
+    folder = Path(source_dir)
+    raw = raw if isinstance(raw, dict) else {}
+    for key in ("icon", "icon_path", "preview"):
+        candidate = _safe_icon_candidate(folder, raw.get(key))
+        if candidate is not None:
+            return candidate
+    for name in ("icon.png", "icon.jpg", "icon.jpeg", "icon.webp"):
+        candidate = _safe_icon_candidate(folder, name)
+        if candidate is not None:
+            return candidate
+    return None
 
 
 def mod_manifest_path(source_dir: str | os.PathLike[str]) -> Path | None:
