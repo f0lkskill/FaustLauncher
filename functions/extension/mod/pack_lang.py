@@ -1,19 +1,9 @@
-"""Pack skin ``locale/exclusive`` text patches (changes.json-like lifecycle).
+"""pack 皮肤独占文本补丁（locale/exclusive）。
 
-This module mirrors LimbusSkinManager's minimal-invasive exclusive locale
-strategy and applies the entries directly into the launcher's active game
-``Lang/<current>`` files. It is intentionally driven by the same snapshot /
-backup / disable-restore flow as root ``changes*.json`` so pack localization
-behaves like another text-patch source of the same Mod package.
-
-Supported exclusive tables (same as the reference engine):
-``personalityList``, ``skillList``, ``passiveList``,
-``battleSpeechBubbleText`` / ``battleSpeechBubbleDlg``,
-``illustGetConditionText``, ``personalityVoiceDlg`` and manifest-level
-``locale.skill_names`` / ``locale.skill_flavors``.
-
-Global tables (Bufs / BattleKeywords / UnitKeyword / characterList) are not
-touched by default.
+本模块把皮肤包 ``locale/exclusive`` 下的局部文本表合并到当前激活的
+游戏 ``Lang/<语言>`` 文件中，行为与根目录 ``changes*.json`` 共用同一套
+快照、禁用还原和缓存清理流程。只处理按 ID 匹配的独占文本，不修改全局
+Buff、关键词或角色表。
 """
 
 from __future__ import annotations
@@ -27,77 +17,111 @@ from functions.base.common.json_io import read_json, write_json
 from .mod_info import load_mod_info
 from .skin_manifest import load_manifest
 
+PATCH_SOURCE_KEY = "__pack_lang__"
+
 SnapshotFn = Callable[[str], Any]
 LogFn = Callable[[str], None]
 
-PATCH_SOURCE_KEY = "__pack_lang__"
+_TABLE_CONFIG: dict[str, dict[str, Any]] = {
+    "personality": {
+        "dirs": ("personalityList",),
+        "target": "Personalities.json",
+        "fields": ("title", "name", "nameWithTitle", "desc"),
+        "int_keys": True,
+        "sync_title": True,
+    },
+    "passive": {
+        "dirs": ("passiveList",),
+        "target": "Passives.json",
+        "fields": ("name", "desc", "summary", "flavor"),
+        "int_keys": True,
+        "sync_title": False,
+    },
+    "bubble": {
+        "dirs": ("battleSpeechBubbleText", "battleSpeechBubbleDlg"),
+        "target": "BattleSpeechBubbleDlg.json",
+        "fields": ("desc", "dlg"),
+        "int_keys": False,
+        "sync_title": False,
+    },
+    "illust_condition": {
+        "dirs": ("illustGetConditionText",),
+        "target": "Personality_Get_Condition.json",
+        "fields": ("content",),
+        "int_keys": False,
+        "sync_title": False,
+    },
+}
 
 
-def _iter_locale_records(raw: Any) -> list[dict[str, Any]]:
+def _records(raw: Any) -> list[dict[str, Any]]:
+    """把不同结构的 locale JSON 统一成带 id 的记录列表。"""
     if isinstance(raw, list):
         return [item for item in raw if isinstance(item, dict) and item.get("id") is not None]
-    if isinstance(raw, dict):
-        if isinstance(raw.get("dataList"), list):
-            return [
-                item for item in raw["dataList"]
-                if isinstance(item, dict) and item.get("id") is not None
-            ]
-        records: list[dict[str, Any]] = []
-        for key, value in raw.items():
-            if isinstance(value, dict):
-                rec = dict(value)
-                rec.setdefault("id", key)
-                records.append(rec)
-        return records
-    return []
+    if not isinstance(raw, dict):
+        return []
+    if isinstance(raw.get("dataList"), list):
+        return [
+            item for item in raw["dataList"]
+            if isinstance(item, dict) and item.get("id") is not None
+        ]
+    result: list[dict[str, Any]] = []
+    for key, value in raw.items():
+        if isinstance(value, dict):
+            item = dict(value)
+            item.setdefault("id", key)
+            result.append(item)
+    return result
 
 
-def _collect_dir_entries(
+def _read_table(
     base: Path | None,
-    subdir_names: tuple[str, ...],
+    subdirs: tuple[str, ...],
     *,
     int_keys: bool,
-    log: LogFn | None = None,
+    log: LogFn | None,
 ) -> dict[Any, dict[str, Any]]:
-    entries: dict[Any, dict[str, Any]] = {}
+    """读取某个独占表目录下的全部 JSON 记录。"""
+    table: dict[Any, dict[str, Any]] = {}
     if base is None or not base.is_dir():
-        return entries
-    for sub in subdir_names:
-        folder = base / sub
+        return table
+    for subdir in subdirs:
+        folder = base / subdir
         if not folder.is_dir():
             continue
-        for jp in sorted(folder.glob("*.json")):
+        for file_path in sorted(folder.glob("*.json")):
             try:
-                raw = read_json(str(jp))
+                raw = read_json(str(file_path))
             except Exception as exc:
                 if log:
-                    log(f"  警告: 解析 pack 语言文件 {jp} 失败: {exc}")
+                    log(f"  警告: 解析 pack 语言文件 {file_path} 失败: {exc}")
                 continue
-            for rec in _iter_locale_records(raw):
-                raw_id = rec.get("id")
-                if raw_id is None:
-                    continue
+            for record in _records(raw):
+                raw_id = record.get("id")
                 try:
                     key: Any = int(raw_id) if int_keys else str(raw_id)
                 except (TypeError, ValueError):
                     continue
-                entries[key] = rec
-    return entries
+                table[key] = record
+    return table
 
 
-def _merge_skill_rule(merged: dict[Any, Any], source: dict[str, Any]) -> None:
+def _merge_rules(target: dict[Any, Any], source: dict[str, Any]) -> None:
+    """合并技能名称/描述规则，后读取的覆盖先读取的。"""
     for raw_id, value in source.items():
-        if raw_id is None:
-            continue
         try:
             key: Any = int(raw_id)
         except (TypeError, ValueError):
             key = str(raw_id)
-        merged[key] = value
+        target[key] = value
 
 
-def load_pack_lang_plan(mod_dir: str | os.PathLike[str], *, log: LogFn | None = None) -> dict[str, Any]:
-    """Collect exclusive locale patches declared by a Mod's pack skins."""
+def load_pack_lang_plan(
+    mod_dir: str | os.PathLike[str],
+    *,
+    log: LogFn | None = None,
+) -> dict[str, Any]:
+    """收集一个 Mod 的 pack 独占文本补丁计划。"""
     plan: dict[str, Any] = {
         "personality": {},
         "skills": {},
@@ -116,189 +140,171 @@ def load_pack_lang_plan(mod_dir: str | os.PathLike[str], *, log: LogFn | None = 
     manifests = []
     for manifest_path in info.skin_manifests:
         try:
-            m = load_manifest(Path(manifest_path).parent, cfg=None, pack_meta=pack_meta)
+            manifest = load_manifest(Path(manifest_path).parent, pack_meta=pack_meta)
         except Exception as exc:
             if log:
                 log(f"  警告: 解析皮肤清单 {manifest_path} 失败: {exc}")
             continue
-        if m.enabled:
-            manifests.append(m)
-    # Match reference ordering: lower priority number first, then mod_id;
-    # later entries override earlier ones.
-    manifests.sort(key=lambda m: (m.priority, m.mod_id))
-    for m in manifests:
-        base = m.locale_exclusive_dir
-        if base is not None and base.is_dir():
-            plan["personality"].update(
-                _collect_dir_entries(base, ("personalityList",), int_keys=True, log=log)
-            )
-            plan["skills"].update(
-                _collect_dir_entries(base, ("skillList",), int_keys=True, log=log)
-            )
-            plan["passive"].update(
-                _collect_dir_entries(base, ("passiveList",), int_keys=True, log=log)
-            )
-            plan["bubble"].update(
-                _collect_dir_entries(
-                    base, ("battleSpeechBubbleText", "battleSpeechBubbleDlg"),
-                    int_keys=False, log=log,
+        if manifest.enabled:
+            manifests.append(manifest)
+    manifests.sort(key=lambda item: (item.priority, item.mod_id))
+    for manifest in manifests:
+        base = manifest.locale_dir
+        if base is None or not base.is_dir():
+            continue
+        for name, config in _TABLE_CONFIG.items():
+            plan[name].update(
+                _read_table(
+                    base,
+                    config["dirs"],
+                    int_keys=config["int_keys"],
+                    log=log,
                 )
             )
-            plan["illust_condition"].update(
-                _collect_dir_entries(
-                    base, ("illustGetConditionText",), int_keys=False, log=log
-                )
-            )
-            plan["voice_dlg"].update(
-                _collect_dir_entries(
-                    base, ("personalityVoiceDlg",), int_keys=False, log=log
-                )
-            )
-        _merge_skill_rule(plan["skill_names"], m.skill_names or {})
-        _merge_skill_rule(plan["skill_flavors"], m.skill_flavors or {})
+        plan["skills"].update(
+            _read_table(base, ("skillList",), int_keys=True, log=log)
+        )
+        plan["voice_dlg"].update(
+            _read_table(base, ("personalityVoiceDlg",), int_keys=False, log=log)
+        )
+        _merge_rules(plan["skill_names"], manifest.skill_names or {})
+        _merge_rules(plan["skill_flavors"], manifest.skill_flavors or {})
     return plan
 
 
-def _plan_has_entries(plan: dict[str, Any]) -> bool:
-    return any(bool(plan.get(k)) for k in (
-        "personality", "skills", "passive", "bubble",
-        "illust_condition", "voice_dlg", "skill_names", "skill_flavors",
-    ))
+def _has_entries(plan: dict[str, Any]) -> bool:
+    """判断计划中是否存在任何可应用条目。"""
+    return any(bool(plan.get(name)) for name in plan)
 
 
 def has_pack_lang_patches(mod_dir: str | os.PathLike[str]) -> bool:
-    return _plan_has_entries(load_pack_lang_plan(mod_dir))
+    """检查 Mod 是否存在 pack 独占文本补丁。"""
+    return _has_entries(load_pack_lang_plan(mod_dir))
 
 
-def _resolve_level_rule(rule: Any, level: int, old: str) -> str:
-    if isinstance(rule, dict):
-        for key in (str(level), level, "default", "*"):
-            if key in rule and rule[key] is not None:
-                return str(rule[key])
-        return old
-    if rule is None:
-        return old
-    return str(rule)
-
-
-def _apply_generic_doc(
+def _merge_generic(
     data: dict[str, Any],
     entries: dict[Any, dict[str, Any]],
     fields: tuple[str, ...],
     *,
     int_keys: bool,
-    sync_name_with_title: bool = False,
+    sync_title: bool = False,
 ) -> bool:
-    dlist = data.get("dataList")
-    if not isinstance(dlist, list):
+    """按 id 合并通用 dataList 表，返回是否有修改。"""
+    data_list = data.get("dataList")
+    if not isinstance(data_list, list):
         return False
-    modified = False
-    for item in dlist:
+    changed = False
+    for item in data_list:
         if not isinstance(item, dict) or item.get("id") is None:
             continue
         try:
             key: Any = int(item["id"]) if int_keys else str(item["id"])
         except (TypeError, ValueError):
             continue
-        src = entries.get(key)
-        if src is None:
+        source = entries.get(key)
+        if source is None:
             continue
-        for fname in fields:
-            if fname not in src or src[fname] is None:
+        for field in fields:
+            if field not in source or source[field] is None:
                 continue
-            new_val = str(src[fname])
-            if new_val == "" and fname not in item:
+            value = str(source[field])
+            if value == "" and field not in item:
                 continue
-            if item.get(fname) != new_val:
-                item[fname] = new_val
-                modified = True
-        if sync_name_with_title and "nameWithTitle" in item:
-            if "nameWithTitle" in src and src["nameWithTitle"] is not None:
-                nwt = str(src["nameWithTitle"])
-            elif "name" in src and src["name"] is not None:
-                nwt = str(src["name"])
+            if item.get(field) != value:
+                item[field] = value
+                changed = True
+        if sync_title and "nameWithTitle" in item:
+            if source.get("nameWithTitle") is not None:
+                title = str(source["nameWithTitle"])
+            elif source.get("name") is not None:
+                title = str(source["name"])
             else:
-                nwt = None
-            if nwt is not None and item.get("nameWithTitle") != nwt:
-                item["nameWithTitle"] = nwt
-                modified = True
-    return modified
+                title = None
+            if title is not None and item.get("nameWithTitle") != title:
+                item["nameWithTitle"] = title
+                changed = True
+    return changed
 
 
-def _apply_skill_doc(data: dict[str, Any], plan: dict[str, Any]) -> bool:
-    dlist = data.get("dataList")
-    if not isinstance(dlist, list):
+def _level_value(rule: Any, level: int, fallback: str) -> str:
+    """解析按等级配置的文本规则。"""
+    if isinstance(rule, dict):
+        for key in (str(level), level, "default", "*"):
+            if key in rule and rule[key] is not None:
+                return str(rule[key])
+        return fallback
+    return fallback if rule is None else str(rule)
+
+
+def _merge_skills(data: dict[str, Any], plan: dict[str, Any]) -> bool:
+    """按技能 id 与等级合并技能名、描述和台词。"""
+    data_list = data.get("dataList")
+    if not isinstance(data_list, list):
         return False
-    skill_entries = plan.get("skills") or {}
-    name_rules = plan.get("skill_names") or {}
-    flavor_rules = plan.get("skill_flavors") or {}
-    modified = False
-    for item in dlist:
+    changed = False
+    skills = plan.get("skills") or {}
+    names = plan.get("skill_names") or {}
+    flavors = plan.get("skill_flavors") or {}
+    for item in data_list:
         if not isinstance(item, dict) or item.get("id") is None:
             continue
         try:
-            sid = int(item["id"])
+            skill_id = int(item["id"])
         except (TypeError, ValueError):
             continue
-        src = skill_entries.get(sid)
-        name_rule = name_rules.get(sid)
-        flavor_rule = flavor_rules.get(sid)
-        if src is None and name_rule is None and flavor_rule is None:
+        source = skills.get(skill_id)
+        name_rule = names.get(skill_id)
+        flavor_rule = flavors.get(skill_id)
+        if source is None and name_rule is None and flavor_rule is None:
             continue
-        src_levels: dict[int, dict[str, Any]] = {}
-        if isinstance(src, dict) and isinstance(src.get("levelList"), list):
-            for slv in src["levelList"]:
-                if isinstance(slv, dict) and slv.get("level") is not None:
-                    try:
-                        src_levels[int(slv["level"])] = slv
-                    except (TypeError, ValueError):
-                        continue
-        for lv_obj in item.get("levelList", []) or []:
-            if not isinstance(lv_obj, dict):
+        source_levels: dict[int, dict[str, Any]] = {}
+        if isinstance(source, dict) and isinstance(source.get("levelList"), list):
+            for level_item in source["levelList"]:
+                if not isinstance(level_item, dict) or level_item.get("level") is None:
+                    continue
+                try:
+                    source_levels[int(level_item["level"])] = level_item
+                except (TypeError, ValueError):
+                    continue
+        for level_item in item.get("levelList") or []:
+            if not isinstance(level_item, dict):
                 continue
             try:
-                lvl = int(lv_obj.get("level", 1))
+                level = int(level_item.get("level", 1))
             except (TypeError, ValueError):
-                lvl = 1
-            src_lv = src_levels.get(lvl)
-            if src_lv is not None:
-                for fname in ("name", "desc", "abName", "flavor"):
-                    if fname not in src_lv or src_lv[fname] is None:
+                level = 1
+            source_level = source_levels.get(level)
+            if source_level is not None:
+                for field in ("name", "desc", "abName", "flavor"):
+                    if field not in source_level or source_level[field] is None:
                         continue
-                    new_val = str(src_lv[fname])
-                    if new_val == "" and fname not in lv_obj:
+                    value = str(source_level[field])
+                    if value == "" and field not in level_item:
                         continue
-                    if lv_obj.get(fname) != new_val:
-                        lv_obj[fname] = new_val
-                        modified = True
-                if isinstance(src_lv.get("coinlist"), list) and src_lv["coinlist"]:
-                    if lv_obj.get("coinlist") != src_lv["coinlist"]:
-                        lv_obj["coinlist"] = src_lv["coinlist"]
-                        modified = True
+                    if level_item.get(field) != value:
+                        level_item[field] = value
+                        changed = True
+                if isinstance(source_level.get("coinlist"), list) and source_level["coinlist"]:
+                    if level_item.get("coinlist") != source_level["coinlist"]:
+                        level_item["coinlist"] = source_level["coinlist"]
+                        changed = True
             if name_rule is not None:
-                old_name = str(lv_obj.get("name", ""))
-                new_name = _resolve_level_rule(name_rule, lvl, old_name)
-                if new_name != old_name:
-                    lv_obj["name"] = new_name
-                    modified = True
+                old = str(level_item.get("name", ""))
+                new = _level_value(name_rule, level, old)
+                if new != old:
+                    level_item["name"] = new
+                    changed = True
             if flavor_rule is not None:
-                old_flavor = str(lv_obj.get("flavor") or "")
-                new_flavor = _resolve_level_rule(flavor_rule, lvl, old_flavor)
-                if new_flavor != old_flavor:
-                    lv_obj["flavor"] = new_flavor
-                    modified = True
-    return modified
+                old = str(level_item.get("flavor") or "")
+                new = _level_value(flavor_rule, level, old)
+                if new != old:
+                    level_item["flavor"] = new
+                    changed = True
+    return changed
 
 
-def _load_doc(path: Path) -> dict[str, Any] | None:
-    try:
-        data = read_json(str(path))
-    except Exception:
-        return None
-    return data if isinstance(data, dict) else None
-
-
-def _apply_file(
+def _write_patch(
     path: Path,
     mutator: Callable[[dict[str, Any]], bool],
     *,
@@ -306,12 +312,14 @@ def _apply_file(
     log: LogFn | None,
     changed_files: list[str],
 ) -> None:
+    """对单个游戏文本文件执行合并、快照和写回。"""
     if not path.is_file():
         return
-    data = _load_doc(path)
-    if data is None:
+    try:
+        data = read_json(str(path))
+    except Exception:
         return
-    if not mutator(data):
+    if not isinstance(data, dict) or not mutator(data):
         return
     try:
         if snapshot is not None:
@@ -330,79 +338,66 @@ def apply_pack_lang(
     snapshot: SnapshotFn | None = None,
     log: LogFn | None = None,
 ) -> dict[str, Any]:
-    """Apply a Mod's exclusive pack locale patches into one active Lang dir.
-
-    ``snapshot`` is called with the target game file path before each first
-    write so the caller can store it in the shared changes backup index.
-    """
+    """把 Mod 的 pack 独占文本补丁写入当前语言目录。"""
     lang_path = Path(lang_dir)
     summary: dict[str, Any] = {"files": 0, "changed_files": []}
     if not lang_path.is_dir():
         return summary
     plan = load_pack_lang_plan(mod_dir, log=log)
-    if not _plan_has_entries(plan):
+    if not _has_entries(plan):
         return summary
     changed: list[str] = []
 
-    if plan["personality"]:
-        _apply_file(
-            lang_path / "Personalities.json",
-            lambda d: _apply_generic_doc(
-                d, plan["personality"],
-                ("title", "name", "nameWithTitle", "desc"),
-                int_keys=True, sync_name_with_title=True,
+    for name, config in _TABLE_CONFIG.items():
+        entries = plan.get(name) or {}
+        if not entries:
+            continue
+        _write_patch(
+            lang_path / config["target"],
+            lambda data, _entries=entries, _cfg=config: _merge_generic(
+                data,
+                _entries,
+                _cfg["fields"],
+                int_keys=_cfg["int_keys"],
+                sync_title=_cfg["sync_title"],
             ),
-            snapshot=snapshot, log=log, changed_files=changed,
+            snapshot=snapshot,
+            log=log,
+            changed_files=changed,
         )
-    if plan["passive"]:
-        _apply_file(
-            lang_path / "Passives.json",
-            lambda d: _apply_generic_doc(
-                d, plan["passive"], ("name", "desc", "summary", "flavor"),
-                int_keys=True,
-            ),
-            snapshot=snapshot, log=log, changed_files=changed,
-        )
+
     if plan["skills"] or plan["skill_names"] or plan["skill_flavors"]:
         skill_files: list[Path] = []
-        for pat in ("Skills_personality-*.json", "Skills_Ego_Personality-*.json"):
-            skill_files.extend(sorted(lang_path.glob(pat)))
+        for pattern in ("Skills_personality-*.json", "Skills_Ego_Personality-*.json"):
+            skill_files.extend(sorted(lang_path.glob(pattern)))
         base = lang_path / "Skills.json"
         if base.is_file():
             skill_files.append(base)
         for path in skill_files:
-            _apply_file(
+            _write_patch(
                 path,
-                lambda d: _apply_skill_doc(d, plan),
-                snapshot=snapshot, log=log, changed_files=changed,
+                lambda data: _merge_skills(data, plan),
+                snapshot=snapshot,
+                log=log,
+                changed_files=changed,
             )
-    if plan["bubble"]:
-        _apply_file(
-            lang_path / "BattleSpeechBubbleDlg.json",
-            lambda d: _apply_generic_doc(
-                d, plan["bubble"], ("desc", "dlg"), int_keys=False
-            ),
-            snapshot=snapshot, log=log, changed_files=changed,
-        )
-    if plan["illust_condition"]:
-        _apply_file(
-            lang_path / "Personality_Get_Condition.json",
-            lambda d: _apply_generic_doc(
-                d, plan["illust_condition"], ("content",), int_keys=False
-            ),
-            snapshot=snapshot, log=log, changed_files=changed,
-        )
+
     if plan["voice_dlg"]:
         voice_dir = lang_path / "PersonalityVoiceDlg"
-        voice_files = sorted(voice_dir.glob("*.json")) if voice_dir.is_dir() else []
-        for path in voice_files:
-            _apply_file(
-                path,
-                lambda d: _apply_generic_doc(
-                    d, plan["voice_dlg"], ("desc", "dlg"), int_keys=False
-                ),
-                snapshot=snapshot, log=log, changed_files=changed,
-            )
+        if voice_dir.is_dir():
+            for path in sorted(voice_dir.glob("*.json")):
+                _write_patch(
+                    path,
+                    lambda data: _merge_generic(
+                        data,
+                        plan["voice_dlg"],
+                        ("desc", "dlg"),
+                        int_keys=False,
+                    ),
+                    snapshot=snapshot,
+                    log=log,
+                    changed_files=changed,
+                )
 
     summary["files"] = len(changed)
     summary["changed_files"] = changed

@@ -1,542 +1,181 @@
+"""游戏资源索引与缓存目录解析。
+
+这里负责把游戏的 Addressables 目录索引（catalog）转换成 bundle 记录，
+并根据人格编号或 bundle 名称查询对应的 Unity 缓存文件。所有路径都来自
+传入的 :class:`ProjectPaths`，不直接写死用户的游戏目录。
+"""
+
 from __future__ import annotations
 
-import ctypes
-import hashlib
-import importlib.util
-import json
 import os
 import re
-import subprocess
-from datetime import datetime, timezone
 from pathlib import Path
-from typing import Any
 
-from .models import BundleRecord, LangEnvironmentStatus, ProjectConfig
+from .models import BundleInfo, ProjectPaths
 
-FALLBACK_UNITY_VERSION = "6000.3.12f1"
+_UNITY_FALLBACK = "6000.3.12f1"
 
-_BIN_CATALOG_PATTERN = re.compile(
-    rb"([a-z0-9_./-]+_([0-9a-f]{32})\.bundle).{16,28}?\x20\x00\x00\x00([0-9a-f]{32})",
+# catalog_S1.bin 中每条资源记录包含 bundle 文件名、版本哈希与顶层目录哈希。
+_CATALOG_RE = re.compile(
+    rb"([a-z0-9_./-]+_([0-9a-f]{32})\.bundle).{16,28}?"
+    rb"\x20\x00\x00\x00([0-9a-f]{32})",
     re.DOTALL,
 )
 
 
-def default_workspace_root() -> Path:
-    """Resolve repository/manager root relative to package location or CWD."""
-    here = Path(__file__).resolve()
-    # src/limbus_skin_manager/core/environment.py -> repo root (4 parents up)
-    cand = here.parents[3]
-    if (cand / "pyproject.toml").is_file() or (cand / "src").is_dir():
-        return cand
-    return Path.cwd()
-
-
 def resolve_locallow_dir() -> Path:
-    """Resolve current user's AppData/LocalLow directory cleanly across Windows environments."""
+    """返回当前用户的 LocalLow 目录。
+
+    优先使用环境变量 ``APPDATA`` 的同级 LocalLow，便于沙箱测试覆盖；
+    没有环境变量时再回退到 Windows 已知文件夹。
+    """
     if os.name == "nt":
-        # Respect APPDATA overrides (tests/sandboxes and the rest of the loader
-        # use APPDATA/../LocalLow as the cache root).
         appdata = os.environ.get("APPDATA")
         if appdata:
             return Path(appdata).parent / "LocalLow"
-        try:
-            class GUID(ctypes.Structure):
-                _fields_ = [
-                    ("Data1", ctypes.c_uint32),
-                    ("Data2", ctypes.c_uint16),
-                    ("Data3", ctypes.c_uint16),
-                    ("Data4", ctypes.c_ubyte * 8),
-                ]
-
-            guid = GUID(
-                0xA520A1A4,
-                0x1780,
-                0x4FF6,
-                (ctypes.c_ubyte * 8)(0xBD, 0x18, 0x16, 0x73, 0x43, 0xC5, 0xAF, 0x16),
-            )
-            p_path = ctypes.c_wchar_p()
-            hr = ctypes.windll.shell32.SHGetKnownFolderPath(ctypes.byref(guid), 0, None, ctypes.byref(p_path))
-            if hr == 0 and p_path.value:
-                res = Path(p_path.value)
-                ctypes.windll.ole32.CoTaskMemFree(p_path)
-                return res
-        except Exception:
-            pass
-
-        local_app = os.environ.get("LOCALAPPDATA")
-        if local_app:
-            return Path(local_app).parent / "LocalLow"
-
+        local = os.environ.get("LOCALAPPDATA")
+        if local:
+            return Path(local).parent / "LocalLow"
     return Path.home() / "AppData" / "LocalLow"
 
 
-def discover_steam_roots() -> list[Path]:
-    """Read Steam install paths from Windows Registry and libraryfolders.vdf."""
-    roots: list[Path] = []
-    if os.name == "nt":
-        try:
-            import winreg
+def _cache_candidates(root: Path, top_hash: str, version_hash: str) -> list[Path]:
+    """返回某个资源在 Unity 缓存下可能存在的 ``__data`` 路径。"""
+    exact = root / top_hash / version_hash / "__data"
+    if exact.is_file():
+        return [exact]
+    top_dir = root / top_hash
+    if not top_dir.is_dir():
+        return []
+    found = [item / "__data" for item in top_dir.iterdir() if (item / "__data").is_file()]
+    found.sort(key=lambda p: p.stat().st_mtime, reverse=True)
+    return found
 
-            reg_queries = [
-                (winreg.HKEY_CURRENT_USER, r"Software\Valve\Steam", "SteamPath"),
-                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\WOW6432Node\Valve\Steam", "InstallPath"),
-                (winreg.HKEY_LOCAL_MACHINE, r"SOFTWARE\Valve\Steam", "InstallPath"),
-            ]
-            for hkey, subkey, val_name in reg_queries:
-                try:
-                    with winreg.OpenKey(hkey, subkey) as k:
-                        val, _ = winreg.QueryValueEx(k, val_name)
-                        if val:
-                            p = Path(str(val))
-                            if p.exists() and p not in roots:
-                                roots.append(p)
-                except OSError:
-                    continue
-        except ImportError:
-            pass
 
-    discovered: list[Path] = []
+def parse_catalog(paths: ProjectPaths) -> list[BundleInfo]:
+    """解析 catalog 索引并返回全部 bundle 记录。"""
+    catalog = paths.catalog_file
+    if not catalog.is_file():
+        return []
+    raw = catalog.read_bytes()
+    strict = catalog.name.lower() == "catalog_s1.bin"
+    records: list[BundleInfo] = []
     seen: set[str] = set()
-
-    def _add_lib(p: Path) -> None:
-        key = str(p).lower()
-        if key not in seen and p.exists():
-            seen.add(key)
-            discovered.append(p)
-
-    for sr in roots:
-        _add_lib(sr)
-        vdf = sr / "steamapps" / "libraryfolders.vdf"
-        if vdf.exists():
-            try:
-                txt = vdf.read_text(encoding="utf-8", errors="ignore")
-                for m in re.finditer(r'"path"\s+"([^"]+)"', txt):
-                    lib_path = Path(m.group(1).replace("\\\\", "\\"))
-                    _add_lib(lib_path)
-            except OSError:
-                pass
-
-    return discovered
-
-
-def is_valid_game_root(game_root: Path) -> bool:
-    """
-    Verify that game_root is an actual Limbus Company installation rather than a stale
-    empty shell directory (e.g. leftover LimbusCompany_Data/Lang after a Steam library move).
-    """
-    data_dir = game_root / "LimbusCompany_Data"
-    if not data_dir.is_dir():
-        return False
-    return (game_root / "LimbusCompany.exe").is_file() or (data_dir / "globalgamemanagers").is_file()
-
-
-def auto_detect_game_root() -> Path:
-    """Locate Limbus Company installation directory automatically, ignoring stale empty shells."""
-    candidates: list[Path] = []
-    for lib in discover_steam_roots():
-        candidates.append(lib / "steamapps" / "common" / "Limbus Company")
-
-    for drive in ("C:", "D:", "E:", "F:", "G:", "H:"):
-        candidates.extend(
-            [
-                Path(f"{drive}/Program Files (x86)/Steam/steamapps/common/Limbus Company"),
-                Path(f"{drive}/Program Files/Steam/steamapps/common/Limbus Company"),
-                Path(f"{drive}/SteamLibrary/steamapps/common/Limbus Company"),
-                Path(f"{drive}/Steam/steamapps/common/Limbus Company"),
-                Path(f"{drive}/Games/Limbus Company"),
-            ]
-        )
-
-    # Pass 1: Prefer complete installation containing both executable and Unity data header
-    for cand in candidates:
-        if (cand / "LimbusCompany.exe").is_file() and (cand / "LimbusCompany_Data" / "globalgamemanagers").is_file():
-            return cand
-
-    # Pass 2: Accept valid installation containing either executable or globalgamemanagers
-    for cand in candidates:
-        if is_valid_game_root(cand):
-            return cand
-
-    return candidates[0] if candidates else Path("C:/Program Files (x86)/Steam/steamapps/common/Limbus Company")
-
-
-def load_config(root: Path | None = None) -> ProjectConfig:
-    """Load manager configuration from config files and environment overrides."""
-    ws_root = Path(root).resolve() if root is not None else default_workspace_root()
-    raw: dict[str, Any] = {}
-    for cfg_name in ("config.json", "config.local.json"):
-        cfg_path = ws_root / cfg_name
-        if cfg_path.exists():
-            try:
-                loaded = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
-                if isinstance(loaded, dict):
-                    for k, v in loaded.items():
-                        if v not in (None, ""):
-                            raw[k] = v
-            except Exception:
-                pass
-
-    locallow = resolve_locallow_dir()
-    game_root_str = os.environ.get("LIMBUS_GAME_ROOT") or str(raw.get("game_root") or "").strip()
-    catalog_dir_str = os.environ.get("LIMBUS_CATALOG_DIR") or str(raw.get("addressables_catalog_dir") or "").strip()
-    cache_root_str = os.environ.get("LIMBUS_CACHE_ROOT") or str(raw.get("unity_cache_root") or "").strip()
-    lang_override = os.environ.get("LIMBUS_LANG") or str(raw.get("active_lang_override") or "").strip()
-
-    game_root = Path(game_root_str) if game_root_str else auto_detect_game_root()
-    catalog_dir = (
-        Path(catalog_dir_str)
-        if catalog_dir_str
-        else (locallow / "ProjectMoon" / "LimbusCompany" / "com.unity.addressables")
-    )
-    cache_root = (
-        Path(cache_root_str)
-        if cache_root_str
-        else (locallow / "Unity" / "ProjectMoon_LimbusCompany")
-    )
-
-    def _rel(key: str, default: str) -> Path:
-        p = Path(str(raw.get(key) or default))
-        return p if p.is_absolute() else (ws_root / p)
-
-    return ProjectConfig(
-        workspace_root=ws_root,
-        game_root=game_root,
-        addressables_catalog_dir=catalog_dir,
-        unity_cache_root=cache_root,
-        active_lang_override=lang_override,
-        mods_dir=_rel("mods_dir", "mods"),
-        build_dir=_rel("build_dir", ".build"),
-        state_dir=_rel("state_dir", ".state"),
-    )
-
-
-def save_game_root_override(workspace_root: Path, new_game_root: str) -> None:
-    """Persist custom game_root override atomically in config.local.json."""
-    cfg_path = workspace_root / "config.local.json"
-    data: dict[str, Any] = {}
-    if cfg_path.is_file():
-        try:
-            loaded = json.loads(cfg_path.read_text(encoding="utf-8-sig"))
-            if isinstance(loaded, dict):
-                data = loaded
-        except Exception:
-            pass
-    data["game_root"] = new_game_root
-    tmp = cfg_path.with_suffix(".json.tmp")
-    tmp.write_text(json.dumps(data, ensure_ascii=False, indent=2) + "\n", encoding="utf-8")
-    tmp.replace(cfg_path)
-
-
-def detect_unity_version(cfg: ProjectConfig) -> str:
-    """Read exact Unity engine version from globalgamemanagers header."""
-    ggm = cfg.game_data_dir / "globalgamemanagers"
-    if not ggm.exists():
-        return "unknown"
-    try:
-        with ggm.open("rb") as f:
-            header = f.read(128)
-        m = re.search(rb"\d{4}\.\d+\.\d+[a-z]\d+", header)
-        return m.group(0).decode("ascii") if m else "unknown"
-    except Exception:
-        return "unknown"
-
-
-def parse_unity6_catalog_bin(catalog_bin_path: Path, unity_cache_root: Path) -> list[BundleRecord]:
-    """Parse Unity 6000.3 binary catalog_S1.bin without external dependencies."""
-    if not catalog_bin_path.exists():
-        raise FileNotFoundError(f"Binary catalog not found: {catalog_bin_path}")
-
-    raw = catalog_bin_path.read_bytes()
-    records: list[BundleRecord] = []
-    seen: set[str] = set()
-    # Authoritative hot-updated catalog_S1.bin must strictly check exact version_hash
-    # so stale obsolete directories are never mistakenly treated as active caches after game updates.
-    allow_static_fallback = catalog_bin_path.name.lower() != "catalog_s1.bin"
-
-    for bfile_bytes, ver_hash_bytes, top_hash_bytes in _BIN_CATALOG_PATTERN.findall(raw):
-        bname = bfile_bytes.decode("utf-8", errors="ignore")
-        if bname in seen:
+    for file_bytes, ver_bytes, top_bytes in _CATALOG_RE.findall(raw):
+        filename = file_bytes.decode("utf-8", errors="ignore")
+        if filename in seen:
             continue
-        seen.add(bname)
-
-        th = top_hash_bytes.decode("ascii")
-        ver_h = ver_hash_bytes.decode("ascii")
-        data_file = unity_cache_root / th / ver_h / "__data"
-        exists = data_file.is_file()
-        if not exists and allow_static_fallback:
-            # Fallback ONLY when reading static catalog.bin while LocalLow holds hot-updated version subdir
-            top_dir = unity_cache_root / th
-            if top_dir.is_dir():
-                candidates = [p / "__data" for p in top_dir.iterdir() if p.is_dir() and (p / "__data").is_file()]
-                if candidates:
-                    candidates.sort(key=lambda p: p.stat().st_mtime, reverse=True)
-                    data_file = candidates[0]
-                    ver_h = data_file.parent.name
-                    exists = True
-        size = data_file.stat().st_size if exists else 0
-
+        seen.add(filename)
+        version_hash = ver_bytes.decode("ascii")
+        top_hash = top_bytes.decode("ascii")
+        candidates = _cache_candidates(paths.cache_root, top_hash, version_hash)
+        if strict:
+            data_path = paths.cache_root / top_hash / version_hash / "__data"
+            cached = data_path.is_file()
+        elif candidates:
+            data_path = candidates[0]
+            cached = True
+            version_hash = data_path.parent.name
+        else:
+            data_path = paths.cache_root / top_hash / version_hash / "__data"
+            cached = False
+        size = data_path.stat().st_size if cached and data_path.is_file() else 0
         records.append(
-            BundleRecord(
-                bundle_filename=bname,
-                top_folder_hash=th,
-                version_hash=ver_h,
-                data_path=data_file,
-                is_cached=exists,
-                size_bytes=size,
+            BundleInfo(
+                filename=filename,
+                top_hash=top_hash,
+                version_hash=version_hash,
+                data_path=data_path,
+                cached=cached,
+                size=size,
             )
         )
-
     return records
 
 
-def is_core_personality_role(role: str) -> bool:
-    """Return True if a personality bundle role is a required core bundle (main/sd/external_sd)."""
-    return role in ("main", "sd", "external_sd")
+def classify_bundle(filename: str) -> tuple[int, str] | None:
+    """把人格 bundle 文件名归类为 ``(人格编号, 角色)``。
 
-
-def classify_personality_bundle_role(bundle_filename: str) -> tuple[int, str] | None:
+    支持主资源 ``p<id>_assets_all_*``、战斗 SD ``p<id>_sd_assets_all_*``
+    以及追加时间线 ``p<id>_additionaltimeline_*``。
     """
-    Classify a personality Addressables bundle filename into (personality_id, stable_role).
-    Supports main, sd, and generic p<pid>_additionaltimeline_* combo/follow-up bundles.
-    The returned role is Windows-filename safe (no ':') and invariant across version-hash updates.
-    """
-    fname = str(bundle_filename or "").strip()
-    m = re.match(r"^p(\d+)_", fname)
-    if not m:
+    name = str(filename or "").strip()
+    match = re.match(r"^p(\d+)_", name)
+    if not match:
         return None
-    pid = int(m.group(1))
-    if "_sd_assets_all_" in fname:
+    pid = int(match.group(1))
+    if "_sd_assets_all_" in name:
         return pid, "sd"
-    if "_assets_all_" in fname:
+    if "_assets_all_" in name:
         return pid, "main"
-    low = fname.lower()
+    low = name.lower()
     marker = f"p{pid}_additionaltimeline_"
-    if low.startswith(marker):
-        rest = low[len(marker) :]
-        rest = re.sub(r"_[0-9a-f]{32}\.bundle$", "", rest)
-        rest = re.sub(r"\.bundle$", "", rest)
-        m_follow = re.search(rf"characterfollowtimeline_{pid}_(\d+)$", rest)
-        if m_follow:
-            return pid, f"additionaltimeline_follow_{m_follow.group(1)}"
-        for prefix in (
-            f"assets_timeline_special_{pid}_",
-            "assets_timeline_special_",
-            "assets_timeline_",
-            "assets_",
-        ):
-            if rest.startswith(prefix):
-                rest = rest[len(prefix) :]
-                break
-        cleaned = re.sub(r"[^a-z0-9_]+", "_", rest).strip("_")
-        if not cleaned:
-            cleaned = hashlib.sha1(low.encode("utf-8")).hexdigest()[:8]
-        elif len(cleaned) > 40:
-            cleaned = f"{cleaned[:31]}_{hashlib.sha1(cleaned.encode('utf-8')).hexdigest()[:8]}"
-        return pid, f"additionaltimeline_{cleaned}"
-    return None
+    if not low.startswith(marker):
+        return None
+    rest = low[len(marker):]
+    rest = re.sub(r"_[0-9a-f]{32}\.bundle$", "", rest)
+    rest = re.sub(r"\.bundle$", "", rest)
+    follow = re.search(rf"characterfollowtimeline_{pid}_(\d+)$", rest)
+    if follow:
+        return pid, f"additionaltimeline_follow_{follow.group(1)}"
+    for prefix in (
+        f"assets_timeline_special_{pid}_",
+        "assets_timeline_special_",
+        "assets_timeline_",
+        "assets_",
+    ):
+        if rest.startswith(prefix):
+            rest = rest[len(prefix):]
+            break
+    cleaned = re.sub(r"[^a-z0-9_]+", "_", rest).strip("_")
+    if not cleaned:
+        cleaned = "timeline"
+    elif len(cleaned) > 40:
+        cleaned = cleaned[:32]
+    return pid, f"additionaltimeline_{cleaned}"
 
 
-def find_personality_bundles(cfg: ProjectConfig, personality_id: int) -> dict[str, BundleRecord]:
-    """Locate main, sd, and additionaltimeline BundleRecord entries for a personality ID."""
-    if not cfg.catalog_bin_path.exists():
-        return {}
-    records = parse_unity6_catalog_bin(cfg.catalog_bin_path, cfg.unity_cache_root)
-    result: dict[str, BundleRecord] = {}
-    for rec in records:
-        parsed = classify_personality_bundle_role(rec.bundle_filename)
-        if parsed is not None and parsed[0] == personality_id:
-            result[parsed[1]] = rec
-    if "main" in result and "sd" not in result and result["main"].is_cached:
-        from .external_sd import discover_external_sd_bundle_for_pid
-
-        ext_sd = discover_external_sd_bundle_for_pid(
-            cfg,
-            personality_id,
-            result["main"],
-            catalog_records=records,
-        )
-        if ext_sd is not None:
-            result["external_sd"] = ext_sd
+def index_personalities(records: list[BundleInfo]) -> dict[int, dict[str, BundleInfo]]:
+    """把 bundle 记录按人格编号和角色分组。"""
+    result: dict[int, dict[str, BundleInfo]] = {}
+    for record in records:
+        classified = classify_bundle(record.filename)
+        if classified is None:
+            continue
+        pid, role = classified
+        result.setdefault(pid, {})[role] = record
     return result
 
 
-def find_all_personality_bundles(cfg: ProjectConfig) -> dict[int, dict[str, BundleRecord]]:
-    """Index all p<pid>_ main/sd/additionaltimeline bundles from catalog_S1.bin in one pass."""
-    if not cfg.catalog_bin_path.exists():
-        return {}
-    records = parse_unity6_catalog_bin(cfg.catalog_bin_path, cfg.unity_cache_root)
-    by_pid: dict[int, dict[str, BundleRecord]] = {}
-    for rec in records:
-        parsed = classify_personality_bundle_role(rec.bundle_filename)
-        if parsed is None:
-            continue
-        pid, role = parsed
-        by_pid.setdefault(pid, {})[role] = rec
-    return by_pid
-
-
-def match_bundle_record_by_query(records: list[BundleRecord], bundle_query: str) -> BundleRecord | None:
-    """Match a shared/effect BundleRecord with prefix-priority and cached preference."""
-    q = str(bundle_query or "").strip().lower()
-    if not q or not records:
+def find_bundle_by_query(records: list[BundleInfo], query: str) -> BundleInfo | None:
+    """按名称片段查找共享 bundle，优先精确前缀且已缓存的文件。"""
+    q = str(query or "").strip().lower()
+    if not q:
         return None
-    matches = [rec for rec in records if q in rec.bundle_filename.lower()]
+    matches = [item for item in records if q in item.filename.lower()]
     if not matches:
         return None
-    cached_matches = [rec for rec in matches if rec.is_cached]
-    pool = cached_matches if cached_matches else matches
+    cached = [item for item in matches if item.cached]
+    pool = cached or matches
 
-    def _rank(rec: BundleRecord) -> tuple[int, int, str]:
-        fname = rec.bundle_filename.lower()
-        base = Path(fname).name
+    def rank(item: BundleInfo) -> tuple[int, int, str]:
+        base = Path(item.filename.lower()).name
         if base == q or base.startswith(f"{q}_assets_all_") or base.startswith(f"{q}_"):
-            tier = 0
+            level = 0
         elif base.startswith(q):
-            tier = 1
-        elif f"/{q}_" in fname:
-            tier = 2
+            level = 1
+        elif f"/{q}_" in item.filename.lower():
+            level = 2
         else:
-            tier = 3
-        return (tier, len(rec.bundle_filename), rec.bundle_filename)
+            level = 3
+        return level, len(item.filename), item.filename
 
-    pool.sort(key=_rank)
+    pool.sort(key=rank)
     return pool[0]
 
 
-def find_bundle_by_query(cfg: ProjectConfig, bundle_query: str) -> BundleRecord | None:
-    """Locate a shared/effect BundleRecord by query (prefers exact/prefix match and cached files)."""
-    q = str(bundle_query or "").strip().lower()
-    if not q or not cfg.catalog_bin_path.exists():
-        return None
-    records = parse_unity6_catalog_bin(cfg.catalog_bin_path, cfg.unity_cache_root)
-    return match_bundle_record_by_query(records, q)
-
-
-class LangDetector:
-    """Detect active custom localization pack (e.g., LLC_zh-CN) and its version metadata."""
-
-    @staticmethod
-    def _read_version_metadata(lang_dir: Path) -> tuple[str, str]:
-        # Official LLC_zh-CN metadata lives at Info/version.json (e.g. {"version": 2026111901, "notice": ""})
-        rel_json_candidates = (
-            Path("Info/version.json"),
-            Path("Info.json"),
-            Path("info.json"),
-            Path("version.json"),
-            Path("manifest.json"),
-        )
-        for rel in rel_json_candidates:
-            fp = lang_dir / rel
-            if fp.is_file():
-                try:
-                    data = json.loads(fp.read_text(encoding="utf-8-sig"))
-                    if isinstance(data, dict):
-                        for key in ("version", "ver", "tag_name", "release_version", "notice"):
-                            val = str(data.get(key) or "").strip()
-                            if val:
-                                return val, rel.as_posix()
-                except Exception:
-                    pass
-
-        for fname in ("version.txt", "VERSION", "ver.txt"):
-            fp = lang_dir / fname
-            if fp.is_file():
-                try:
-                    txt = fp.read_text(encoding="utf-8-sig").strip().splitlines()
-                    if txt and txt[0].strip():
-                        return txt[0].strip()[:64], fname
-                except Exception:
-                    pass
-
-        # Fallback: compute Personalities.json timestamp & entry count
-        pfile = lang_dir / "Personalities.json"
-        if pfile.is_file():
-            try:
-                mtime = datetime.fromtimestamp(pfile.stat().st_mtime, tz=timezone.utc).strftime("%Y-%m-%d")
-                raw = json.loads(pfile.read_text(encoding="utf-8-sig"))
-                count = len(raw.get("dataList") or []) if isinstance(raw, dict) else 0
-                return f"mtime:{mtime} ({count} personalities)", "Personalities.json"
-            except Exception:
-                pass
-        return "unknown", ""
-
-    @classmethod
-    def detect(cls, cfg: ProjectConfig) -> LangEnvironmentStatus:
-        lang_name = ""
-        target: Path | None = None
-        warnings: list[str] = []
-
-        if cfg.active_lang_override:
-            lang_name = cfg.active_lang_override
-            cand = cfg.lang_root_dir / lang_name
-            target = cand if cand.is_dir() else None
-            if target is None:
-                warnings.append(f"指定的语言目录不存在：{cand}")
-        else:
-            cfg_file = cfg.lang_root_dir / "config.json"
-            if cfg_file.is_file():
-                try:
-                    data = json.loads(cfg_file.read_text(encoding="utf-8-sig"))
-                    lang_name = str(data.get("lang", "")).strip()
-                    if lang_name:
-                        cand = cfg.lang_root_dir / lang_name
-                        if cand.is_dir():
-                            target = cand
-                        else:
-                            warnings.append(f"Lang/config.json 指向的目录不存在：{lang_name}")
-                except Exception as exc:
-                    warnings.append(f"读取 Lang/config.json 失败：{exc}")
-
-        if target is None:
-            return LangEnvironmentStatus(
-                active_lang=lang_name,
-                lang_dir=None,
-                is_detected=False,
-                version="",
-                version_source="",
-                warnings=warnings,
-            )
-
-        version, ver_src = cls._read_version_metadata(target)
-        if not (target / "Personalities.json").is_file():
-            warnings.append("汉化目录缺少 Personalities.json，部分文本可能未安装完整。")
-
-        return LangEnvironmentStatus(
-            active_lang=lang_name,
-            lang_dir=target,
-            is_detected=True,
-            version=version,
-            version_source=ver_src,
-            warnings=warnings,
-        )
-
-
-def check_python_deps() -> dict[str, str]:
-    """Check runtime availability of required Python binary packages."""
-    pkgs = ("lz4", "PIL", "UnityPy", "etcpak", "astc_encoder", "texture2ddecoder")
-    return {
-        pkg: ("installed" if importlib.util.find_spec(pkg) is not None else "missing")
-        for pkg in pkgs
-    }
-
-
-def is_game_running_fallback(process_name: str = "LimbusCompany.exe") -> bool:
-    """Unified game-process check: prefers zombie-safe Win32 watcher, falls back to tasklist."""
-    if os.name != "nt":
-        return False
-    try:
-        from ..runtime.process_watch import is_game_running
-
-        return is_game_running(process_name)
-    except Exception:
-        pass
-    try:
-        out = subprocess.check_output(
-            ["tasklist", "/FI", f"IMAGENAME eq {process_name}", "/NH"],
-            text=True,
-            errors="ignore",
-            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
-        )
-        return process_name.lower() in out.lower()
-    except Exception:
-        return False
+def resolve_bundle_data(record: BundleInfo) -> Path | None:
+    """返回 bundle 对应的 ``__data``，未缓存时返回 None。"""
+    if record.cached and record.data_path.is_file():
+        return record.data_path
+    return None

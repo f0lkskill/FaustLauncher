@@ -1,10 +1,8 @@
-"""Resolve pack-route skin targets for uninstall and state invalidation.
+"""pack 路线目标卸载解析与加载状态失效。
 
-``launcher_manifest.json::__loader__.skin_targets`` stores only stable target
-identifiers and their backup class (``original`` for Unity ``__original``,
-``orig`` for FMOD ``.bank.orig``). This module maps those identifiers back to
-game files, builds scan items compatible with ``mod_force_uninstall`` and
-invalidates the loader state after restoration.
+清单 ``__loader__.skin_targets`` 只保存稳定目标标识与备份类别。本模块
+负责把标识还原成游戏文件路径、生成兼容现有强卸载流程的扫描项，并在
+还原后清除对应目标与已应用状态。
 """
 
 from __future__ import annotations
@@ -13,25 +11,14 @@ import os
 from pathlib import Path
 from typing import Any
 
-from .environment import (
-    classify_personality_bundle_role,
-    parse_unity6_catalog_bin,
-)
-from .manifest_store import (
-    invalidate_loader,
-    manifest_path,
-    normalize_skin_targets,
-    read_skin_targets,
-)
+from .environment import find_bundle_by_query, index_personalities, parse_catalog
+from .manifest_store import invalidate_loader, manifest_path, read_skin_targets
 from .pack_apply import build_project_config
-from .skin_manifest import collect_mod_voice_wavs, load_manifest
+from .skin_manifest import load_manifest
 
 
-def _project_config(game_path: str, mod_root: str, launcher_mods_dir: str):
-    return build_project_config(game_path, launcher_mods_dir)
-
-
-def _resolve_personality_target(cfg, target: str):
+def _resolve_personality_target(cfg, target: str) -> Path | None:
+    """把 ``personality:<pid>:<role>`` 解析为缓存中的 ``__data``。"""
     parts = target.split(":")
     if len(parts) < 3:
         return None
@@ -40,33 +27,26 @@ def _resolve_personality_target(cfg, target: str):
     except ValueError:
         return None
     role = ":".join(parts[2:])
-    if not cfg.catalog_bin_path.is_file():
+    bundles = index_personalities(parse_catalog(cfg))
+    record = bundles.get(pid, {}).get(role)
+    if record is None or not record.data_path.is_file():
         return None
-    try:
-        records = parse_unity6_catalog_bin(cfg.catalog_bin_path, cfg.unity_cache_root)
-    except Exception:
-        return None
-    for rec in records:
-        parsed = classify_personality_bundle_role(rec.bundle_filename)
-        if parsed is not None and parsed[0] == pid and parsed[1] == role:
-            return Path(rec.data_path)
-    return None
+    return record.data_path
 
 
-def _resolve_shared_target(cfg, target: str):
+def _resolve_shared_target(cfg, target: str) -> Path | None:
+    """把 ``shared:<query>`` 解析为共享 bundle 缓存文件。"""
     query = target.split(":", 1)[1] if ":" in target else ""
-    if not query or not cfg.catalog_bin_path.is_file():
+    if not query:
         return None
-    from .environment import find_bundle_by_query
-
-    rec = find_bundle_by_query(cfg, query)
-    if rec is None:
+    record = find_bundle_by_query(parse_catalog(cfg), query)
+    if record is None or not record.data_path.is_file():
         return None
-    return Path(rec.data_path)
+    return record.data_path
 
 
 def resolve_skin_target(target: str, cfg) -> tuple[str, str] | None:
-    """Map a stored target identifier to ``(kind, path)`` for uninstall."""
+    """把清单目标标识解析成 ``(kind, path)``，供强卸载流程使用。"""
     target = str(target or "").strip()
     if not target:
         return None
@@ -74,8 +54,7 @@ def resolve_skin_target(target: str, cfg) -> tuple[str, str] | None:
         name = target.split(":", 1)[1].strip()
         if not name:
             return None
-        path = cfg.fmod_desktop_dir / name
-        return "rebank", str(path)
+        return "rebank", str(cfg.fmod_dir / name)
     if target.startswith("personality:"):
         path = _resolve_personality_target(cfg, target)
         return ("carra2", str(path)) if path is not None else None
@@ -85,47 +64,32 @@ def resolve_skin_target(target: str, cfg) -> tuple[str, str] | None:
     return None
 
 
-def _mod_skin_target_candidates(mod_dir: str, cfg) -> set[str]:
-    """Compute the skin target identifiers a specific Mod can own."""
+def _mod_candidates(mod_dir: str, cfg) -> set[str]:
+    """计算某个 Mod 可能拥有的皮肤目标标识集合。"""
     from .mod_info import load_mod_info
 
     info = load_mod_info(mod_dir)
     if info is None or not info.skin_manifests:
         return set()
     candidates: set[str] = set()
+    pack_meta = dict(info.raw)
+    pack_meta["_pack_dir"] = str(info.source_dir)
     for manifest_path in info.skin_manifests:
-        skin_dir = Path(manifest_path).parent
         try:
-            m = load_manifest(skin_dir, cfg=cfg, pack_meta=dict(info.raw))
+            manifest = load_manifest(Path(manifest_path).parent, cfg=cfg, pack_meta=pack_meta)
         except Exception:
             continue
-        pid = int(m.target_personality_id or 0)
-        if m.target_kind == "personality" and pid > 0:
-            candidates.add(f"personality:{pid}:")
-        for spec in m.fx_shared_bundle_patches or []:
-            if not isinstance(spec, dict):
-                continue
-            query = str(spec.get("source_bundle_query") or spec.get("bundle_query") or "").strip()
+        if manifest.target_kind == "personality" and manifest.personality_id > 0:
+            candidates.add(f"personality:{manifest.personality_id}:")
+        for patch in manifest.fx_shared_bundle_patches:
+            query = str(patch.get("source_bundle_query") or patch.get("bundle_query") or "").strip()
             if query:
                 candidates.add(f"shared:{query}")
-        if m.voice_dir is not None:
-            try:
-                wavs = collect_mod_voice_wavs(cfg, m)
-                if wavs and cfg.fmod_desktop_dir.is_dir():
-                    from .patchers.voice_patcher import map_voices_to_banks
-
-                    bank_map, _ = map_voices_to_banks(
-                        cfg.fmod_desktop_dir, wavs, dll_dir=cfg.fmod_dll_dir
-                    )
-                    for stem in bank_map:
-                        candidates.add(f"bank:{stem}.bank")
-                        candidates.add(f"bank:{stem}.assets.bank")
-            except Exception:
-                pass
     return candidates
 
 
-def _target_matches(candidate: str, target: str) -> bool:
+def _matches(candidate: str, target: str) -> bool:
+    """判断候选标识是否匹配目标标识。"""
     if candidate.endswith(":"):
         return target.startswith(candidate)
     return target == candidate
@@ -139,34 +103,29 @@ def collect_pack_scan_items(
     launcher_mods_dir: str,
     log=None,
 ) -> list[dict[str, Any]]:
-    """Build scan items for stored skin targets (all or one Mod)."""
+    """根据清单生成强卸载扫描项。"""
     stored = read_skin_targets(mod_root)
     if not stored:
         return []
-    cfg = _project_config(game_path, mod_root, launcher_mods_dir)
-
+    cfg = build_project_config(game_path, launcher_mods_dir, mod_root=mod_root)
     candidates: set[str] | None = None
     if mod_name:
-        mod_dir = os.path.join(launcher_mods_dir, mod_name)
-        if not os.path.isdir(mod_dir):
+        folder = os.path.join(launcher_mods_dir, mod_name)
+        if not os.path.isdir(folder):
             return []
-        candidates = _mod_skin_target_candidates(mod_dir, cfg)
+        candidates = _mod_candidates(folder, cfg)
 
     items: list[dict[str, Any]] = []
     for entry in stored:
         target = entry["target"]
-        if candidates is not None and not any(
-            _target_matches(c, target) for c in candidates
-        ):
+        if candidates is not None and not any(_matches(c, target) for c in candidates):
             continue
         resolved = resolve_skin_target(target, cfg)
         if resolved is None:
             continue
         kind, path = resolved
-        if kind == "carra2":
-            # Existing uninstall convention treats a carra2 target as the
-            # <hash1> cache directory that holds __data / __original.
-            target_path = str(Path(path).parent.parent) if Path(path).name == "__data" else path
+        if kind == "carra2" and Path(path).name == "__data":
+            target_path = str(Path(path).parent.parent)
         else:
             target_path = path
         items.append(
@@ -186,10 +145,9 @@ def collect_pack_scan_items(
 
 
 def prune_skin_targets(mod_root: str, restored_targets) -> None:
-    """Remove restored target identifiers and invalidate applied loader state."""
+    """移除已还原目标并失效加载器已应用状态。"""
     if not os.path.isfile(manifest_path(mod_root)):
         return
-    restored = {str(t) for t in (restored_targets or []) if t}
-    stored = read_skin_targets(mod_root)
-    remaining = [e for e in stored if e["target"] not in restored]
+    restored = {str(item) for item in (restored_targets or []) if item}
+    remaining = [entry for entry in read_skin_targets(mod_root) if entry["target"] not in restored]
     invalidate_loader(mod_root, skin_targets=remaining)

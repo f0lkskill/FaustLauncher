@@ -8,10 +8,8 @@
     },
     "skin_engine": {
       "source": "functions/extension/mod",
-      "upstream": "LimbusSkinManager",
-      "version": "2.6.4",
-      "license": "MIT (functions/extension/mod/LICENSE_LIMBUS_SKIN_MANAGER.txt)",
-      "notes": "manifest/planner/patchers/voice helpers merged directly; exclusive locale text handled by pack_lang, shared/global locale and .state transaction/ledger systems excluded"
+      "upstream": "independent implementation of pack loading flow",
+      "notes": "pack manifest discovery, resource planning, bundle texture replacement and exclusive locale text handled by local modules"
     },
     "fmodbank": {
       "source": "functions/extension/mod/runtime/fmodbank.py",
