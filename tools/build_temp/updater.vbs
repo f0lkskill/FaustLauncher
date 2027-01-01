@@ -48,13 +48,12 @@ If fso.FolderExists(rootDir) Then
     WshShell.CurrentDirectory = rootDir
 End If
 
-' Transactional work dirs always live under <install>\cache so every
-' MoveFolder/MoveFile call in commit is a same-volume rename. FSO.MoveFolder
-' cannot move a folder across drives (error 70). Download/extract cache stays
-' in stageBase (LOCALAPPDATA); only the swap workspace lives on the install
-' volume, so the update never depends on cross-volume moves.
+' Transactional work dirs live under stageBase (versions workspace) so all
+' update working directories stay under %APPDATA%\FaustLauncher\versions.
+' Cross-volume MoveFolder/MoveFile calls fall back to copy + delete because
+' FSO.MoveFolder cannot move a folder across drives (error 70).
 Dim workBase
-workBase = fso.BuildPath(rootDir, "cache")
+workBase = stageBase
 stageRoot = fso.BuildPath(workBase, "update_tmp")
 bakRoot = fso.BuildPath(workBase, "update_bak")
 If logPath = "" Then logPath = fso.BuildPath(stageBase, "updater.log")
@@ -311,7 +310,7 @@ End Sub
 
 Sub MigrateLegacyDirs()
     On Error Resume Next
-    Dim legacyStage, legacyBak
+    Dim legacyStage, legacyBak, oldCacheBase, oldCacheStage, oldCacheBak
     legacyStage = fso.BuildPath(rootDir, "_update_tmp")
     legacyBak = fso.BuildPath(rootDir, "_update_bak")
     If fso.FolderExists(legacyBak) Then
@@ -322,6 +321,21 @@ Sub MigrateLegacyDirs()
         End If
     End If
     If fso.FolderExists(legacyStage) Then DeleteFolderRetry legacyStage, 10
+
+    ' 迁移旧版本放在 <安装目录>\cache 下的事务工作区。
+    oldCacheBase = fso.BuildPath(rootDir, "cache")
+    If LCase(TrimTrailingSlash(oldCacheBase)) <> LCase(TrimTrailingSlash(stageBase)) Then
+        oldCacheBak = fso.BuildPath(oldCacheBase, "update_bak")
+        oldCacheStage = fso.BuildPath(oldCacheBase, "update_tmp")
+        If fso.FolderExists(oldCacheBak) Then
+            If Not fso.FolderExists(bakRoot) Then
+                MoveFolderRetry oldCacheBak, bakRoot, 10
+            Else
+                DeleteFolderRetry oldCacheBak, 10
+            End If
+        End If
+        If fso.FolderExists(oldCacheStage) Then DeleteFolderRetry oldCacheStage, 10
+    End If
 End Sub
 
 Function ValidateLayout()
@@ -973,7 +987,7 @@ End Function
 
 Function MoveFolderRetry(src, dst, maxTry)
     On Error Resume Next
-    Dim n, done
+    Dim n, done, moveErr
     done = False
     For n = 1 To maxTry
         Err.Clear
@@ -982,8 +996,19 @@ Function MoveFolderRetry(src, dst, maxTry)
             done = True
             Exit For
         End If
+        moveErr = Err.Number
         lastErrNumber = Err.Number
         lastErrDesc = Err.Description
+        If moveErr = 70 And LCase(fso.GetDriveName(src)) <> LCase(fso.GetDriveName(dst)) Then
+            ' 跨盘符无法直接改名，退回复制后删除源目录。
+            Err.Clear
+            If CopyFolderRetry(src, dst, True, maxTry) Then
+                If DeleteFolderRetry(src, maxTry) Then
+                    done = True
+                    Exit For
+                End If
+            End If
+        End If
         If (n Mod 12) = 0 Then KillTargetProcesses "move folder lock"
         WScript.Sleep 250
     Next
@@ -992,7 +1017,7 @@ End Function
 
 Function MoveFileRetry(src, dst, maxTry)
     On Error Resume Next
-    Dim n, done
+    Dim n, done, moveErr
     done = False
     For n = 1 To maxTry
         ClearReadOnlyFile src
@@ -1010,8 +1035,19 @@ Function MoveFileRetry(src, dst, maxTry)
                 done = True
                 Exit For
             End If
+            moveErr = Err.Number
             lastErrNumber = Err.Number
             lastErrDesc = Err.Description
+            If moveErr = 70 And LCase(fso.GetDriveName(src)) <> LCase(fso.GetDriveName(dst)) Then
+                ' 跨盘符无法直接改名，退回复制后删除源文件。
+                Err.Clear
+                If CopyFileRetry(src, dst, True, maxTry) Then
+                    If DeleteFileRetry(src, maxTry) Then
+                        done = True
+                        Exit For
+                    End If
+                End If
+            End If
         End If
         If (n Mod 12) = 0 Then KillTargetProcesses "move file lock"
         WScript.Sleep 250

@@ -1,7 +1,7 @@
 """版本包暂存、复用与更新后清理。
 
-下载的压缩包、解压出的新版本目录和更新状态统一放在
-``%LOCALAPPDATA%/FaustLauncher/versions/<安装目录标识>/`` 下，不再占用安装目录。
+下载的压缩包、解压出的新版本目录、更新日志、更新脚本副本以及事务工作区统一放在
+``%APPDATA%/FaustLauncher/versions/<安装目录标识>/`` 下，不再占用安装目录。
 这样即使更新写回失败，启动器再次触发更新时也可以直接复用已经下载/解压好的
 新版本，而不是重新下载，也不会把安装目录里的临时文件一起锁住。
 """
@@ -19,6 +19,7 @@ import time
 import zipfile
 
 from functions.base.common.json_io import read_json, write_json
+from functions.base.common.path_utils import get_launcher_data_dir
 
 APP_DIR_NAME = "FaustLauncher"
 STAGING_DIR_NAME = "versions"
@@ -66,10 +67,15 @@ class StagingPaths:
         self.state_file = os.path.join(self.root, "state.json")
         self.result_file = os.path.join(self.root, "updater_result.txt")
         self.log_file = os.path.join(self.logs_dir, "updater.log")
+        # 更新器事务区与脚本副本也统一放在 versions 工作区内。
+        self.update_tmp_dir = os.path.join(self.root, "update_tmp")
+        self.update_bak_dir = os.path.join(self.root, "update_bak")
+        self.updater_dir = os.path.join(self.root, "updater")
 
     def ensure_dirs(self):
         """创建暂存所需目录。"""
-        for path in (self.root, self.packages_dir, self.work_dir, self.logs_dir):
+        for path in (self.root, self.packages_dir, self.work_dir,
+                     self.logs_dir, self.updater_dir):
             os.makedirs(path, exist_ok=True)
 
 
@@ -82,11 +88,8 @@ def get_install_root():
 
 
 def get_versions_base_dir():
-    """返回本地版本暂存总目录：``%LOCALAPPDATA%/FaustLauncher/versions``。"""
-    base = os.environ.get("LOCALAPPDATA")
-    if not base:
-        base = os.path.join(os.path.expanduser("~"), "AppData", "Local")
-    return os.path.join(base, APP_DIR_NAME, STAGING_DIR_NAME)
+    """返回本地版本工作区总目录：``%APPDATA%/FaustLauncher/versions``。"""
+    return get_launcher_data_dir(STAGING_DIR_NAME)
 
 
 def _safe_version(version):
@@ -516,18 +519,16 @@ def _cleanup_legacy_update_dirs(install_root):
             _rmtree_retry(path, attempts=8)
 
 
-def cleanup_temp_updaters(max_age_seconds=86400):
-    """清理以前复制到系统临时目录、已经结束的 updater.vbs 副本。"""
-    temp_root = tempfile.gettempdir()
-    threshold = time.time() - float(max_age_seconds)
+def _cleanup_updater_dir(root, threshold):
+    """清理指定 updater 目录下超过保留期的脚本副本。"""
     try:
-        entries = os.listdir(temp_root)
+        entries = os.listdir(root)
     except OSError:
         return
     for name in entries:
         if not name.startswith("FaustUpdater-"):
             continue
-        path = os.path.join(temp_root, name)
+        path = os.path.join(root, name)
         try:
             if os.path.getmtime(path) > threshold:
                 continue
@@ -536,12 +537,28 @@ def cleanup_temp_updaters(max_age_seconds=86400):
         _rmtree_retry(path, attempts=3)
 
 
+def cleanup_temp_updaters(max_age_seconds=86400):
+    """清理版本工作区（以及旧版系统临时目录）里已过期的 updater 脚本副本。"""
+    threshold = time.time() - float(max_age_seconds)
+    # 兼容清理以前定位在 %TEMP% 的脚本副本。
+    _cleanup_updater_dir(tempfile.gettempdir(), threshold)
+    versions_base = get_versions_base_dir()
+    try:
+        keys = os.listdir(versions_base)
+    except OSError:
+        return
+    for key in keys:
+        updater_root = os.path.join(versions_base, key, "updater")
+        if os.path.isdir(updater_root):
+            _cleanup_updater_dir(updater_root, threshold)
+
+
 def cleanup_staging_on_startup(install_root=None, current_version=None,
                                versions_base=None):
     """启动时清理无用暂存。
 
     - 当前版本已经等于暂存目标版本：说明更新已落地，删除整个暂存目录和旧版
-      更新器留下的安装目录缓存；
+      更新器留下的安装目录缓存、versions 事务区；
     - 暂存目标版本比当前版本新：保留该版本的压缩包与解压目录，供旧版本启动后
       立即复用并重试写回；
     - 其他情况：清理整个暂存目录。

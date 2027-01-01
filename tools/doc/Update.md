@@ -17,8 +17,8 @@
 │  3. 解压到 work/<ver> → 找到 FaustLauncher/ → 校验关键文件 → 写 .faust_ready        │
 │  4. sync_setting.sync_settings：用户设置合进新包（不覆盖新包的版本号）              │
 │  5. 写 state.json (phase=writeback_started, attempts+1)，删旧 updater_result.txt   │
-│  6. launch_updater：复制 updater.vbs 到 %TEMP%\FaustUpdater-*                       │
-│     需要写安装根/缓存 → runas 提权；否则普通模式                                   │
+│  6. launch_updater：复制 updater.vbs 到 %APPDATA%\FaustLauncher\versions\<标识>\updater\   │
+│     需要写安装根/工作区 → runas 提权；否则普通模式                              │
 │  7. 启动 updater.vbs → os._exit(0)（让出 exe/_internal 文件锁）                    │
 └────────────────────────────────────────────────────────────────────────────────────┘
                                     │
@@ -59,29 +59,27 @@
 | 路径 | 何时存在 | 作用 |
 | --- | --- | --- |
 | `<安装目录>`（如 `D:\FaustLauncher`） | 始终 | 正式运行目录：`FaustLauncher.exe`、`_internal/`、`config/` 等 |
-| `%LOCALAPPDATA%\FaustLauncher\versions\<安装目录标识>\` | 更新过程中 | **暂存根 `stageBase`**，按安装目录路径哈希隔离（多份安装互不干扰） |
+| `%APPDATA%\FaustLauncher\versions\<安装目录标识>\` | 更新过程中 | **版本工作区根 `stageBase`**，按安装目录路径哈希隔离（多份安装互不干扰） |
 | └ `packages\FaustLauncher_<ver>.zip` | 下载后 | 更新包（失败时可复用，不重下） |
 | └ `work\<ver>\FaustLauncher\` | 解压后 | 新版本目录 `sourceDir`；`.faust_ready` 标记解压完整 |
 | └ `state.json` | 全程 | `target_version`、`attempts`、`phase`、`new_dir`、`last_error` |
 | └ `updater_result.txt` | 更新器写出 | 最近一次结果：`version/status/stage/error/time` |
 | └ `logs\updater.log` | 更新器写出 | 更新器逐步日志（每次启动 mode/pid/elevated、失败原因、回滚） |
-| `%TEMP%\FaustUpdater-<rand>\updater.vbs` | 启动更新器瞬间 | 更新脚本副本，避免脚本自身被占用或受安装目录权限影响 |
-| `<安装目录>\cache\update_tmp`（`stageRoot`） | 写回期间 | 新版本在安装盘的暂存副本 |
-| `<安装目录>\cache\update_bak`（`bakRoot`） | 写回期间 | 旧文件备份（回滚用） |
+| └ `updater\FaustUpdater-<rand>\updater.vbs` | 启动更新器瞬间 | 更新脚本副本，避免脚本自身被占用或受安装目录权限影响 |
+| └ `update_tmp`（`stageRoot`） | 写回期间 | 新版本在 versions 工作区内的暂存副本 |
+| └ `update_bak`（`bakRoot`） | 写回期间 | 旧文件备份（回滚用） |
+| `%APPDATA%\FaustLauncher\versions\update_choice.json` | 更新提示窗口期间 | 更新选择结果（安装/跳过） |
 
-**一条固定规则**：下载/解压缓存永远在 `%LOCALAPPDATA%`（C:），写回事务区永远在
-`<安装目录>\cache`（安装盘）。`updater.vbs` 的提交阶段全部是同盘改名：
-`FileSystemObject.MoveFolder` 不支持跨盘（错误 70「没有权限」），而把事务区固定到
-安装盘后，提交/回滚里的 `MoveFolder`、`MoveFile` 都只在安装盘内改名，不存在跨盘移动。
-跨盘只发生一次：`stage` 步骤用 `CopyFolder`/`CopyFile` 把新版本从 C 的缓存复制到
-安装盘的 `update_tmp`（复制本身支持跨盘）。
+**一条固定规则**：下载、解压、日志、脚本副本与写回事务区全部位于
+`%APPDATA%\FaustLauncher\versions` 下。`updater.vbs` 在跨盘符时自动回退为
+“复制后删除源”，因此安装目录在其它盘符也能完成提交与回滚。
 
 ## 这样设计的原因
 
 - **为什么需要独立的 updater.vbs**：Windows 上运行中的 exe 与 `_internal` 里的 dll 不能覆盖，
   必须有进程外的东西在启动器退出后替换文件。用 VBS 是因为 `wscript.exe` 系统自带、
   不受 PowerShell 执行策略限制、也不用额外分发可执行文件。
-- **为什么暂存放 `%LOCALAPPDATA%`**：不占安装目录、失败后能直接复用已下载/解压的包，
+- **为什么暂存放 `%APPDATA%\FaustLauncher\versions`**：所有更新工作目录集中管理，不占安装目录、失败后能直接复用已下载/解压的包，
   且无需管理员权限即可写；安装目录只在写回瞬间被触碰。
 - **为什么提交要备份/回滚**：防止更新一半断电、被杀、文件被占用把启动器弄坏。
   先备份、再替换，失败把备份搬回。
@@ -105,11 +103,11 @@
 
 ## 失败排查顺序
 
-1. `%LOCALAPPDATA%\FaustLauncher\versions\<标识>\updater_result.txt` → `status/stage/error`。
+1. `%APPDATA%\FaustLauncher\versions\<标识>\updater_result.txt` → `status/stage/error`。
 2. 同目录 `logs\updater.log` → 看 `updater start ... elevated=...`、`commit failed: ...`、
    `rollback ...`、`terminated processes [...]`。
 3. 同目录 `state.json` → `target_version / attempts / phase / last_error`。
-4. 安装目录存在旧文件说明回滚成功；`<安装目录>\cache\update_bak` 还在说明上次中断，下次更新器会先恢复。
+4. 安装目录存在旧文件说明回滚成功；同一 versions 工作区下的 `update_bak` 还在说明上次中断，下次更新器会先恢复。
 5. 如果 `updater_result.txt` 已被消费（启动时弹过错误框后删除），以 `logs\updater.log` 为准。
 
 常见错误：

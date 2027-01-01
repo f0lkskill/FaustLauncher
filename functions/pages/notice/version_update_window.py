@@ -18,7 +18,7 @@ else:
 if _PROJECT_ROOT not in sys.path:
     sys.path.insert(0, _PROJECT_ROOT)
 
-from functions.base.common.path_utils import get_web_root
+from functions.base.common.path_utils import get_web_root, get_launcher_data_dir
 from functions.base.common.markdown_render import md_to_html as _common_md_to_html
 from functions.base.ui.skin_theme import window_background
 from functions.base.ui.window_chrome import (
@@ -28,7 +28,7 @@ from functions.base.ui.window_chrome import (
     window_icon_path,
 )
 
-RESULT_FILE = os.path.join(_PROJECT_ROOT, "cache", "update_choice.json")
+RESULT_FILE = os.path.join(get_launcher_data_dir("versions"), "update_choice.json")
 HTML_PATH = get_web_root("version_update", "index.html")
 
 def _esc(text):

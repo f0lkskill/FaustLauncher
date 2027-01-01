@@ -1,8 +1,8 @@
 """启动版本更新器，并在需要时请求管理员权限。
 
-``updater.vbs`` 会先复制到系统临时目录再运行，避免脚本自身占用安装目录或
-暂存目录。启动器退出前把安装根目录、暂存根目录、新版本源目录、目标版本和
-结果文件路径显式传给更新器，兼容提权后环境变量变化的情况。
+``updater.vbs`` 会先复制到 ``%APPDATA%/FaustLauncher/versions`` 工作区再运行，
+避免脚本自身占用安装目录或暂存目录。启动器退出前把安装根目录、暂存根目录、
+新版本源目录、目标版本和结果文件路径显式传给更新器，兼容提权后环境变量变化的情况。
 """
 
 from __future__ import annotations
@@ -12,9 +12,11 @@ import shutil
 import subprocess
 import tempfile
 
+from functions.base.common.path_utils import get_launcher_data_dir
+
 
 def install_root_from_new_dir(new_dir):
-    """由 ``.../cache/new_version/FaustLauncher`` 推回安装根目录。"""
+    """由旧版 ``.../cache/new_version/FaustLauncher`` 推回安装根目录（兼容旧布局）。"""
     return os.path.abspath(os.path.join(os.path.abspath(new_dir), "..", "..", ".."))
 
 
@@ -36,10 +38,11 @@ def needs_elevation(new_dir, install_root=None):
     if os.name != "nt":
         return False
     root = os.path.abspath(install_root) if install_root else install_root_from_new_dir(new_dir)
+    # 安装根目录仍需可写以替换文件；缓存事务区已迁移到 versions 工作区。
     if not _can_write_dir(root):
         return True
-    cache_dir = os.path.join(root, "cache")
-    if os.path.isdir(cache_dir) and not _can_write_dir(cache_dir):
+    versions_base = get_launcher_data_dir("versions")
+    if os.path.isdir(versions_base) and not _can_write_dir(versions_base):
         return True
     return False
 
@@ -56,9 +59,12 @@ def _quote_arg(value):
     return '"' + body + ("\\" * (trailing * 2)) + '"'
 
 
-def _stage_updater_script(updater_vbs):
-    """把更新器脚本复制到系统临时目录，返回 ``(脚本路径, 临时目录)``。"""
-    temp_dir = tempfile.mkdtemp(prefix="FaustUpdater-")
+def _stage_updater_script(updater_vbs, stage_base=None):
+    """把更新器脚本复制到 versions 工作区，返回 ``(脚本路径, 临时目录)``。"""
+    base = os.path.abspath(stage_base) if stage_base else get_launcher_data_dir("versions")
+    updater_root = os.path.join(base, "updater")
+    os.makedirs(updater_root, exist_ok=True)
+    temp_dir = tempfile.mkdtemp(prefix="FaustUpdater-", dir=updater_root)
     target = os.path.join(temp_dir, "updater.vbs")
     shutil.copy2(updater_vbs, target)
     return target, temp_dir
@@ -125,7 +131,7 @@ def launch_updater(updater_vbs, cwd, pid, *, install_root=None,
         install_root: 安装根目录；默认由 ``cwd`` 推导。
         allow_elevation: 是否允许在目录不可写时请求管理员权限。
         logger: 可选的日志输出函数。
-        staging_root: 版本暂存根目录；省略时回退到 ``<安装目录>/cache``。
+        staging_root: 版本工作区目录；省略时使用 ``%APPDATA%/FaustLauncher/versions``。
         version: 目标版本号。
         result_file / log_file: 更新器结果文件和日志文件路径。
         source_dir: 新版本解压目录（默认等于 ``cwd``）。
@@ -140,21 +146,18 @@ def launch_updater(updater_vbs, cwd, pid, *, install_root=None,
     stage_base = (
         os.path.abspath(staging_root)
         if staging_root
-        else os.path.join(root, "cache")
+        else get_launcher_data_dir("versions")
     )
     os.makedirs(stage_base, exist_ok=True)
     if result_file is None:
         result_file = os.path.join(stage_base, "updater_result.txt")
     if log_file is None:
-        if staging_root:
-            os.makedirs(os.path.join(stage_base, "logs"), exist_ok=True)
-            log_file = os.path.join(stage_base, "logs", "updater.log")
-        else:
-            log_file = os.path.join(stage_base, "updater.log")
+        os.makedirs(os.path.join(stage_base, "logs"), exist_ok=True)
+        log_file = os.path.join(stage_base, "logs", "updater.log")
     pid_text = str(int(pid))
 
     try:
-        staged_updater, _temp_dir = _stage_updater_script(updater)
+        staged_updater, _temp_dir = _stage_updater_script(updater, stage_base)
     except OSError as exc:
         error = f"复制更新器脚本失败: {type(exc).__name__}: {exc}"
         if logger:

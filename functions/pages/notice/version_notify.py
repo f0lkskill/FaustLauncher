@@ -317,7 +317,7 @@ def start_version_download(version_name, url, push):
     return True
 
 def _download_and_install(version_name, url, push):
-    """通过 LocalAppData 暂存区下载/复用更新包、同步设置并启动更新器。"""
+    """通过 APPDATA 的 versions 工作区下载/复用更新包、同步设置并启动更新器。"""
     from functions.update.version_staging import (
         UpdateError, get_install_root, install_version,
     )
