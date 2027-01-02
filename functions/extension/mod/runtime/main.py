@@ -259,10 +259,21 @@ def _check_single_mod_manifest(folder: str, pack_signature=None) -> bool:
     recorded_sig = loader.get("skin_signature") if isinstance(loader, dict) else None
     if not isinstance(recorded_sig, list):
         recorded_sig = []
+    logging.info("[Mod] 投放目录待加载文件 %d 个: %s",
+                 len(current), ", ".join(current) if current else "(无)")
     files_changed = not isinstance(recorded, list) or set(recorded) != set(current)
     pack_changed = sorted(str(x) for x in recorded_sig) != pack_sig
     changed = files_changed or pack_changed
     if changed:
+        prev = set(recorded) if isinstance(recorded, list) else set()
+        added = sorted(set(current) - prev)
+        removed = sorted(prev - set(current))
+        if files_changed:
+            logging.info("[Mod] 文件表变化: 新增 %s；移除 %s",
+                         ", ".join(added) if added else "(无)",
+                         ", ".join(removed) if removed else "(无)")
+        if pack_changed:
+            logging.info("[Mod] 皮肤选择签名变化: %d -> %d", len(recorded_sig), len(pack_sig))
         # Preserve pack-route state (skin_targets) when refreshing files/signature.
         loader_state = dict(loader) if isinstance(loader, dict) else {}
         loader_state["files"] = current
@@ -322,8 +333,11 @@ def _run_pack_route() -> list:
         if not result.get("ok"):
             logging.warning("皮肤资源路线未完成")
         targets = list(result.get("skin_targets") or [])
+        applied = list(result.get("applied_mods") or [])
         logging.info(
-            "[Mod] 皮肤资源完成 | 目标 %d | 语音库 %d",
+            "[Mod] 皮肤资源完成 | 皮肤 %d (%s) | bundle 目标 %d | 语音库 %d",
+            len(applied),
+            ", ".join(applied) if applied else "无",
             len(result.get("bundle_targets") or []),
             len(result.get("voice_targets") or []) // 2,
         )
@@ -431,6 +445,11 @@ elif _opts.get("game_exe"):
     game_path = os.path.dirname(os.path.abspath(_opts["game_exe"]))
 else:
     game_path = ""
+
+logging.info("[Mod] 工作目录: %s", mod_zips_root_path)
+logging.info("[Mod] 游戏目录: %s", game_path or "(未指定)")
+logging.info("[Mod] 运行参数: 只打包=%s, 仅清理=%s, 不恢复资源=%s, 静默控制台=%s",
+             _opts["package_only"], _opts["only_clean"], _opts["no_clean"], _opts["quiet_console"])
 
 if _opts["package_only"]:
     logging.info("运行模式: 只打包 (package-only), 工作目录: %s", mod_zips_root_path)
@@ -815,7 +834,8 @@ if __name__ == "__main__":
         # 未指定时的默认值：与启动器设置默认值(5)对齐，方便直接用 qs.bat/命令行启动也能并行
         thread_count = _resolve_thread_count(_opts)
         
-        logging.info("[Mod] 并行进程: %d", thread_count)
+        logging.info("[Mod] 并发线程: %d | 退出清理: %s", thread_count,
+                     "关闭 (--no-clean)" if _opts["no_clean"] else "开启")
         
         # 并行执行carra2处理（压缩/提取）和rebank处理（音效）
         tmp_asset_root = tempfile.mkdtemp()
@@ -837,18 +857,37 @@ if __name__ == "__main__":
                 raise
         
         # 创建线程执行rebank处理（音效）
+        rebank_errors = []
         def rebank_work():
             try:
                 progress.thread_start("rebank-main", "处理音效差分")
-                logging.info("开始 rebank 处理流程（音效）")
-                # 注意：sound.replace_sound 现在接受 thread_count 参数
-                sound.replace_sound(mod_zips_root_path, game_path, thread_count)
-                logging.info("rebank 处理完成")
-                progress.thread_complete("rebank-main", "rebank 全部完成")
+                logging.info("[Mod] 开始 rebank 音效处理流程")
+                stats = sound.replace_sound(mod_zips_root_path, game_path, thread_count) or {}
+                failed = list(stats.get("failed") or [])
+                skipped = list(stats.get("skipped") or [])
+                applied = int(stats.get("applied") or 0)
+                if stats.get("error") or failed:
+                    detail = (stats.get("error")
+                              or f"目标 bank {len(failed) + applied} 个，成功 {applied}，"
+                                 f"失败 {len(failed)}，跳过 {len(skipped)}")
+                    rebank_errors.append(detail)
+                    logging.error("[Mod] rebank 音效处理未全部完成: %s", detail)
+                    if failed:
+                        logging.error("[Mod] 应用失败 bank: %s", ", ".join(failed))
+                    if skipped:
+                        logging.warning("[Mod] 跳过文件: %s", ", ".join(skipped))
+                    progress.thread_error("rebank-main", detail)
+                elif skipped:
+                    logging.warning("[Mod] rebank 音效处理完成，但跳过 %d 个文件: %s",
+                                    len(skipped), ", ".join(skipped))
+                    progress.thread_complete("rebank-main", "rebank 完成（部分跳过）")
+                else:
+                    logging.info("[Mod] rebank 音效处理完成: 成功应用 %d 个 bank", applied)
+                    progress.thread_complete("rebank-main", "rebank 全部完成")
             except Exception as e:
-                logging.error(f"rebank处理失败: {e}")
+                rebank_errors.append(str(e))
+                logging.error("[Mod] rebank 音效处理失败: %s", e)
                 progress.thread_error("rebank-main", str(e))
-                raise
         
         # 启动 carra2（压缩+解压资源和 rebank（音效差分）两个线程并行处理
         carra2_thread = threading.Thread(target=carra2_work, name="carra2-processing")
@@ -871,11 +910,17 @@ if __name__ == "__main__":
         
         # data 修补完成后，等 rebank 音效处理也结束
         rebank_thread.join()
-        logging.info("carra2 / data 修补与 rebank 处理全部完成")
+        logging.info("[Mod] carra2 / data 修补完成")
+        if rebank_errors:
+            logging.warning("[Mod] rebank 音效处理存在失败（详见上方日志）: %s",
+                            "; ".join(rebank_errors))
+        else:
+            logging.info("[Mod] rebank 音效处理全部完成")
         logging.info(
-            "[Mod] 加载完成 | 皮肤目标 %d | 文件 %d",
+            "[Mod] 加载完成 | 皮肤目标 %d | 文件 %d | 音效状态 %s",
             len(pack_targets),
             len(_single_mod_names(mod_zips_root_path)),
+            "失败" if rebank_errors else "成功",
         )
 
         _launch_and_wait()

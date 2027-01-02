@@ -44,7 +44,7 @@ def _find_dlls(declared: list[dict], search_dirs: list[Path]) -> dict[str, Path]
             break
         if name not in found:
             raise SystemExit(
-                f"缺少 {name}；请把它放到 resources/mod_loader/_internal 或设置 FMOD_DLL_DIR"
+                f"缺少 {name}；请把它放到 tools/third_party/fmod 或设置 FMOD_DLL_DIR"
             )
     return found
 
@@ -54,6 +54,7 @@ def main() -> int:
     dlls = manifest["components"]["fmodbank"]["dlls"]
     search = [
         Path(os.environ.get("FMOD_DLL_DIR", "")) if os.environ.get("FMOD_DLL_DIR") else None,
+        ROOT / "tools" / "third_party" / "fmod",
         ROOT / "resources" / "mod_loader" / "_internal",
     ]
     search = [p for p in search if p is not None and p.is_dir()]

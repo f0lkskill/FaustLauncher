@@ -96,6 +96,7 @@ _fmod_manifest = _json.loads(
 _fmod_search = []
 if _os.environ.get('FMOD_DLL_DIR'):
     _fmod_search.append(_os.environ['FMOD_DLL_DIR'])
+_fmod_search.append(_os.path.join(_ROOT, 'tools', 'third_party', 'fmod'))
 _fmod_search.append(_os.path.join(_ROOT, 'resources', 'mod_loader', '_internal'))
 for _item in _fmod_manifest['components']['fmodbank']['dlls']:
     _name = _item['name']
@@ -112,7 +113,7 @@ for _item in _fmod_manifest['components']['fmodbank']['dlls']:
         break
     if not _found:
         raise RuntimeError(
-            f"缺少 {_name}；请放到 resources/mod_loader/_internal 或设置 FMOD_DLL_DIR"
+            f"缺少 {_name}；请放到 tools/third_party/fmod 或设置 FMOD_DLL_DIR"
         )
     _unitypy_binaries.append((_found, '.'))
 

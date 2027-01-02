@@ -28,8 +28,8 @@
           "sha256": "b9bd6cd999f52bec64324e7d447bef8cbf215b0b00c0e03b7b5b47f2a021a63b"
         }
       ],
-      "dll_source": "FMOD Studio API / FSBANK redistributables shipped with LimbusModLoader; DLLs are not committed to git",
-      "build": "verify sha256 from local resources/mod_loader/_internal or FMOD SDK, then bundle into FaustLauncher _internal during packaging"
+      "dll_source": "FMOD Studio API / FSBANK redistributables shipped with LimbusModLoader; DLLs are not committed to git, place them in tools/third_party/fmod for dev/build",
+      "build": "verify sha256 from tools/third_party/fmod (or FMOD_DLL_DIR), then bundle into FaustLauncher _internal during packaging"
     }
   },
   "python_dependencies": "requirements/mod_loader.txt (installed into the FaustLauncher main environment; no standalone resources/mod_loader/_internal/venv)"

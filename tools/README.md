@@ -24,7 +24,7 @@
 | 文件 | 用法 | 说明 |
 |---|---|---|
 | `build.py` | `python tools/build/build.py` | 可视化构建工具（pywebview）：PyInstaller → 复制运行环境/资产/配置 → 压缩 7z → 可选发布。产物统一落在 `cache/artifacts/`。**素材没拉时第一步就报错**并提示去跑 `assets.bat fetch` |
-| `FaustLauncher.spec` | `python -m PyInstaller tools/build/FaustLauncher.spec` | PyInstaller 配方。源路径全部锚定仓库根（`SPECPATH` 现在是 `tools/build/`，不能直接拿来拼 `web/`、`config/`），所以不依赖当前工作目录 |
+| `FaustLauncher.spec` | `python -m PyInstaller tools/build/FaustLauncher.spec` | PyInstaller 配方。源路径全部锚定仓库根（`SPECPATH` 现在是 `tools/build/`，不能直接拿来拼 `web/`、`config/`），所以不依赖当前工作目录；FMOD/FSBANK 原生 DLL 从 `tools/third_party/fmod/` 校验后收集进 `_internal` |
 | `assets_pack.py` | `python tools/build/assets_pack.py pack\|status\|fetch\|upload` | 素材资源包：制作 / 校验 / 拉取 / 发布。素材（`assets/images`、`assets/voices`、皮肤图片）不入库，靠它分发；包是"**解压到仓库根即合并**"的覆盖包，内含逐文件 sha256 清单 |
 
 > **发布写笔记需要令牌**：服务端 `/api/note/write`（兼容 `/update/`）已禁止匿名写入。

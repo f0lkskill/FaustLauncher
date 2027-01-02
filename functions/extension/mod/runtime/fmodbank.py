@@ -269,6 +269,9 @@ def _candidate_dirs():
         os.path.join(desktop, "Fmod - 副本"),
         os.path.join(desktop, "Fmod_Bank_Tools"),
     ]
+    env_dir = os.environ.get("FMOD_DLL_DIR", "")
+    if env_dir:
+        dirs.insert(0, env_dir)
     out = []
     seen = set()
     for d in dirs:
@@ -276,6 +279,9 @@ def _candidate_dirs():
             seen.add(d)
             out.append(d)
     return out
+
+
+
 
 
 class FmodDlls:
@@ -315,23 +321,37 @@ class FmodDlls:
     def _locate(cls, dll_dir):
         if dll_dir:
             return os.path.abspath(dll_dir)
-        # Development fallback: bundled DLLs may live under resources/mod_loader.
+        # 开发/打包环境：先找项目 tools/third_party/fmod，再退回打包目录与通用候选。
         here = os.path.dirname(os.path.abspath(__file__))
         cur = here
-        for _ in range(8):
-            cand = os.path.join(cur, "resources", "mod_loader", "_internal")
-            if os.path.isfile(os.path.join(cand, "fmod64.dll")):
-                return cand
+        searched = []
+        env_dir = os.environ.get("FMOD_DLL_DIR", "")
+        if env_dir:
+            env_dir = os.path.abspath(env_dir)
+            searched.append(env_dir)
+            if os.path.isfile(os.path.join(env_dir, "fmod64.dll")):
+                return env_dir
+        for _ in range(10):
+            candidates = (
+                os.path.join(cur, "tools", "third_party", "fmod"),
+                os.path.join(cur, "resources", "mod_loader", "_internal"),
+            )
+            for cand in candidates:
+                searched.append(cand)
+                if os.path.isfile(os.path.join(cand, "fmod64.dll")):
+                    return cand
             parent = os.path.dirname(cur)
             if parent == cur:
                 break
             cur = parent
         for d in _candidate_dirs():
+            searched.append(d)
             if os.path.isfile(os.path.join(d, "fmod64.dll")):
                 return d
         raise FmodBankError(
-            "Could not locate fmod64.dll / fsbank64.dll. Place them next to this script, "
-            "in the current directory, or pass --dll-dir."
+            "Could not locate fmod64.dll / fsbank64.dll / libfsbvorbis64.dll. "
+            "Place them in tools/third_party/fmod, set FMOD_DLL_DIR, or pass --dll-dir. "
+            "Searched: " + "; ".join(dict.fromkeys(searched))
         )
 
     # -- FMOD bindings ---------------------------------------------------

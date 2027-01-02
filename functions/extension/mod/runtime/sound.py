@@ -203,6 +203,23 @@ def _existing_bank_name(target_folder: str, candidate: str):
     return None
 
 
+def _rebank_config_info(path: str) -> dict:
+    """读取 .rebank 内的 rebank.json；损坏或缺失时返回空字典。"""
+    try:
+        with zipfile.ZipFile(path) as archive:
+            config_name = next(
+                (name for name in archive.namelist()
+                 if name.replace("\\", "/").lower().rsplit("/", 1)[-1] == rebank.CONFIG_NAME),
+                None,
+            )
+            if not config_name:
+                return {}
+            config = json.loads(archive.read(config_name).decode("utf-8-sig"))
+            return config if isinstance(config, dict) else {}
+    except (OSError, ValueError, UnicodeDecodeError, zipfile.BadZipFile):
+        return {}
+
+
 def _rebank_base_bank(rebank_path: str):
     """从 .rebank(zip) 的 rebank.json 读取 base_bank。"""
     if not rebank_path or not os.path.isfile(rebank_path):
@@ -396,10 +413,21 @@ def process_sounds(mod_folder: str, game_path: str, dlls, max_threads: int = Non
 
     max_threads: 同时处理的最大线程数，None 表示串行
     """
+    stats = {
+        "ok": True, "targets": 0, "applied": 0, "failed": [],
+        "skipped": [], "bank_to_convert": 0, "rebank_apply": 0,
+        "dll_dir": getattr(dlls, "dir", ""),
+    }
     target_folder = sound_folder(game_path)
+    logging.info("[音效] 开始处理音效 | 投放目录=%s", mod_folder)
+    logging.info("[音效] 游戏原版音效目录=%s", target_folder)
+    logging.info("[音效] 原生库目录=%s", getattr(dlls, "dir", "(未知)"))
     if not os.path.isdir(target_folder):
-        logging.warning("找不到游戏音效目录: %s", target_folder)
-        return
+        message = f"找不到游戏音效目录: {target_folder}"
+        logging.error("[音效] %s", message)
+        stats["ok"] = False
+        stats["error"] = message
+        return stats
 
     banks = []
     for mod_bank in sorted(glob.glob(os.path.join(mod_folder, "*.bank"))):
@@ -408,8 +436,16 @@ def process_sounds(mod_folder: str, game_path: str, dlls, max_threads: int = Non
         banks.append(mod_bank)
     rebanks = sorted(glob.glob(os.path.join(mod_folder, "*.rebank")))
     if not banks and not rebanks:
-        logging.warning("未找到 .bank/.rebank 文件，跳过音效处理。")
-        return
+        logging.info("[音效] 投放目录没有 .bank/.rebank 文件，跳过音效处理。")
+        return stats
+
+    stats["bank_to_convert"] = len(banks)
+    stats["rebank_apply"] = len(rebanks)
+    logging.info("[音效] 发现待转换 .bank %d 个，现成 .rebank 差分 %d 个", len(banks), len(rebanks))
+    for mod_bank in banks:
+        logging.info("[音效]   待转换 bank: %s", os.path.basename(mod_bank))
+    for rebank_path in rebanks:
+        logging.info("[音效]   待应用差分: %s", os.path.basename(rebank_path))
 
     progress.stage(5, "处理音效差分")
     rebanks_by_target = {}
@@ -438,6 +474,8 @@ def process_sounds(mod_folder: str, game_path: str, dlls, max_threads: int = Non
         try:
             if orig is None:
                 logging.warning("跳过 %s: 游戏音效目录找不到对应原版 bank（含去掉末尾数字后）", base)
+                with compare_lock:
+                    stats["skipped"].append(base)
                 if use_multithread:
                     progress.thread_complete(thread_name, f"跳过: 找不到原版 bank")
                 return
@@ -466,11 +504,15 @@ def process_sounds(mod_folder: str, game_path: str, dlls, max_threads: int = Non
                     _compare_to_rebank(dlls, orig_path, mod_bank, rebank_path, stem, thread_name if use_multithread else None)
                 except Exception as e:
                     logging.warning("生成差分失败 %s -> %s: %s", base, orig, e)
+                    with compare_lock:
+                        stats["skipped"].append(base)
                     if use_multithread:
                         progress.thread_error(thread_name, str(e))
                     return
                 if not os.path.isfile(rebank_path):
                     logging.warning("跳过 %s: 与原版音频完全一致，无需差分", base)
+                    with compare_lock:
+                        stats["skipped"].append(base)
                     # 记录已处理版本：启动器下次不会再重复复制这个 bank
                     _record_rebank_build(mod_folder, rebank_path, mod_bank, "same")
                     _remove_legacy_stamp(mod_folder, stem)
@@ -516,23 +558,32 @@ def process_sounds(mod_folder: str, game_path: str, dlls, max_threads: int = Non
             _process_one_bank(mod_bank)
 
     # ) 已存在的 .rebank -> 直接应用
-    for rebank in rebanks:
-        if rebank in applied:
+    for rebank_path in rebanks:
+        if rebank_path in applied:
             continue
-        name = os.path.basename(rebank)
+        name = os.path.basename(rebank_path)
         stem = name[:-len(".rebank")] if name.lower().endswith(".rebank") else name
-        orig = resolve_original_bank(game_path, name, rebank)
+        orig = resolve_original_bank(game_path, name, rebank_path)
+        cfg = _rebank_config_info(rebank_path)
+        base_declared = str(cfg.get("base_bank") or "").strip()
+        rule = str(cfg.get("rule") or "").strip()
+        count = cfg.get("count", "?")
         if orig is None:
-            logging.warning("跳过 %s: 游戏音效目录找不到对应原版 bank", name)
+            logging.warning(
+                "[音效] 跳过差分 %s: 游戏音效目录找不到对应原版 bank（base_bank=%s）",
+                name, base_declared or "未声明")
+            stats["skipped"].append(name)
             continue
-        logging.info("应用已存在差分: %s", name)
-        if _rebank_rule_outdated(rebank):
+        logging.info(
+            "[音效] 解析差分 %s -> 原版 %s（base_bank=%s，音频 %s 项，规则=%s）",
+            name, orig, base_declared or "未声明", count, rule or "未标记")
+        if cfg and rule != rebank.RULE_VERSION:
             logging.warning("%s 没有规则标记（可能是旧版工具生成的差分），存在漏掉「等长替换」音频的风险；"
                             "若 mod 包里还有源 .bank，删掉这个差分即可让加载器重新生成", name)
         progress.stage(5, "应用差分: %s" % name)
-        applied.add(rebank)
+        applied.add(rebank_path)
         rank = 2 if (manifest and name in manifest) else 0
-        rebanks_by_target.setdefault(orig, []).append((suffix_number(stem), rebank, name, rank))
+        rebanks_by_target.setdefault(orig, []).append((suffix_number(stem), rebank_path, name, rank))
 
     # ) 应用差分: 每个目标 bank 一个任务，任务之间互不相干(不同 bank 文件) -> 可并行
     #    （同一目标 bank 的多个差分必须按顺序串行叠加，所以按 bank 分组而不是按 mod 分组）
@@ -551,7 +602,9 @@ def process_sounds(mod_folder: str, game_path: str, dlls, max_threads: int = Non
         jobs.append((orig, [t[1] for t in items], [t[2] for t in items]))
 
     if not jobs:
-        return
+        logging.info("[音效] 没有可应用的音效差分（跳过 %d 个）", len(stats["skipped"]))
+        stats["ok"] = not stats["skipped"]
+        return stats
 
     def _apply_one(job, thread_name=None):
         orig, rebank_paths, names = job
@@ -569,8 +622,11 @@ def process_sounds(mod_folder: str, game_path: str, dlls, max_threads: int = Non
 
     if not use_multithread or len(jobs) <= 1:
         # 串行：单个 bank 直接全套编码线程跑，最快
-        _report_apply_result(len(jobs), [j[0] for j in jobs if not _apply_one(j)])
-        return
+        applied_count, failed = _report_apply_result(
+            len(jobs), [j[0] for j in jobs if not _apply_one(j)])
+        stats.update(targets=len(jobs), applied=applied_count, failed=failed)
+        stats["ok"] = not failed and not stats["skipped"]
+        return stats
 
     # 并行：拆包/替换/IO 等阶段并行；FSBank 编码在 fmodbank 里已自动排队(它是进程级全局单例)，
     # 所以每个 bank 都给整套编码线程 —— 不要按并发数去分：分了只会变慢,
@@ -599,7 +655,10 @@ def process_sounds(mod_folder: str, game_path: str, dlls, max_threads: int = Non
 
     for t in apply_threads:
         t.join()
-    _report_apply_result(len(jobs), failed)
+    applied_count, failed = _report_apply_result(len(jobs), failed)
+    stats.update(targets=len(jobs), applied=applied_count, failed=failed)
+    stats["ok"] = not failed and not stats["skipped"]
+    return stats
 
 
 def _report_apply_result(total, failed):
@@ -607,12 +666,14 @@ def _report_apply_result(total, failed):
 
     有失败时用 ERROR 级别报出来: 这些 bank 的 mod 本次不会生效
     (以前只打一行普通错误, 容易被当成无关紧要的噪音忽略)。
+    返回 (成功数, 失败 bank 列表)。
     """
     if not failed:
-        logging.info("差分应用完成: %d 个 bank", total)
-        return
-    logging.error("有 %d/%d 个 bank 的差分未能应用（对应 mod 本次不生效）: %s",
+        logging.info("[音效] 差分应用完成: %d 个 bank 全部成功", total)
+        return total, []
+    logging.error("[音效] 有 %d/%d 个 bank 的差分未能应用（对应 mod 本次不生效）: %s",
                   len(failed), total, ", ".join(failed))
+    return max(0, total - len(failed)), list(failed)
 
 
 def _apply_patch(dlls, orig_name, rebank_paths, target_folder, mod_folder, thread_name=None):
@@ -689,8 +750,16 @@ def restore_sound(mod_folder: str, game_path: str):
     """
     target_folder = sound_folder(game_path)
     if not os.path.isdir(target_folder):
+        logging.info("[音效] 找不到游戏音效目录，跳过音效恢复: %s", target_folder)
         return
-    for backup in sorted(glob.glob(os.path.join(mod_folder, "*" + ORIG_SUFFIX))):
+    backups = sorted(glob.glob(os.path.join(mod_folder, "*" + ORIG_SUFFIX)))
+    if not backups:
+        logging.info("[音效] 没有需要恢复的原版 bank 备份")
+        return
+    logging.info("[音效] 开始恢复原版音效: 发现 %d 个备份", len(backups))
+    restored = 0
+    failed = 0
+    for backup in backups:
         orig_name = os.path.basename(backup)[:-len(ORIG_SUFFIX)] + ".bank"
         target = os.path.join(target_folder, orig_name)
         progress.stage(1, "恢复原版音效")
@@ -700,17 +769,21 @@ def restore_sound(mod_folder: str, game_path: str):
                 "备份 %s 已损坏，跳过恢复（不会覆盖游戏文件）: %s\n"
                 "  请用 Steam「验证游戏文件完整性」修复 %s，并删除这个损坏的 .orig。",
                 os.path.basename(backup), problem, orig_name)
+            failed += 1
             continue
         try:
             _atomic_copy(backup, target)
             logging.info("已恢复原版 bank: %s", orig_name)
+            restored += 1
         except OSError as e:
             logging.error("恢复 %s 失败: %s", orig_name, e)
+            failed += 1
             continue
         try:
             os.remove(backup)
         except OSError:
             pass
+    logging.info("[音效] 原版音效恢复完成: 成功 %d，失败 %d", restored, failed)
 
 
 def package_sounds(mod_folder: str, game_path: str = "", max_threads: int = None,
@@ -845,12 +918,19 @@ def replace_sound(mod_folder: str, game_path: str, max_threads: int = None):
     """替换音效：运行时把所有 mod bank 转 rebank 并对原版 bank 应用修补
 
     max_threads: 同时处理的最大线程数，None 表示串行
+    返回处理统计字典；原生库缺失等致命错误会向上抛出，避免调用方误报完成。
     """
+    if not any(f.lower().endswith((".bank", ".rebank")) for f in os.listdir(mod_folder)):
+        logging.info("[音效] 投放目录没有 .bank/.rebank 文件，跳过音效处理。")
+        return {"ok": True, "applied": 0, "failed": [], "skipped": []}
     try:
-        if not any(f.lower().endswith((".bank", ".rebank")) for f in os.listdir(mod_folder)):
-            logging.warning("未找到 .bank/.rebank 文件，跳过音效处理。")
-            return
+        logging.info("[音效] 加载 FMOD/FSBANK 原生库...")
         dlls = FmodDlls()
-        process_sounds(mod_folder, game_path, dlls, max_threads)
+        logging.info("[音效] 原生库就绪: %s", dlls.dir)
+        return process_sounds(mod_folder, game_path, dlls, max_threads)
     except Exception as e:
-        logging.error("音效处理失败: %s", e)
+        logging.error("[音效] 音效处理失败: %s", e)
+        logging.error(
+            "[音效] 请确认 fmod64.dll / fsbank64.dll / libfsbvorbis64.dll 位于程序 _internal、"
+            "tools/third_party/fmod 或 FMOD_DLL_DIR 指定的目录")
+        raise
