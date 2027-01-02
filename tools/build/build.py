@@ -80,7 +80,31 @@ BUILD_STEPS = [
 
 
 # --------------------------------------------------------------------------- 上传版本信息
-def upload_version_info(version, download_url: str = "", log=None) -> bool:
+def load_version_description(version: str) -> str:
+    """读取 ``.local/<版本号>.md`` 中的版本更新描述；找不到时返回空串。"""
+    candidates = [str(version or "").strip()]
+    if candidates[0].startswith(("V", "v")):
+        candidates.append(candidates[0][1:])
+    for name in candidates:
+        if not name:
+            continue
+        path = os.path.join(_ROOT, ".local", name + ".md")
+        if not os.path.isfile(path):
+            continue
+        try:
+            with open(path, "r", encoding="utf-8") as fh:
+                return fh.read().strip()
+        except OSError:
+            return ""
+    return ""
+
+
+def upload_version_info(
+    version,
+    download_url: str = "",
+    description: str = "",
+    log=None,
+) -> bool:
     """提交新版本到私有配置里的 ``version_add`` 业务路由（不再回传整份笔记）。
 
     服务端负责在锁内读取 ``FaustLauncher.version_info``、插入一条版本记录并写回，
@@ -99,7 +123,7 @@ def upload_version_info(version, download_url: str = "", log=None) -> bool:
         result = post_publish("version_add", {
             "version": version,
             "url": download_url or "",
-            "description": "",
+            "description": description or "",
         }) or {}
         if result.get("status") == 1:
             if result.get("added") is False:
@@ -645,7 +669,17 @@ class BuildApi(WindowChromeBridge):
             url = PARSER_BASE + share
             self._upload(94, "写入版本信息…")
             self._log(f"✔ 上传成功，直链：{url}\n", LEVEL_OK)
-            upload_version_info(self.version_info, download_url=url, log=self._log)
+            description = load_version_description(self.version_info)
+            if description:
+                self._log(f"· 已读取版本描述（{len(description)} 字）\n")
+            else:
+                self._log(f"⚠ 未找到 .local/{self.version_info}.md，版本描述将为空\n", LEVEL_WARN)
+            upload_version_info(
+                self.version_info,
+                download_url=url,
+                description=description,
+                log=self._log,
+            )
             self._upload(100, "发布完成")
             self._log(f"\n✔ 发布完成！下载链接：{url}\n", LEVEL_OK)
         except Exception as exc:  # noqa: BLE001
