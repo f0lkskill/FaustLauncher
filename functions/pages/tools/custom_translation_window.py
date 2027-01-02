@@ -1725,6 +1725,21 @@ def _write_error_log(exc_info):
     except Exception:
         pass
 
+def _ensure_webroot_server():
+    """让 pywebview 以 web/ 为静态根目录。
+
+    自定义汉化页在 web/custom_translation/，需要引用 ../app 下的共享
+    icons.js 与 assets/icon；pywebview 默认只把单页所在目录当作静态根，
+    导致 ../app 请求 404、iconSvg 未定义，进而整页初始化失败。
+    """
+    try:
+        import webview.http as wv_http
+        if getattr(wv_http, "global_server", None) is None:
+            wv_http.start_global_server(urls=[HTML_PATH, get_web_root()])
+    except Exception as e:
+        print(f"[CustomLocale] 预启动静态资源服务失败: {e}", flush=True)
+
+
 def run_custom_translation_window(debug: bool = False):
     """执行custom翻译窗口。"""
     try:
@@ -1738,6 +1753,8 @@ def run_custom_translation_window(debug: bool = False):
     if not os.path.exists(HTML_PATH):
         _error_dialog("自定义汉化", f"找不到页面文件:\n{HTML_PATH}")
         raise SystemExit(1)
+
+    _ensure_webroot_server()
 
     width, height = child_window_size(1280, 800)
     min_w, min_h = child_window_size(960, 640)

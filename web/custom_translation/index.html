@@ -509,6 +509,10 @@
 <script src="../app/js/core/icons.js"></script>
 <script>
 "use strict";
+// 图标脚本加载失败时降级为空图标，绝不能因 iconSvg 未定义导致文件树/汉化包无法初始化
+if (typeof iconSvg !== "function") {
+    window.iconSvg = function () { return ""; };
+}
 let api = null;
 
 const $ = (id) => document.getElementById(id);

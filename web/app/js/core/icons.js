@@ -86,6 +86,13 @@ function ICON_URL(name) {
   return ICON_BASE + (ICONS[name] || ICONS.tool);
 }
 
+// 本文件自带的转义函数，不依赖页面是否先加载了 utils.js 的全局 esc
+function _iconEsc(s) {
+  return String(s == null ? '' : s)
+    .replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
+}
+
 // 内联 SVG: 允许 CSS 着色 (currentColor) 与尺寸控制, 优于 <img>
 //   name: ICONS 的键或直接给 "xxx.svg"
 //   opts.cls  附加 class; opts.size 字号(px, 同时决定宽高)
@@ -97,7 +104,7 @@ function iconSvg(name, opts) {
   const size = opts.size ? ' style="width:' + opts.size + 'px;height:' + opts.size + 'px"' : '';
   // 用 <use> 引用 sprite 太绕; 直接用 SVG 的 <image> 会丢掉 currentColor,
   // 因此这里按需在运行时拉取并内联(见 hydrateSvgIcons), 该函数只输出占位节点。
-  return '<svg class="' + cls + '" data-icon="' + esc(file) + '" viewBox="0 0 48 48"' +
+  return '<svg class="' + cls + '" data-icon="' + _iconEsc(file) + '" viewBox="0 0 48 48"' +
     ' fill="none" aria-hidden="true"' + size + '>' + '</svg>';
 }
 
@@ -176,7 +183,7 @@ function iconImg(name, opts) {
   opts = opts || {};
   const cls = opts.cls || 'ico-img';
   const size = opts.size ? ' width="' + opts.size + '" height="' + opts.size + '"' : '';
-  const alt = opts.alt ? esc(opts.alt) : '';
+  const alt = opts.alt ? _iconEsc(opts.alt) : '';
   return '<img class="' + cls + '" src="' + ICON_URL(name) + '" alt="' + alt + '"' + size + '>';
 }
 
@@ -184,7 +191,7 @@ function iconImg(name, opts) {
 // 专供原先用 textContent 拼 "✓ 已完成" 这类位置改用 innerHTML。
 // 图标与文字之间固定留一个空格 (下载小图标和次数之间需要看得清的间隔)。
 function icoText(name, text) {
-  return iconSvg(name) + ' ' + esc(text == null ? '' : text);
+  return iconSvg(name) + ' ' + _iconEsc(text == null ? '' : text);
 }
 
 // ---- 旧 emoji 兼容映射 ----
