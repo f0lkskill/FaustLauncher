@@ -102,6 +102,14 @@ function iconSvg(name, opts) {
   const url = ICON_BASE + file;
   const cls = 'ico' + (opts.cls ? ' ' + opts.cls : '');
   const size = opts.size ? ' style="width:' + opts.size + 'px;height:' + opts.size + 'px"' : '';
+  // 已拉取过的图标直接同步内联：树等列表每次重建 DOM 时不会先出现空占位、
+  // 再异步填充导致图标整体闪一下。
+  const cached = _svgCache.get(file);
+  if (cached) {
+    return '<svg class="' + cls + '" data-icon="' + _iconEsc(file) + '" data-icon-ready="1"' +
+      ' viewBox="' + _iconEsc(cached.viewBox || '0 0 48 48') + '"' +
+      ' fill="none" aria-hidden="true"' + size + '>' + cached.inner + '</svg>';
+  }
   // 用 <use> 引用 sprite 太绕; 直接用 SVG 的 <image> 会丢掉 currentColor,
   // 因此这里按需在运行时拉取并内联(见 hydrateSvgIcons), 该函数只输出占位节点。
   return '<svg class="' + cls + '" data-icon="' + _iconEsc(file) + '" viewBox="0 0 48 48"' +

@@ -376,7 +376,7 @@
         <!-- 右侧: 编辑器 -->
         <section class="right">
             <div class="info-bar">
-                <div class="file-label" id="file-label"><svg class="ico" data-icon="file-staff-one.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 未选择文件</div>
+                <div class="file-label" id="file-label">📄 未选择文件</div>
                 <div class="count-label" id="count-label"></div>
             </div>
 
@@ -597,7 +597,7 @@ function buildTree(container, nodes, depth, parentMatch) {
         row.className = "tree-row";
         if (node.type === "file") {
             row.style.paddingLeft = (depth * 14 + 6) + "px";
-            row.innerHTML = `<span class="arrow"></span><span class="nm">${iconSvg('fileStaffOne')} ${esc(node.name)}</span>`;
+            row.innerHTML = `<span class="arrow"></span><span class="nm">📄 ${esc(node.name)}</span>`;
             if (node.has_changes) {
                 const colors = node.colors || [];
                 colors.slice(0, 3).forEach(c => {
@@ -834,7 +834,7 @@ async function openFile(node) {
         return;
     }
     state.currentRelative = node.path;
-    $("file-label").innerHTML = iconSvg("fileStaffOne") + " " + esc(node.path);
+    $("file-label").textContent = "📄 " + node.path;
     state.collapsed = new Set();
     $("only-modified").checked = false;
     $("show-hidden").checked = false;
