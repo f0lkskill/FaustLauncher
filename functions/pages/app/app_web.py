@@ -3372,10 +3372,20 @@ class AppApi:
             data = cache.get('data') or {}
         else:
             data, prewarm_pairs = self._scan_local_resources()
-            self._local_res_cache = {
-                'signature': signature,
-                'data': data,
-            }
+            # 扫描期间目录又发生变化时，这份结果可能只是瞬时的残缺列表，
+            # 不能按扫描前的签名写进缓存，否则会一直复用它直到重启。
+            try:
+                after_signature = (self._local_res_signature(addon_base, mod_base),
+                                   self._cloud_cache_stamp())
+            except Exception:
+                after_signature = None
+            if signature is not None and after_signature == signature:
+                self._local_res_cache = {
+                    'signature': signature,
+                    'data': data,
+                }
+            else:
+                self._local_res_cache = None
             # 重新扫描后依赖详情缓存可能已过时，一并清空。
             dep_cache = getattr(self, '_dep_cache', None)
             if isinstance(dep_cache, dict):
@@ -4320,6 +4330,7 @@ class AppApi:
         if cache is not None:
             with self._dep_cache_lock:
                 cache.clear()
+        self._local_res_cache = None
         try:
             win = self.window_ref.get("win") if self.window_ref else None
             if win is None:

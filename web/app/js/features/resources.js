@@ -295,16 +295,14 @@ function setResLoading(on) {
 
 // 页面入口(switchPage 调用)：首次才加载骨架；已拿到数据后由前端持有直接渲染，
 // 同时每次进入都做一次静态本地资源清单检查，目录/清单有变化才静默重扫。
-// 每次进入都回到第一页：否则上次停在最后一页时，重进仍保留旧页码，
-// 列表只剩末尾几条（例如 28 个插件按每页 5 个分页时最后一页只有 3 个），
-// 看起来像资源加载不全。
+// 进入页面时保留上次所在页码与列表滚动位置，不归零。
 function enterResourcePage() {
-  resPage = 1;
-  const list = $('#res-list');
-  if (list) list.scrollTop = 0;
   const hasData = resAddons.length || resMods.length;
   if (resLoaded || hasData) {
+    const list = $('#res-list');
+    const keepScroll = list ? list.scrollTop : 0;
     renderResFromCache();
+    if (list) list.scrollTop = keepScroll;
     const onlyIfChanged = !resDirty;
     Promise.resolve(refreshMods(true, true, onlyIfChanged)).then(() => {
       if (typeof syncResActions === 'function') syncResActions();
