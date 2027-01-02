@@ -1021,7 +1021,7 @@ class AddonManager:
             self._purge_addon_modules(name)
 
         total_ms = (time.perf_counter() - total_started) * 1000
-        print(f"插件卸载完成，耗时 {total_ms:.0f} ms")
+        print(f"插件卸载事件完成，耗时 {total_ms:.0f} ms")
 
         self.loaded_modules.clear()
         self.gamestart_funcs.clear()
