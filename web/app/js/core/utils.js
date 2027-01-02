@@ -20,6 +20,35 @@ function esc(s) {
     .replace(/"/g, '&quot;').replace(/'/g, '&#39;');
 }
 
+// 外部链接白名单: 只接受 http/https/mailto (裸 www. 补 http://)。
+// 空值、#、相对路径、javascript: 等一律返回空串, 避免点击后跳回启动器自身页面。
+function normalizeExternalUrl(url) {
+  let raw = String(url == null ? '' : url).trim();
+  if (!raw) return '';
+  if (/^www\./i.test(raw)) raw = 'http://' + raw;
+  try {
+    const parsed = new URL(raw);
+    if (!/^(https?:|mailto:)$/i.test(parsed.protocol)) return '';
+    return parsed.href;
+  } catch (e) {
+    return '';
+  }
+}
+
+// 交给系统默认浏览器打开; 不在 pywebview 窗口内导航。
+function openExternalUrl(url) {
+  const target = normalizeExternalUrl(url);
+  if (!target) return false;
+  if (typeof api !== 'undefined' && api && typeof api.open_url === 'function') {
+    Promise.resolve(api.open_url(target)).catch(e => {
+      if (typeof toast === 'function') toast('打开链接失败: ' + String(e), 'error');
+    });
+  } else {
+    window.open(target, '_blank', 'noopener,noreferrer');
+  }
+  return true;
+}
+
 const TAG_COLOR_RE = /^#(?:[0-9a-fA-F]{3}|[0-9a-fA-F]{6})$/;
 
 function normalizeTags(tags) {

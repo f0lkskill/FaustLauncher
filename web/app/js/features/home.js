@@ -397,9 +397,12 @@ function renderRecommend(rec, opts) {
   const iconUrl = it.icon_url || '';
   const rawAuthors = it.authors;
   const authors = (rawAuthors && typeof rawAuthors === 'object' && !Array.isArray(rawAuthors)) ? rawAuthors : {};
-  const authorHtml = Object.entries(authors).map(([n, u]) =>
-    '<a class="dc-author" href="' + esc(u || '#') + '" target="_blank">' + esc(n) + '</a>'
-  ).join(' ');
+  const authorHtml = Object.entries(authors).map(([n, u]) => {
+    const url = normalizeExternalUrl(u);
+    const name = esc(n);
+    if (!url) return '<span class="dc-author is-plain">' + name + '</span>';
+    return '<a class="dc-author" href="' + esc(url) + '" target="_blank" rel="noreferrer">' + name + '</a>';
+  }).join(' ');
   body.innerHTML =
     '<div class="rec-main">' +
       '<img class="rec-icon" src="' + PROJECT_ICON + '" alt="" ' +
@@ -421,7 +424,7 @@ function renderRecommend(rec, opts) {
     : '';
   _currentRec = rec;
   body.onclick = (e) => {
-    if (e.target.closest('#rec-dl') || e.target.closest('a')) return;
+    if (e.target.closest('#rec-dl') || e.target.closest('a') || e.target.closest('.dc-author')) return;
     if (frame.dataset.state !== 'ready') return;
     refreshRecommend();
   };

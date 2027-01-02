@@ -530,6 +530,8 @@ body.no-hw .hero {
 .dc-authors { margin-top: 6px; display: flex; gap: 8px; flex-wrap: wrap; }
 .dc-author { font-size: 12px; color: var(--accent); text-decoration: none; }
 .dc-author:hover { text-decoration: underline; }
+.dc-author.is-plain { color: inherit; cursor: default; }
+.dc-author.is-plain:hover { text-decoration: none; }
 .dc-count { font-size: 11.5px; color: var(--text-3); margin-top: 6px; }
 .dc-progress {
   height: 4px; border-radius: 2px;
@@ -1079,6 +1081,8 @@ body.modal-open .res-card {
 }
 .res-author-link { color: var(--accent); text-decoration: none; }
 .res-author-link:hover { text-decoration: underline; }
+.res-author-link.is-plain { color: inherit; cursor: default; }
+.res-author-link.is-plain:hover { text-decoration: none; }
 /* 卡片右侧操作区 (启用/禁用 + 更多 + 快捷下载) */
 .res-card-ops { display: flex; flex-direction: row; gap: 8px; flex-shrink: 0; align-items: center; }
 

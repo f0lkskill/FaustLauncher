@@ -57,6 +57,26 @@ class VersionUpdateApi(WindowChromeBridge):
         """choose相关处理。"""
         _write_choice(action)
 
+    def open_url(self, url):
+        """用系统默认浏览器打开外部链接，避免更新窗口本身被导航走。"""
+        import webbrowser
+        from urllib.parse import urlsplit
+        value = str(url or "").strip()
+        if not value or any(ord(ch) < 32 for ch in value):
+            return False
+        try:
+            scheme = urlsplit(value).scheme.lower()
+        except Exception:
+            return False
+        if scheme not in ("http", "https", "mailto"):
+            return False
+        try:
+            webbrowser.open(value)
+            return True
+        except Exception as e:
+            print(f"[Update] 打开链接失败: {e}")
+            return False
+
     def assets(self):
         """assets相关处理。"""
         import base64 as _b64

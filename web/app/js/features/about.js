@@ -44,9 +44,7 @@ function renderAbout() {
       '</div>';
     // 外链绑定
     $$('[data-link]', prog).forEach(b => b.addEventListener('click', () => {
-      const u = b.dataset.link;
-      if (api) api.open_url(u).catch(() => {});
-      else window.open(u, '_blank');
+      openExternalUrl(b.dataset.link);
     }));
   }
   // 贡献者
@@ -88,10 +86,12 @@ function renderContributorDetail(c) {
     '官网': { icon: 'share', label: '官网' },
   };
   const linkHtml = Object.entries(c.links || {}).map(([k, u]) => {
+    const url = normalizeExternalUrl(u);
+    if (!url) return '';
     const meta = linkIcons[k] || { icon: 'share', label: k };
-    return '<button class="btn btn-ghost" style="font-size:12px;padding:6px 12px" onclick="window.__openUrl(\'' + esc(u) + '\')">' +
+    return '<button class="btn btn-ghost" style="font-size:12px;padding:6px 12px" data-about-url="' + esc(url) + '">' +
       iconSvg(meta.icon) + ' ' + esc(meta.label) + '</button>';
-  }).join('') || '';
+  }).filter(Boolean).join('') || '';
   d.innerHTML =
     '<div class="ac-detail-head">' +
       '<img class="ac-detail-avatar" src="' + (c.icon_uri || PROJECT_ICON) + '" alt="">' +
@@ -102,6 +102,9 @@ function renderContributorDetail(c) {
     '</div>' +
     '<div class="ac-detail-desc">' + esc(c.description || '') + '</div>' +
     (linkHtml ? '<div class="ac-detail-links">' + linkHtml + '</div>' : '');
+  $$('[data-about-url]', d).forEach(btn => {
+    btn.addEventListener('click', () => openExternalUrl(btn.dataset.aboutUrl));
+  });
 }
 
 function buildAboutDots() {
@@ -141,8 +144,7 @@ function bindAboutScroll() {
 
 // 关于页外链 (贡献者详情按钮)
 window.__openUrl = function (u) {
-  if (api) api.open_url(u).catch(() => {});
-  else window.open(u, '_blank');
+  openExternalUrl(u);
 };
 // 启动与汉化更新互斥。有了下方状态机后, 按钮的文案/图标/禁用态统一由
 // renderLaunchButtons 依据 launchBtnState 推导, 这里只做"结束流程"的收尾,

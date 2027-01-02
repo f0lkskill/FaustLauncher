@@ -555,12 +555,15 @@ function renderResPagination(pagination, totalItems, totalPages) {
   });
 }
 
-// 作者链接渲染 (可点击超链接)
+// 作者链接渲染: 没有有效链接时只显示纯文本, 不生成 href="#" 空链接
 function authorLinksHtml(links) {
   if (!links || !links.length) return '';
-  return links.map(l =>
-    '<a class="res-author-link" href="' + esc(l.url || '#') + '" target="_blank" onclick="stopClick(event)">' + esc(l.name) + '</a>'
-  ).join(' · ');
+  return links.map(l => {
+    const url = normalizeExternalUrl(l.url);
+    const name = esc(l.name || '');
+    if (!url) return '<span class="res-author-link is-plain" onclick="stopClick(event)">' + name + '</span>';
+    return '<a class="res-author-link" href="' + esc(url) + '" target="_blank" rel="noreferrer" onclick="stopClick(event)">' + name + '</a>';
+  }).join(' · ');
 }
 
 // 卡片启用开关的图标: 已禁用 -> 对勾 (点击即启用); 已启用 -> 圆圈减号 (点击即禁用)

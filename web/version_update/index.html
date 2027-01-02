@@ -344,7 +344,7 @@
         </div>
         <div class="row" id="linkRow">
             <span>🔗 相关链接:</span>
-            <a id="link" href="#" target="_blank"></a>
+            <a id="link" href="#" target="_blank" rel="noreferrer"></a>
         </div>
     </div>
 
@@ -372,6 +372,27 @@
             console.error(e);
         }
     }
+
+    function openExternalUrl(url) {
+        let raw = String(url || "").trim();
+        if (!raw || raw.charAt(0) === "#") return false;
+        if (/^www\./i.test(raw)) raw = "http://" + raw;
+        if (!/^(https?:|mailto:)/i.test(raw)) return false;
+        if (api && typeof api.open_url === "function") {
+            api.open_url(raw).catch(() => {});
+        } else {
+            window.open(raw, "_blank", "noopener,noreferrer");
+        }
+        return true;
+    }
+
+    // 富文本与相关链接统一交给系统浏览器，禁止当前更新窗口自身发生导航
+    document.addEventListener("click", (e) => {
+        const a = e.target && e.target.closest ? e.target.closest("a[href]") : null;
+        if (!a) return;
+        e.preventDefault();
+        openExternalUrl(a.getAttribute("href"));
+    }, true);
 
     async function loadBg() {
         try {

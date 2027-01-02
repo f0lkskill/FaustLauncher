@@ -12,6 +12,15 @@
  * ============================================================================== */
 'use strict';
 
+// 全局接管页面内所有 <a> 点击: 外部链接交给系统浏览器, 空链接/锚点直接拦截,
+// 防止更新日志/公告等富文本里的链接把 pywebview 窗口本身导航走。
+document.addEventListener('click', (e) => {
+  const a = e.target && e.target.closest ? e.target.closest('a[href]') : null;
+  if (!a) return;
+  e.preventDefault();
+  openExternalUrl(a.getAttribute('href') || '');
+}, true);
+
 // ---------------- 页面导航 ----------------
 let resInited = false;   // 资源管理页首次进入标记 (默认插件模式)
 
@@ -210,9 +219,7 @@ function bindEvents() {
   on('#btn-translate', 'click', onTranslate);
   // 关于外链
   $$('[data-link]').forEach(b => b.addEventListener('click', () => {
-    const url = b.dataset.link;
-    if (api) api.open_url(url).catch(e => toast(String(e), 'error'));
-    else window.open(url, '_blank');
+    openExternalUrl(b.dataset.link);
   }));
   // 设置页"恢复默认"按钮由 renderSettings 动态创建, 点击逻辑写在 features/settings.js 的
   // resetAllSettings() 里, 并在创建处直接绑定(不能再放在这里按 id 找 —— 这时按钮还不存在)
