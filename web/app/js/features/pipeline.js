@@ -31,6 +31,8 @@ function flipGridBelow(applyLayoutChange) {
 }
 
 function pipelineReset(withLaunch) {
+  clearTimeout(pipeline._hideTimer);
+  pipeline._hideTimer = null;
   pipeline.running = true;
   pipeline.currentIdx = -1;
   pipeline.steps = withLaunch ? STEPS_FULL.slice() : STEPS_TRANSLATE.slice();
@@ -87,8 +89,11 @@ function pipelineError(detail) {
   }
   hidePipeDownloadProgress();
   const i = pipeline.currentIdx;
-  if (i >= 0) setStep(i, 'active'); // 保留高亮
+  if (i >= 0) setStep(i, 'error'); // 标记出错步骤并停止旋转动画
   finishPipelineUI();
+  // 错误展示片刻后自动收尾，避免流程卡在错误面板无法回到初始状态
+  clearTimeout(pipeline._hideTimer);
+  pipeline._hideTimer = setTimeout(() => pipelineIdle(), 4000);
 }
 
 // 流程收尾统一入口: 复位运行标志 + 恢复按钮形态。

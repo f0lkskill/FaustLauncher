@@ -2848,13 +2848,16 @@ class AppApi:
         self._pipeline_kind = 'launch'
         def _run():
             """内部执行相关操作。"""
-            from functions.pages.app.page_loader import download_and_launch
-            obj = type("WebAppShim", (), {"root": None, "core": self.core, "resource_api": self})()
+            ok = False
             try:
-                download_and_launch(obj=obj, need_run_game=True)
-                _monitor_game_process(self.window_ref)
+                from functions.pages.app.page_loader import download_and_launch
+                obj = type("WebAppShim", (), {"root": None, "core": self.core, "resource_api": self})()
+                ok = bool(download_and_launch(obj=obj, need_run_game=True))
             except Exception as e:
                 print(f"启动游戏失败: {e}")
+                self._push_event("pipeline_error", {"message": f"启动游戏失败: {e}"})
+            if ok:
+                _monitor_game_process(self.window_ref)
         threading.Thread(target=_run, daemon=True).start()
         return {"ok": True}
 
@@ -2868,11 +2871,12 @@ class AppApi:
         done = _Event()
         def _run():
             """内部执行相关操作。"""
-            from functions.pages.app.page_loader import download_and_launch
             try:
+                from functions.pages.app.page_loader import download_and_launch
                 download_and_launch(obj=None, need_run_game=False, manual=True)
             except Exception as e:
                 print(f"更新汉化失败: {e}")
+                self._push_event("pipeline_error", {"message": f"更新汉化失败: {e}"})
             finally:
                 done.set()
         threading.Thread(target=_run, daemon=True).start()

@@ -1546,6 +1546,7 @@ input[type=number]::-webkit-outer-spin-button { -webkit-appearance: none; margin
 .pipe-step.done { color: var(--text-2); border-color: rgba(16,185,129,.3); background: rgba(16,185,129,.06); }
 .pipe-step.active { color: var(--info); border-color: rgba(56,189,248,.4); background: rgba(56,189,248,.07); }
 .pipe-step.active .st-ico { animation: spin 1.2s linear infinite; }
+.pipe-step.error { color: #f87171; border-color: rgba(248,113,113,.45); background: rgba(248,113,113,.08); }
 @keyframes spin { to { transform: rotate(360deg); } }
 
 /* ---------- 工具面板 (模态窗口) ---------- */

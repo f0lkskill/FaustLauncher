@@ -140,7 +140,6 @@ window.__onEvent = function (event, data) {
     const isErr = /error|ask/.test(kind);
     const text = (d.title ? '[' + d.title + '] ' : '') + (d.message || '');
     toast(text, isErr ? 'error' : 'warn', 6000);
-    if (isErr && pipeline.running) pipelineError();
   } else if (event === 'game_started') {
     const li = pipeline.steps.findIndex(s => s.key === 'launch');
     setPipelineStepDone(li, true);

@@ -1186,22 +1186,43 @@ def sync_cloud_resources(obj=None, force_refresh=False, permanent_only=False,
     return updated
 
 
+def _emit_progress_event(event, data=None):
+    """向前端或后台服务推送流水线事件；推送失败不影响主流程收尾。"""
+    try:
+        from functions.web_update import zeroasso_download as _zd
+        push = getattr(_zd, '_web_progress', None)
+        if push:
+            push(event, data if data is not None else {})
+    except Exception:
+        pass
+
+
 def download_and_launch(obj=None, need_run_game=False, manual=False):
     """下载和启动相关处理。"""
-    from functions.base.game.game_launcher import GameLauncher
-    from functions.web_update.zeroasso_download import main_gui as download_translation, DownloadGUI, download_and_extract_gui
-    from functions.web_update.download_utils import get_download_temp_root
-    from functions.web_update.update_resource import check_resource_update
-    from functions.fancy.bubble_transfer import main as transfer_bubble
-    import os
-    import sys
-    import shutil
-    import traceback
-    from threading import Thread
-    from tempfile import TemporaryDirectory
-    from time import sleep
-    
+    global downloading
+    if not _pipeline_lock.acquire(blocking=False):
+        _emit_progress_event(
+            'pipeline_error',
+            {'message': '已有更新流程正在进行，请稍候或先中止它'},
+        )
+        return False
+    downloading = True
+    aborted = False
+    completed = False
+    error_text = ''
+
     try:
+        from functions.base.game.game_launcher import GameLauncher
+        from functions.web_update.zeroasso_download import main_gui as download_translation, DownloadGUI, download_and_extract_gui
+        from functions.web_update.download_utils import get_download_temp_root
+        from functions.web_update.update_resource import check_resource_update
+        from functions.fancy.bubble_transfer import main as transfer_bubble
+        import os
+        import shutil
+        from threading import Thread
+        from tempfile import TemporaryDirectory
+        from time import sleep
+
         from functions.base.config.settings_manager import get_settings_manager as _get_sm
         from functions.base.steam.steam_locator import resolve_game_dir as _resolve_game_dir
         _game_path = _get_sm().get_setting('game_path') or ''
@@ -1209,27 +1230,12 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
             _msg = (f"游戏路径无效: {_game_path or '(未设置)'}\n"
                     f"请选择一个包含 LimbusCompany.exe 的游戏目录后再操作。")
             print("[Startup] " + _msg.replace("\n", " "))
-            try:
-                from functions.web_update import zeroasso_download as _zd0
-                _push0 = getattr(_zd0, '_web_progress', None)
-                if _push0:
-                    _push0('dialog', {'kind': 'warning', 'title': '游戏路径无效',
-                                      'message': _msg})
-            except Exception:
-                pass
-            return False
-    except Exception as _e:
-        print(f"[Startup] 游戏路径校验失败: {_e}")
-        return False
+            _emit_progress_event(
+                'dialog',
+                {'kind': 'warning', 'title': '游戏路径无效', 'message': _msg},
+            )
+            raise RuntimeError(_msg.replace("\n", " "))
 
-    global downloading
-    if not _pipeline_lock.acquire(blocking=False):
-        return False
-    downloading = True
-    aborted = False
-    error_text = ''
-    
-    try:
         from functions.web_update.translation_source import (
             is_ourplay_source,
             get_builtin_translation_dir, get_builtin_dir_name,
@@ -1238,23 +1244,11 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
 
         def _push_step(step):
             """内部推送step。"""
-            try:
-                from functions.web_update import zeroasso_download as _zd
-                _push = getattr(_zd, '_web_progress', None)
-                if _push:
-                    _push('step', {'step': step, 'kind': pipe_kind})
-            except Exception:
-                pass
+            _emit_progress_event('step', {'step': step, 'kind': pipe_kind})
 
         def _push_status(task, text):
             """内部推送状态。"""
-            try:
-                from functions.web_update import zeroasso_download as _zd
-                _push = getattr(_zd, '_web_progress', None)
-                if _push:
-                    _push('status', {'task': task, 'text': text})
-            except Exception:
-                pass
+            _emit_progress_event('status', {'task': task, 'text': text})
 
         from functions.base.config.settings_manager import get_settings_manager as _gsm
         try:
@@ -1375,29 +1369,17 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
                 raise _PipelineAborted()
 
         if not need_run_game:
-            try:
-                from functions.web_update import zeroasso_download as _zd
-                _push = getattr(_zd, '_web_progress', None)
-                if _push:
-                    _push('pipeline_done', {})
-            except Exception:
-                pass
+            completed = True
             return True
 
         _push_step('launch')
 
         def _launch_progress(text, icon=None):
             """内部启动进度。"""
-            try:
-                from functions.web_update import zeroasso_download as _zd
-                _push = getattr(_zd, '_web_progress', None)
-                if _push:
-                    payload = {'text': text}
-                    if icon:
-                        payload['icon'] = icon
-                    _push('status', payload)
-            except Exception:
-                pass
+            payload = {'text': text}
+            if icon:
+                payload['icon'] = icon
+            _emit_progress_event('status', payload)
 
         if is_cancel_requested():
             raise _PipelineAborted()
@@ -1420,26 +1402,19 @@ def download_and_launch(obj=None, need_run_game=False, manual=False):
         return False
     except Exception as e:
         print(f"下载过程中出错: {e}")
-        traceback.print_exception(*sys.exc_info())
+        traceback.print_exc()
         error_text = str(e) or e.__class__.__name__
         return False
     finally:
         downloading = False
-        if aborted:
-            try:
-                from functions.web_update import zeroasso_download as _zd
-                _push = getattr(_zd, '_web_progress', None)
-                if _push:
-                    _push('pipeline_aborted', {})
-            except Exception:
-                pass
-        elif error_text:
-            try:
-                from functions.web_update import zeroasso_download as _zd
-                _push = getattr(_zd, '_web_progress', None)
-                if _push:
-                    _push('pipeline_error', {'message': error_text})
-            except Exception:
-                pass
         clear_cancel()
-        _pipeline_lock.release()
+        try:
+            _pipeline_lock.release()
+        except RuntimeError:
+            pass
+        if aborted:
+            _emit_progress_event('pipeline_aborted', {})
+        elif error_text:
+            _emit_progress_event('pipeline_error', {'message': error_text})
+        elif completed:
+            _emit_progress_event('pipeline_done', {})

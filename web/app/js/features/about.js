@@ -266,7 +266,13 @@ function startPipelineWatch() {
       const st = await withTimeout(api.get_launch_state(), 4000, null);
       if (st && st.running === false) {
         stopPipelineWatch();
+        const stillRunning = pipeline.running;
         finishPipelineUI();   // 后端流程已结束: 清流程标记并恢复按钮
+        if (stillRunning) {
+          // 收尾事件丢失时也要让流水线面板退出，避免停在某一步无法重试
+          clearTimeout(pipeline._hideTimer);
+          pipeline._hideTimer = setTimeout(() => pipelineIdle(), 3000);
+        }
       }
     } catch (e) { /* 本轮拿不到就下轮再试 */ }
   }, 2000);
