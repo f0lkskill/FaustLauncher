@@ -32,6 +32,9 @@ if not _os.path.isdir(_tcl_dir):
     _tcl_dir = _os.path.join(_sys.prefix, 'tcl')
 
 _datas = []
+# 旧插件仍使用 functions.base.<模块> 兼容导入；随包带上重定向文件。
+_datas.append((_os.path.join(_ROOT, 'functions', 'base', 'compat', '*.py'),
+               'functions/base/compat'))
 if _tcl_dir and _os.path.isdir(_tcl_dir):
     _datas.append((_tcl_dir, 'tcl'))
 
