@@ -565,7 +565,7 @@ function authorLinksHtml(links) {
   return links.map(l => {
     const url = normalizeExternalUrl(l.url);
     const name = esc(l.name || '');
-    if (!url) return '<span class="res-author-link is-plain" onclick="stopClick(event)">' + name + '</span>';
+    if (!url) return '<span class="res-author-link" onclick="stopClick(event)">' + name + '</span>';
     return '<a class="res-author-link" href="' + esc(url) + '" target="_blank" rel="noreferrer" onclick="stopClick(event)">' + name + '</a>';
   }).join(' · ');
 }

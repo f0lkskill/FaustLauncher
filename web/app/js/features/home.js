@@ -400,7 +400,7 @@ function renderRecommend(rec, opts) {
   const authorHtml = Object.entries(authors).map(([n, u]) => {
     const url = normalizeExternalUrl(u);
     const name = esc(n);
-    if (!url) return '<span class="dc-author is-plain">' + name + '</span>';
+    if (!url) return '<span class="dc-author">' + name + '</span>';
     return '<a class="dc-author" href="' + esc(url) + '" target="_blank" rel="noreferrer">' + name + '</a>';
   }).join(' ');
   body.innerHTML =
