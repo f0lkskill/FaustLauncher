@@ -85,8 +85,8 @@ def save_info(name, data) -> dict:
     authors = _normalize_authors(data.get("authors"))
     if not authors:
         try:
-            from functions.base import user_system
-            from functions.base.settings_manager import get_settings_manager
+            from functions.base.player_core import user_system
+            from functions.base.config.settings_manager import get_settings_manager
             ui = user_system.get_user_info(get_settings_manager())
             uname = str(ui.get("user_name") or "").strip()
             if uname:

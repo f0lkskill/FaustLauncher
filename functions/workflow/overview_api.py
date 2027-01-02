@@ -23,7 +23,7 @@ except Exception as _ext_err:  # pragma: no cover
         pass
 
 try:
-    from functions.base.window_chrome import WindowChromeBridge # type: ignore
+    from functions.base.ui.window_chrome import WindowChromeBridge # type: ignore
 except Exception:  # pragma: no cover - 启动器模块缺失时仍允许打开页面
     class WindowChromeBridge:  # type: ignore
         pass
@@ -33,7 +33,7 @@ def _icon_data_uri() -> str:
     """和 Mod 加载器使用同一份 Yisang 图标。"""
     try:
         import base64
-        from functions.base.window_chrome import icon_data_uri, titlebar_icon_path
+        from functions.base.ui.window_chrome import icon_data_uri, titlebar_icon_path
         return icon_data_uri(titlebar_icon_path("yisang"))
     except Exception:
         pass
@@ -252,15 +252,15 @@ def run_overview(debug: bool = False) -> int:
 
     try:
         from functions.base.common.path_utils import get_web_root
-        from functions.base.skin_theme import window_background
-        from functions.base.window_chrome import (
+        from functions.base.ui.skin_theme import window_background
+        from functions.base.ui.window_chrome import (
             apply_window_chrome, child_window_size, window_icon_path,
         )
         html = get_web_root("mod_workflow", "index.html")
     except Exception:
         html = str(core.PROJECT_ROOT / "web" / "mod_workflow" / "index.html")
-        from functions.base.skin_theme import window_background  # type: ignore
-        from functions.base.window_chrome import (  # type: ignore
+        from functions.base.ui.skin_theme import window_background  # type: ignore
+        from functions.base.ui.window_chrome import (  # type: ignore
             apply_window_chrome, child_window_size, window_icon_path,
         )
 

@@ -6,7 +6,7 @@ import sys
 sys.path.insert(0, os.path.dirname(os.path.dirname(os.path.dirname(os.path.abspath(__file__)))))
 sys.stdout = io.TextIOWrapper(sys.stdout.buffer, encoding="utf-8", errors="replace")
 
-from functions.base import console_log, logger, log_manager  # noqa: E402
+from functions.base.logging_tools import console_log, logger, log_manager  # noqa: E402
 
 class Sink:
     def __init__(self):

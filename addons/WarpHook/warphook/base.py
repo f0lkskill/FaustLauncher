@@ -755,7 +755,7 @@ _EXPORT_LOG_SECONDS = 30.0
 
 def _exports_identity():
     """只读取配置和 stat，不探测或扫描其他游戏目录。"""
-    from functions.base.settings_manager import get_settings_manager
+    from functions.base.config.settings_manager import get_settings_manager
 
     configured = str(get_settings_manager().get_setting("game_path") or "")
     directory = os.path.abspath(configured) if configured else ""
@@ -809,7 +809,7 @@ def names_table():
     """返回 WarpHook 自带的那份 il2cpp 基准名字表路径。
 
     表放在插件根目录（``il2cpp-api-names.txt``），因此 WarpHook 完全自包含。
-    文件缺失时返回空串，交给 :func:`functions.base.il2cpp_exports.resolve`
+    文件缺失时返回空串，交给 :func:`functions.base.runtime.il2cpp_exports.resolve`
     用它自己的默认来源（新版启动器内置了同一张表）。
     """
     path = os.path.join(_addon_root(), "il2cpp-api-names.txt")
@@ -821,7 +821,7 @@ def resolve_exports(refresh=False):
 
     当前版本的 GameAssembly.dll 把 ``il2cpp_*`` 导出改名成了随机串，DLL 里按
     标准名 GetProcAddress 会全部落空。启动器的
-    :mod:`functions.base.il2cpp_exports` 能算出并持久化这份映射。这里按配置路径、
+    :mod:`functions.base.runtime.il2cpp_exports` 能算出并持久化这份映射。这里按配置路径、
     两个 DLL 及基准表路径/stat 身份复用成功映射；失败短暂退避后自动重试，
     路径或文件变化会立即使进程缓存失效。
 
@@ -855,7 +855,7 @@ def resolve_exports(refresh=False):
                 return {}
         _export_cache = None
         try:
-            from functions.base import il2cpp_exports as ix
+            from functions.base.runtime import il2cpp_exports as ix
 
             if not directory:
                 # 首次运行还没设置游戏路径，属于正常状态，不算错误；

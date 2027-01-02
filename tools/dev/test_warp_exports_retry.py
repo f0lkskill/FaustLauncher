@@ -29,9 +29,9 @@ class ExportRetryTests(unittest.TestCase):
         manager = types.SimpleNamespace(get_setting=self.settings.get)
         settings_module = types.SimpleNamespace(get_settings_manager=lambda: manager)
         def importer(name, globals=None, locals=None, fromlist=(), level=0):
-            if name == 'functions.base':
+            if name == 'functions.base.runtime':
                 return types.SimpleNamespace(il2cpp_exports=self.ix)
-            if name == 'functions.base.settings_manager':
+            if name == 'functions.base.config.settings_manager':
                 return settings_module
             raise AssertionError('unexpected import: ' + name)
         tree = ast.parse(BASE.read_text(encoding='utf-8'))

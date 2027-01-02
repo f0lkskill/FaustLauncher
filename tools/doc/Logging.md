@@ -28,7 +28,7 @@
 新代码用显式 API，级别由记录方给出：
 
 ```python
-from functions.base import logger
+from functions.base.logging_tools import logger
 
 logger.debug("偏移索引命中缓存 %d 条", n)
 logger.info("启动游戏流水线作业开始")

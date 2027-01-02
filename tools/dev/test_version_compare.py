@@ -6,7 +6,7 @@ import unittest
 
 sys.path.insert(0, os.path.abspath(os.path.join(os.path.dirname(__file__), '..', '..')))
 
-from functions.base.version_compare import (
+from functions.base.config.version_compare import (
     is_newer_version, lookup_version_entry, parse_version_key,
 )
 

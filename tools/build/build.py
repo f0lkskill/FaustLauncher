@@ -26,7 +26,7 @@ import time
 
 # 仓库根 = 本文件（tools/build/build.py）往上两级。
 # ⚠ 本文件挪进 tools/build/ 之后**不能**再拿"自己所在目录"当仓库根，否则两处会直接炸：
-#   1) 下面 `from functions.base.web_config import ...` 靠 sys.path[0]（= 脚本所在目录）
+#   1) 下面 `from functions.base.config.web_config import ...` 靠 sys.path[0]（= 脚本所在目录）
 #      找到 functions 包 —— 不补仓库根就是 ModuleNotFoundError，构建工具根本起不来；
 #   2) venv/ 、cache/artifacts/dist 、cache/artifacts/build/web_config_data 、web/build_ui
 #      会全部指到 tools/build 下面。
@@ -52,8 +52,8 @@ if _TOOLS_BUILD_DIR not in sys.path:
     sys.path.insert(0, _TOOLS_BUILD_DIR)
 
 from code_sign import load_config as load_signing_config, pfx_path, sign_file  # noqa: E402
-from functions.base.skin_theme import window_background  # noqa: E402
-from functions.base.window_chrome import (  # noqa: E402
+from functions.base.ui.skin_theme import window_background  # noqa: E402
+from functions.base.ui.window_chrome import (  # noqa: E402
     WindowChromeBridge,
     apply_window_chrome,
     child_window_size,
@@ -616,7 +616,7 @@ class BuildApi(WindowChromeBridge):
         try:
             from functions.tools.post_extension_tools import _lanzou_session, PARSER_BASE
             from functions.web_update.lanzou_utils import GetOrCreateFolder, UploadFile
-            from functions.base.web_config import get_lanzou_config
+            from functions.base.config.web_config import get_lanzou_config
 
             self._upload(0, "登录蓝奏云…")
             self._log(f"开始发布 {self.version_info} …\n")
@@ -659,7 +659,7 @@ def main() -> int:
     # 源码用相对路径（按仓库根算）；构建产物统一走 cache/artifacts/ 的绝对路径
     os.chdir(_ROOT)
     try:
-        from functions.base.settings_manager import get_settings_manager
+        from functions.base.config.settings_manager import get_settings_manager
         sm = get_settings_manager()
         sm.reset_all_settings()
         sm.save_settings()

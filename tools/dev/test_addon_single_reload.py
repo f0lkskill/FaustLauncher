@@ -97,7 +97,7 @@ class SingleAddonReloadTest(unittest.TestCase):
         source.mkdir()
         (source / 'addon_text.json').write_text('{"demo": 1}', encoding='utf-8')
         settings = SimpleNamespace(get_setting=lambda key: str(game))
-        with patch('functions.base.settings_manager.get_settings_manager',
+        with patch('functions.base.config.settings_manager.get_settings_manager',
                    return_value=settings), \
                 patch('functions.extension.mod.mod_utils._translation_dir_name',
                       return_value='LLC_zh-CN'):

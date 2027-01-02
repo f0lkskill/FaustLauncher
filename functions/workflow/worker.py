@@ -88,7 +88,7 @@ def _parse_iso(value: str):
 
 def _icon_data_uri() -> str:
     try:
-        from functions.base.window_chrome import icon_data_uri, titlebar_icon_path
+        from functions.base.ui.window_chrome import icon_data_uri, titlebar_icon_path
         return icon_data_uri(titlebar_icon_path("yisang"))
     except Exception:
         pass
@@ -132,7 +132,7 @@ class PackageWorkerApi:
         window = self._win()
         try:
             if window is not None:
-                from functions.base.window_chrome import fade_out_window
+                from functions.base.ui.window_chrome import fade_out_window
                 fade_out_window(window, then_close=True)
             else:
                 window.destroy() # type: ignore
@@ -143,7 +143,7 @@ class PackageWorkerApi:
     # 兼容 WindowChromeBridge / chrome.js 的窗口按钮
     def minimize_window(self):
         try:
-            from functions.base.window_chrome import minimize_window
+            from functions.base.ui.window_chrome import minimize_window
             return minimize_window(self._win())
         except Exception:
             return False
@@ -153,35 +153,35 @@ class PackageWorkerApi:
 
     def begin_move_window(self, mouse_x, mouse_y):
         try:
-            from functions.base.window_chrome import begin_move_window
+            from functions.base.ui.window_chrome import begin_move_window
             return begin_move_window(self._win(), mouse_x, mouse_y)
         except Exception:
             return False
 
     def move_window(self, mouse_x, mouse_y):
         try:
-            from functions.base.window_chrome import move_window
+            from functions.base.ui.window_chrome import move_window
             return move_window(self._win(), mouse_x, mouse_y)
         except Exception:
             return False
 
     def end_move_window(self):
         try:
-            from functions.base.window_chrome import end_move_window
+            from functions.base.ui.window_chrome import end_move_window
             return end_move_window(self._win())
         except Exception:
             return False
 
     def theme_revision(self) -> str:
         try:
-            from functions.base.window_chrome import theme_revision
+            from functions.base.ui.window_chrome import theme_revision
             return theme_revision()
         except Exception:
             return ""
 
     def get_full_theme_css(self) -> str:
         try:
-            from functions.base.skin_theme import full_theme_css
+            from functions.base.ui.skin_theme import full_theme_css
             return full_theme_css()
         except Exception:
             return ""
@@ -389,8 +389,8 @@ def run_worker(package_dir, debug: bool = False) -> int:
 
     api = PackageWorkerApi(name)
     try:
-        from functions.base.skin_theme import window_background
-        from functions.base.window_chrome import (
+        from functions.base.ui.skin_theme import window_background
+        from functions.base.ui.window_chrome import (
             apply_window_chrome, child_window_size, window_icon_path,
         )
     except Exception as exc:

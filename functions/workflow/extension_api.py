@@ -231,10 +231,10 @@ class ExtensionToolsMixin:
     def get_user_profile(self):
         """轻量读取用户名、头像 URL、主页 URL（不读游玩时长等慢数据）。"""
         try:
-            from functions.base import user_api
-            from functions.base import user_system
+            from functions.base.player_core import user_api
+            from functions.base.player_core import user_system
             try:
-                from functions.base.settings_manager import get_settings_manager
+                from functions.base.config.settings_manager import get_settings_manager
                 name = str(get_settings_manager().get_setting("user_name") or "Player")
             except Exception:
                 name = "Player"
@@ -260,7 +260,7 @@ class ExtensionToolsMixin:
     def get_user_avatar(self, url):
         """优先读本地缓存头像（仿启动器）。"""
         try:
-            from functions.base import user_api
+            from functions.base.player_core import user_api
             return self._avatar_data_uri(user_api.load_avatar_local(str(url or "").strip()))
         except Exception:
             return ""
@@ -268,7 +268,7 @@ class ExtensionToolsMixin:
     def refresh_user_avatar(self, url):
         """无本地缓存时条件拉取远端头像并落盘（仿启动器“申请”流程）。"""
         try:
-            from functions.base import user_api
+            from functions.base.player_core import user_api
             return self._avatar_data_uri(user_api.check_avatar_update(str(url or "").strip()))
         except Exception:
             return ""
@@ -334,7 +334,7 @@ class ExtensionToolsMixin:
 
     def _max_size_mb(self):
         try:
-            from functions.base.web_config import get_lanzou_config
+            from functions.base.config.web_config import get_lanzou_config
             return int(get_lanzou_config().get("max_size_mb") or 66)
         except Exception:
             return 66
