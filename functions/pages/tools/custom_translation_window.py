@@ -1066,7 +1066,9 @@ class TranslationEngine:
                         elif isinstance(item, list):
                             sub_title = f"[{i + 1}] [ ... {len(item)} 项 ]"
                         else:
-                            sub_title = f"[{i + 1}] {str(item)[:50]}"
+                            # 原始类型数组项只用下标作标题，值放到后面的值列展示一次，
+                            # 不能把值本身拼进“键”里造成重复显示。
+                            sub_title = f"[{i + 1}]"
                         before = len(entries)
                         walk(item, orig_item, saved_item, sub_title, depth + 1,
                              path + f"/[{i}]", list_index=i, id_value=sub_id)
