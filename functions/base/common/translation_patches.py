@@ -19,6 +19,9 @@ def apply_patch(original, changes):
                     apply_patch(original[k], v)
                 else:
                     original[k] = v
+            elif isinstance(v, str):
+                # 自定义键：只允许字符串，追加到字典末尾（不覆盖原版已有键）。
+                original[k] = v
     elif isinstance(original, list) and isinstance(changes, dict):
         for idx, change in positional_entries(changes, len(original)):
             if change is None:

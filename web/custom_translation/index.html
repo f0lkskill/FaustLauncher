@@ -181,6 +181,15 @@
     .row .ebtn.mod:hover { background: var(--warn, #ba4a00); }
     .row .ebtn.uns { background: var(--info, #0284c7); }
     .row .ebtn.uns:hover { background: var(--info, #0369a1); }
+    .row .delbtn {
+        border: none; border-radius: 6px; font-family: inherit; font-size: 11.5px; font-weight: bold;
+        padding: 3px 7px; cursor: pointer; flex: none; color: var(--text, #fff);
+        background: var(--danger, #ef4444);
+    }
+    .row .delbtn:hover { background: var(--danger, #dc2626); }
+    .row.add-row { cursor: pointer; color: var(--info, #7dd3fc); font-size: 12px; border-bottom-style: dashed; }
+    .row.add-row:hover { background: rgba(var(--info-rgb, 56, 189, 248), 0.10); }
+    .row.add-row .addbtn { font-weight: bold; }
     .row.anim-in { animation: rowIn 0.16s ease; }
     .row.anim-out { animation: rowOut 0.16s ease forwards; }
     @keyframes rowIn { from { opacity: 0; transform: translateY(-14px); } to { opacity: 1; transform: none; } }
@@ -403,6 +412,22 @@
             <button class="btn btn-green" id="edit-save">💾 保存修改</button>
             <button class="btn btn-orange" id="edit-reset">🗑 撤销此修改</button>
             <button class="btn" id="edit-cancel">取消</button>
+        </div>
+    </div>
+</div>
+
+<!-- 添加自定义键对话框 -->
+<div class="overlay" id="add-overlay">
+    <div class="modal small">
+        <h3>➕ 添加自定义键</h3>
+        <div class="m-path" id="add-path"></div>
+        <div class="f-label">键名（原版不存在的键；值只能是字符串）</div>
+        <input type="text" id="add-key" placeholder="例如: CustomNote" autocomplete="off">
+        <div class="f-label">值（仅字符串，不支持对象/数组/数字等结构）</div>
+        <textarea id="add-value" style="height:96px;" spellcheck="false"></textarea>
+        <div class="m-btns">
+            <button class="btn btn-green" id="add-save">➕ 写入修改记录</button>
+            <button class="btn" id="add-cancel">取消</button>
         </div>
     </div>
 </div>
@@ -912,6 +937,22 @@ function makeRow(i, e) {
     indent.className = "indent";
     indent.style.width = (e.d * 14) + "px";
     row.appendChild(indent);
+    if (e.a) {
+        row.classList.add("add-row");
+        const tw = document.createElement("span");
+        tw.className = "tw";
+        row.appendChild(tw);
+        const add = document.createElement("span");
+        add.className = "addbtn";
+        add.textContent = e.t;
+        row.appendChild(add);
+        const hint = document.createElement("span");
+        hint.className = "cnt";
+        hint.textContent = "值只能是字符串";
+        row.appendChild(hint);
+        row.addEventListener("click", () => openAddDialog(e.target));
+        return row;
+    }
     if (e.c) {
         const tw = document.createElement("span");
         tw.className = "tw";
@@ -934,7 +975,7 @@ function makeRow(i, e) {
         row.appendChild(tw);
         const k = document.createElement("span");
         k.className = "k" + (m ? " mod" : "") + (e.u ? " uns" : "");
-        k.textContent = "🔑 " + e.t;
+        k.textContent = "🔑 " + e.t + (e.x ? " [自定义]" : "");
         row.appendChild(k);
         const v = document.createElement("span");
         v.className = "v" + (m ? " mod" : "") + (e.u ? " uns" : "");
@@ -960,10 +1001,70 @@ function makeRow(i, e) {
             btn.textContent = "🔧";
             btn.addEventListener("click", () => openEditDialog(i, e));
             row.appendChild(btn);
+            if (e.x) {
+                const del = document.createElement("button");
+                del.className = "delbtn";
+                del.textContent = "✕";
+                del.title = "删除自定义键（原版键不可删除）";
+                del.addEventListener("click", () => deleteCustomKey(e));
+                row.appendChild(del);
+            }
         }
     }
     return row;
 }
+async function deleteCustomKey(e) {
+    const ok = await askConfirm("删除自定义键",
+        `确定删除自定义键 '${e.t}' 吗？\n只会从 changes.json 中移除这个自定义键，原版内容不受影响。`);
+    if (!ok) return;
+    const r = await api.remove_custom_key(e.p);
+    if (r.ok) {
+        showToast(r.msg);
+        setStatus(r.msg);
+        resetList(true);
+    } else {
+        showToast(r.msg, true);
+    }
+}
+let addTarget = null;
+function openAddDialog(target) {
+    addTarget = target;
+    $("add-path").textContent = "目标字典: " + target + "（新键会追加到该字典末尾）";
+    $("add-key").value = "";
+    $("add-value").value = "";
+    $("add-overlay").classList.add("show");
+    $("add-key").focus();
+}
+async function saveAddCustomKey() {
+    if (addTarget === null) return;
+    const key = $("add-key").value;
+    if (!key.trim()) {
+        showToast("键名不能为空", true);
+        $("add-key").focus();
+        return;
+    }
+    const r = await api.add_custom_key(addTarget, key, String($("add-value").value));
+    if (r.ok) {
+        $("add-overlay").classList.remove("show");
+        addTarget = null;
+        showToast(r.msg);
+        setStatus(r.msg);
+        resetList(true);
+    } else {
+        showToast(r.msg, true);
+    }
+}
+$("add-cancel").addEventListener("click", () => {
+    $("add-overlay").classList.remove("show");
+    addTarget = null;
+});
+$("add-save").addEventListener("click", saveAddCustomKey);
+$("add-overlay").addEventListener("click", (e) => {
+    if (e.target === $("add-overlay")) {
+        $("add-overlay").classList.remove("show");
+        addTarget = null;
+    }
+});
 async function toggleContainer(i, e) {
     if (state.collapsed.has(e.p)) {
         state.collapsed.delete(e.p);
@@ -1008,9 +1109,12 @@ let editCtx = null;
 function openEditDialog(i, e) {
     editCtx = { i, e };
     $("edit-title").textContent = `编辑字段: ${e.t}`;
-    $("edit-path").textContent = "路径: " + e.p;
-    $("edit-orig").textContent = e.v;
-    $("edit-new-label").textContent = "✏ 新值 (类型: " + guessType(e.v) + ")";
+    $("edit-path").textContent = "路径: " + e.p + (e.x ? "（自定义键，原版不存在）" : "");
+    $("edit-orig").textContent = e.x ? "（自定义键，原版不存在）" : e.v;
+    $("edit-new-label").textContent = e.x
+        ? "✏ 新值 (类型: 文本 str，自定义键只能是字符串)"
+        : "✏ 新值 (类型: " + guessType(e.v) + ")";
+    $("edit-reset").textContent = e.x ? "🗑 删除自定义键" : "🗑 撤销此修改";
     $("edit-new").value = e.v;
     $("edit-overlay").classList.add("show");
     $("edit-new").focus();
@@ -1055,9 +1159,10 @@ $("edit-save").addEventListener("click", saveEdit);
 $("edit-reset").addEventListener("click", async () => {
     if (!editCtx) return;
     const path = editCtx.e.p;
+    const isCustom = !!editCtx.e.x;
     $("edit-overlay").classList.remove("show");
     editCtx = null;
-    const r = await api.remove_field(path);
+    const r = isCustom ? await api.remove_custom_key(path) : await api.remove_field(path);
     if (r.ok) {
         setStatus(r.msg);
         showToast(r.msg);

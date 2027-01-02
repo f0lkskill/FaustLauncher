@@ -71,6 +71,42 @@ def _normalize_path(path: str) -> str:
     """内部规范化路径。"""
     return path.replace("\\", "/")
 
+
+def _validate_custom_structure(original, modified, path=()):
+    """校验自定义键只能存字符串，且原版键/数组结构不被删除。
+
+    返回错误文本；没有问题时返回 None。自定义键由“原版里不存在、修改数据里存在”
+    判定，这条规则与 changes.json 里记录的补丁一致。
+    """
+    def join(parts):
+        return "/".join(str(p) for p in parts) or "root"
+
+    if isinstance(original, dict):
+        if not isinstance(modified, dict):
+            return "原版字典结构不可改变: %s" % join(path)
+        for key in original:
+            if key not in modified:
+                return "原版键不可删除: %s" % join((*path, key))
+        for key, value in modified.items():
+            if key not in original:
+                if not isinstance(value, str):
+                    return "自定义键的值只能是字符串: %s" % join((*path, key))
+                continue
+            err = _validate_custom_structure(original[key], value, (*path, key))
+            if err:
+                return err
+        return None
+    if isinstance(original, list):
+        if not isinstance(modified, list):
+            return "原版数组结构不可改变: %s" % join(path)
+        if len(original) == len(modified):
+            for index, (orig_item, mod_item) in enumerate(zip(original, modified)):
+                err = _validate_custom_structure(orig_item, mod_item, (*path, f"[{index}]"))
+                if err:
+                    return err
+        return None
+    return None
+
 def _coerce_value(original, raw):
     """内部coerce值相关处理。"""
     if isinstance(original, bool):
@@ -231,6 +267,9 @@ def _diff_leaf_paths(diff, original, path=()):
             item, exists = _navigate_get(original, [key])
             if exists:
                 yield from _diff_leaf_paths(value, item, (*path, key))
+            else:
+                # 原版不存在的键是自定义新增，叶子路径同样要返回，否则保存时会被丢掉。
+                yield (*path, key)
     elif isinstance(diff, list) and isinstance(original, list):
         indices_by_id = {str(row["id"]): idx for idx, row in enumerate(original)
                          if isinstance(row, dict) and "id" in row}
@@ -253,6 +292,19 @@ def _diff_as_id_items(diff, original):
     rows = original if isinstance(original, list) else []
     if not any(isinstance(row, dict) and "id" in row for row in rows):
         return None
+    if isinstance(diff, dict):
+        # 旧格式：{"[0]": {...}} 稀疏位置字典。
+        out = []
+        for key, value in diff.items():
+            if not (key.startswith("[") and key.endswith("]") and key[1:-1].isdecimal()):
+                continue
+            index = int(key[1:-1])
+            row = rows[index] if index < len(rows) else None
+            if isinstance(row, dict) and "id" in row:
+                out.append({"id": row["id"], "changes": value})
+        return out
+    if not isinstance(diff, list):
+        return None
     out = []
     for index, item in enumerate(diff or []):
         if _id_entry(item):
@@ -265,26 +317,23 @@ def _diff_as_id_items(diff, original):
 
 
 def _diff_union(a, b, original):
-    """合并两层补丁，并强制兼容旧的“位置数组”格式。"""
+    """合并两层补丁，并强制兼容旧的“位置数组/稀疏位置字典”格式。"""
     if b is None:
         return a
     if a is None:
         return b
-    if isinstance(original, list) and isinstance(b, dict):
-        a = _positional_patch(a, original)
-    if isinstance(original, list) and isinstance(a, dict) and isinstance(b, list):
+    if isinstance(original, list):
+        # 有 id 的行统一成 id 条目；无 id 的行统一成稀疏位置字典。
+        # 任一格式混用都不能丢掉另一边的补丁。
+        a_items = _diff_as_id_items(a, original)
         b_items = _diff_as_id_items(b, original)
-        b = b_items if b_items is not None else _positional_patch(b, original)
-    if isinstance(a, list) and isinstance(b, list):
-        # 原数据带 id 时两边都归一到 id 格式；否则都归一到稀疏位置字典。
-        # 旧实现在 a 带 id、b 是位置数组时会 return b，把用户已有译文丢掉。
-        id_items = _diff_as_id_items(a, original)
-        if id_items is not None:
-            a = id_items
-            b = _diff_as_id_items(b, original)
+        if a_items is not None and b_items is not None:
+            a, b = a_items, b_items
         else:
-            a = _positional_patch(a, original)
-            b = _positional_patch(b, original)
+            if isinstance(a, list):
+                a = _positional_patch(a, original)
+            if isinstance(b, list):
+                b = _positional_patch(b, original)
     if isinstance(a, dict) and isinstance(b, dict):
         out = {}
         for k in dict.fromkeys(list(a.keys()) + list(b.keys())):
@@ -786,6 +835,139 @@ class TranslationEngine:
         self._invalidate_flat()
         return {"ok": True, "relative": relative}
 
+    @staticmethod
+    def _strip_nav_root(path):
+        nav_path = path or ""
+        if nav_path == "root":
+            nav_path = ""
+        elif nav_path.startswith("root/"):
+            nav_path = nav_path[len("root/"):]
+        return nav_path
+
+    def add_custom_key(self, path: str, key: str, value):
+        """在指定字典末尾追加一个自定义键，并立即写入当前修改记录层。
+
+        自定义键只能存在于原版不存在的键位、值只能是字符串；原版已有键不能覆盖。
+        """
+        if self.current_relative is None or self.modified_data is None:
+            return {"ok": False, "msg": "请先打开一个文件"}
+        if not isinstance(value, str):
+            return {"ok": False, "msg": "自定义键的值只能是字符串"}
+        key = "" if key is None else str(key)
+        if not key.strip():
+            return {"ok": False, "msg": "键名不能为空"}
+        marker = self._active
+        if self.is_disabled(marker):
+            return {"ok": False, "msg": "当前修改记录层已禁用，请先启用后再添加自定义键"}
+        nav = self._strip_nav_root(path)
+        if nav:
+            parts, ok = _resolve_parts(self.modified_data, nav)
+        else:
+            parts, ok = [], True
+        if not ok:
+            return {"ok": False, "msg": "无法定位目标字典，请重新加载文件"}
+        target = _navigate_get(self.modified_data, parts)[0] if parts else self.modified_data
+        if not isinstance(target, dict):
+            return {"ok": False, "msg": "只能在字典（对象）下添加自定义键"}
+
+        # 检查原版和所有图层（含禁用层）避免重名：重名会变成覆盖原版键或旧自定义键。
+        all_data = _deep_copy(self.original_data)
+        for layer in self.layer_order():
+            patch = (self._layers.get(layer) or {}).get(self.current_relative)
+            if patch:
+                _recursive_apply(all_data, patch)
+        all_parts, all_ok = (_resolve_parts(all_data, nav) if nav else ([], True))
+        if not all_ok:
+            return {"ok": False, "msg": "无法定位目标字典，请重新加载文件"}
+        all_target = _navigate_get(all_data, all_parts)[0] if all_parts else all_data
+        if isinstance(all_target, dict) and key in all_target:
+            return {"ok": False, "msg": f"键已存在: {key}（原版键或已添加的自定义键）"}
+
+        relative = self.current_relative
+        pending, _ = _compute_diff(self.saved_view, self.modified_data)
+        base = self._merge_relative(relative, skip_layer=marker)
+        new_base = _deep_copy(base)
+        if not _navigate_and_set(new_base, parts + [key], value):
+            return {"ok": False, "msg": "无法定位目标字典，请重新加载文件"}
+        diff, _ = _compute_diff(base, new_base)
+        if not diff:
+            return {"ok": False, "msg": "新增内容为空，未写入"}
+        patches = self._layers.setdefault(marker, {})
+        old_patch = patches.get(relative)
+        updated = _diff_union(_deep_copy(old_patch) if old_patch else None,
+                              diff, self.original_data)
+        if not updated:
+            return {"ok": False, "msg": "无法生成自定义键的修改记录"}
+        self._last_persist_error = None
+        patches[relative] = updated
+        if not self._persist_layer(marker):
+            if old_patch is None:
+                patches.pop(relative, None)
+            else:
+                patches[relative] = old_patch
+            return {"ok": False, "msg": f"保存失败: {self._last_persist_error or '写盘失败'}"}
+
+        # 保留当前尚未保存的临时编辑，只把新增键落入修改记录。
+        self._remerge_current()
+        self.saved_view = _deep_copy(self.modified_data)
+        if pending:
+            _recursive_apply(self.modified_data, pending)
+        self._invalidate_flat()
+        return {"ok": True,
+                "msg": f"已添加自定义键 '{key}' 并写入 {self._layer_name(marker)}"}
+
+    def remove_custom_key(self, path: str):
+        """删除一个自定义键（从所有修改记录层移除）；原版已有键拒绝删除。"""
+        if self.current_relative is None or self.modified_data is None:
+            return {"ok": False, "msg": "请先打开一个文件"}
+        nav = self._strip_nav_root(path)
+        if not nav:
+            return {"ok": False, "msg": "无效路径"}
+        parts, ok = _resolve_parts(self.modified_data, nav)
+        if not ok or not parts:
+            return {"ok": False, "msg": "无法定位该自定义键，请重新加载文件"}
+        _orig_value, orig_exists = _navigate_get(self.original_data, parts)
+        if orig_exists:
+            return {"ok": False,
+                    "msg": "原版键不可删除；如需还原译文，请使用撤销修改"}
+        leaf = parts[-1]
+        if leaf.startswith("[") and leaf.endswith("]"):
+            return {"ok": False, "msg": "只能删除字典中的自定义键"}
+
+        relative = self.current_relative
+        pending, _ = _compute_diff(self.saved_view, self.modified_data)
+        pending, _ = _diff_remove_aligned(pending, self.original_data, parts)
+        snapshot = _deep_copy(self._layers)
+        changed = []
+        self._last_persist_error = None
+        for marker in self.layer_order():
+            patches = self._layers.get(marker) or {}
+            patch = patches.get(relative)
+            if not patch:
+                continue
+            new_patch, hit = _diff_remove_aligned(_deep_copy(patch), self.original_data, parts)
+            if not hit:
+                continue
+            changed.append(marker)
+            if new_patch:
+                patches[relative] = new_patch
+            else:
+                patches.pop(relative, None)
+            if not self._persist_layer(marker):
+                self._layers = snapshot
+                for previous in changed:
+                    self._persist_layer(previous)
+                return {"ok": False, "msg": f"保存失败: {self._last_persist_error or '写盘失败'}"}
+        if not changed:
+            return {"ok": False, "msg": "未找到该自定义键的修改记录"}
+
+        self._remerge_current()
+        self.saved_view = _deep_copy(self.modified_data)
+        if pending:
+            _recursive_apply(self.modified_data, pending)
+        self._invalidate_flat()
+        return {"ok": True, "msg": f"已删除自定义键 '{leaf}'"}
+
     def _remerge_current(self):
         """内部remergecurrent相关处理。"""
         if self.current_relative is None or self.original_data is None:
@@ -827,7 +1009,7 @@ class TranslationEngine:
             return all(m in hidden_layers for m in sources)
 
         def walk(current, original, saved_v, title, depth, path, dict_key=None,
-                 list_index=None, id_value=None, is_root=False):
+                 list_index=None, id_value=None, is_root=False, is_custom=False):
             """walk相关处理。"""
             is_container = isinstance(current, (dict, list))
             if not is_container and dict_key is not None:
@@ -855,6 +1037,7 @@ class TranslationEngine:
                 "m": 1 if (not is_container and original != current) else 0,
                 "u": 1 if (not is_container and saved_v != current) else 0,
                 "i": 1 if (dict_key == "id") else 0,
+                "x": 1 if (not is_container and is_custom) else 0,
             }
             if not is_container and entry["m"]:
                 entry["h"] = 1 if hidden_only_source(path) else 0
@@ -872,10 +1055,12 @@ class TranslationEngine:
                         if not show_hidden and k in HIDDEN_KEYS and not isinstance(v, (dict, list)):
                             continue
                         orig_v = original.get(k) if isinstance(original, dict) else None
+                        child_custom = not (isinstance(original, dict) and k in original)
                         child_saved = saved_v.get(k) if isinstance(saved_v, dict) else None
                         before = len(entries)
                         walk(v, orig_v, child_saved, str(k), depth + 1, path + "/" + str(k),
-                             dict_key=k, id_value=(v if k == "id" else None))
+                             dict_key=k, id_value=(v if k == "id" else None),
+                             is_custom=child_custom)
                         if len(entries) > before:
                             has_visible_child = True
                 else:
@@ -905,6 +1090,22 @@ class TranslationEngine:
                             has_visible_child = True
                 if not has_visible_child and not is_root:
                     entries.pop()
+                elif isinstance(current, dict):
+                    # 每个展开的字典末尾放一行“＋”，交互添加自定义键并立即写入当前层。
+                    entries.append({
+                        "p": "@add:" + path,
+                        "t": "＋ 添加自定义键",
+                        "d": depth + 1,
+                        "c": 0,
+                        "e": 0,
+                        "m": 0,
+                        "u": 0,
+                        "i": 0,
+                        "x": 0,
+                        "a": 1,
+                        "target": path,
+                        "v": "写入当前修改记录",
+                    })
             else:
                 entry["v"] = str(current)
                 entries.append(entry)
@@ -1306,6 +1507,9 @@ class TranslationEngine:
             return {"ok": False, "msg": f"JSON 解析失败: {e}"}
         if not isinstance(data, (dict, list)):
             return {"ok": False, "msg": "JSON 顶层必须是对象或数组"}
+        err = _validate_custom_structure(self.original_data, data)
+        if err:
+            return {"ok": False, "msg": err}
         self.modified_data = data
         self._invalidate_flat()
         return {"ok": True, "msg": "JSON 已应用"}
@@ -1438,6 +1642,20 @@ class CustomTranslationApi(WindowChromeBridge):
             return self.engine.remove_field(path or "")
         except Exception as e:
             return {"ok": False, "msg": str(e)}
+
+    def add_custom_key(self, path, key, value):
+        """在指定字典末尾添加自定义键（仅字符串，写入当前修改记录）。"""
+        try:
+            return self.engine.add_custom_key(path or "", key, value)
+        except Exception as e:
+            return {"ok": False, "msg": f"添加自定义键失败: {e}"}
+
+    def remove_custom_key(self, path):
+        """删除自定义键；原版键会被拒绝。"""
+        try:
+            return self.engine.remove_custom_key(path or "")
+        except Exception as e:
+            return {"ok": False, "msg": f"删除自定义键失败: {e}"}
 
     def compute_and_save(self):
         """computeandsave相关处理。"""
