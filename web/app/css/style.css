@@ -2445,7 +2445,8 @@ body.path-locked #app *:focus { outline: none; }
 .toast.warn { border-color: rgba(245,158,11,.55); background: rgba(50, 42, 22, .92); }
 .toast.warn::before { background: var(--warn); }
 .toast.out { animation: toastOut .3s ease forwards; }
-#toasts-top .toast { animation: toastTopIn .3s ease; }
+/* 顶部 toast 的入场/退场动画优先级要高于上方 #toasts-top .toast，否则退场不会生效 */
+#toasts-top .toast.out { animation: toastTopOut .3s ease forwards; }
 @keyframes toastIn { from { opacity: 0; transform: translateX(30px); } to { opacity: 1; transform: none; } }
 @keyframes toastOut { to { opacity: 0; transform: translateX(30px); } }
 @keyframes toastTopOut { to { opacity: 0; transform: translateY(-16px); } }

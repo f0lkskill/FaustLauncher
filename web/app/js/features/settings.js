@@ -302,14 +302,11 @@ function openPathConfirmModal(d) {
   renderPathConfirmModal(d);
 }
 
-// 写入成功: 关窗解锁 + 提示 (自动下探一层时说明一下)
+// 写入成功: 关窗解锁并刷新路径显示（保存路径本身不再弹 toast）
 function pcDone(r) {
   pcSettled = true;
   pcPolled = true;
   closePathModal();
-  const path = (r && r.path) || '';
-  const extra = (r && r.auto_fixed) ? '（已自动定位到含 ' + pcExeName + ' 的子目录）' : '';
-  toastTop('游戏路径已保存: ' + path + extra, 'success', 5000);
   updatePathChip();
 }
 
