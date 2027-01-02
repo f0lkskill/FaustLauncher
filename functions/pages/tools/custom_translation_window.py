@@ -845,9 +845,10 @@ class TranslationEngine:
         return nav_path
 
     def add_custom_key(self, path: str, key: str, value):
-        """在指定字典末尾追加一个自定义键，并立即写入当前修改记录层。
+        """在指定字典末尾追加一个自定义键，作为未保存修改等待手动保存。
 
         自定义键只能存在于原版不存在的键位、值只能是字符串；原版已有键不能覆盖。
+        添加后与普通字段修改一样显示为未保存状态，点击保存才写入修改记录层。
         """
         if self.current_relative is None or self.modified_data is None:
             return {"ok": False, "msg": "请先打开一个文件"}
@@ -869,6 +870,8 @@ class TranslationEngine:
         target = _navigate_get(self.modified_data, parts)[0] if parts else self.modified_data
         if not isinstance(target, dict):
             return {"ok": False, "msg": "只能在字典（对象）下添加自定义键"}
+        if key in target:
+            return {"ok": False, "msg": f"键已存在: {key}（原版键或已添加的自定义键）"}
 
         # 检查原版和所有图层（含禁用层）避免重名：重名会变成覆盖原版键或旧自定义键。
         all_data = _deep_copy(self.original_data)
@@ -883,38 +886,12 @@ class TranslationEngine:
         if isinstance(all_target, dict) and key in all_target:
             return {"ok": False, "msg": f"键已存在: {key}（原版键或已添加的自定义键）"}
 
-        relative = self.current_relative
-        pending, _ = _compute_diff(self.saved_view, self.modified_data)
-        base = self._merge_relative(relative, skip_layer=marker)
-        new_base = _deep_copy(base)
-        if not _navigate_and_set(new_base, parts + [key], value):
-            return {"ok": False, "msg": "无法定位目标字典，请重新加载文件"}
-        diff, _ = _compute_diff(base, new_base)
-        if not diff:
-            return {"ok": False, "msg": "新增内容为空，未写入"}
-        patches = self._layers.setdefault(marker, {})
-        old_patch = patches.get(relative)
-        updated = _diff_union(_deep_copy(old_patch) if old_patch else None,
-                              diff, self.original_data)
-        if not updated:
-            return {"ok": False, "msg": "无法生成自定义键的修改记录"}
-        self._last_persist_error = None
-        patches[relative] = updated
-        if not self._persist_layer(marker):
-            if old_patch is None:
-                patches.pop(relative, None)
-            else:
-                patches[relative] = old_patch
-            return {"ok": False, "msg": f"保存失败: {self._last_persist_error or '写盘失败'}"}
-
-        # 保留当前尚未保存的临时编辑，只把新增键落入修改记录。
-        self._remerge_current()
-        self.saved_view = _deep_copy(self.modified_data)
-        if pending:
-            _recursive_apply(self.modified_data, pending)
+        # 只改内存中的合并视图，不落盘：保持与普通编辑相同的蓝色未保存状态，
+        # 由“保存当前文件/保存所有文件”统一计算补丁并写入修改记录层。
+        target[key] = value
         self._invalidate_flat()
         return {"ok": True,
-                "msg": f"已添加自定义键 '{key}' 并写入 {self._layer_name(marker)}"}
+                "msg": f"已添加自定义键 '{key}'（未保存，点击 [保存当前文件] 写入修改记录）"}
 
     def remove_custom_key(self, path: str):
         """删除一个自定义键（从所有修改记录层移除）；原版已有键拒绝删除。"""
@@ -959,7 +936,14 @@ class TranslationEngine:
                     self._persist_layer(previous)
                 return {"ok": False, "msg": f"保存失败: {self._last_persist_error or '写盘失败'}"}
         if not changed:
-            return {"ok": False, "msg": "未找到该自定义键的修改记录"}
+            # 该键可能只是尚未保存的临时添加：直接从合并视图移除即可。
+            if not _navigate_and_delete(self.modified_data, parts):
+                return {"ok": False, "msg": "未找到该自定义键的修改记录"}
+            self._remerge_current()
+            if pending:
+                _recursive_apply(self.modified_data, pending)
+            self._invalidate_flat()
+            return {"ok": True, "msg": f"已移除自定义键 '{leaf}'（尚未保存）"}
 
         self._remerge_current()
         self.saved_view = _deep_copy(self.modified_data)
@@ -1091,10 +1075,10 @@ class TranslationEngine:
                 if not has_visible_child and not is_root:
                     entries.pop()
                 elif isinstance(current, dict):
-                    # 每个展开的字典末尾放一行“＋”，交互添加自定义键并立即写入当前层。
+                    # 每个展开的字典末尾放一行“添加自定义键”，添加后作为未保存修改等待手动保存。
                     entries.append({
                         "p": "@add:" + path,
-                        "t": "＋ 添加自定义键",
+                        "t": "添加自定义键",
                         "d": depth + 1,
                         "c": 0,
                         "e": 0,
@@ -1104,7 +1088,7 @@ class TranslationEngine:
                         "x": 0,
                         "a": 1,
                         "target": path,
-                        "v": "写入当前修改记录",
+                        "v": "",
                     })
             else:
                 entry["v"] = str(current)
@@ -1644,7 +1628,7 @@ class CustomTranslationApi(WindowChromeBridge):
             return {"ok": False, "msg": str(e)}
 
     def add_custom_key(self, path, key, value):
-        """在指定字典末尾添加自定义键（仅字符串，写入当前修改记录）。"""
+        """在指定字典末尾添加自定义键（仅字符串，作为未保存修改等待手动保存）。"""
         try:
             return self.engine.add_custom_key(path or "", key, value)
         except Exception as e:

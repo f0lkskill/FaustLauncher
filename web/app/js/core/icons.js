@@ -17,7 +17,17 @@
  * ============================================================================== */
 'use strict';
 
-const ICON_BASE = 'assets/icon/';
+// 按本脚本所在位置定位图标目录，其他页面（如 custom_translation）引入时也能找到
+// 随项目分发的 assets/icon，而不是相对自身页面路径。
+const ICON_BASE = (function () {
+  try {
+    const script = document.currentScript;
+    if (script && script.src) {
+      return new URL('../../assets/icon/', script.src).href;
+    }
+  } catch (e) { /* 退化到相对路径 */ }
+  return 'assets/icon/';
+})();
 
 // 图标名 -> 文件名 (全部为 assets/icon/<name>.svg)
 const ICONS = {

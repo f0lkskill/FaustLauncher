@@ -62,6 +62,19 @@
     input[type="text"]:focus, textarea:focus { border-color: rgba(var(--accent-3-rgb, 99, 102, 241), 0.7); }
     input[type="checkbox"] { accent-color: var(--accent, #6366f1); cursor: pointer; }
 
+    /* 随项目分发的标准 SVG 图标（assets/icon，由 js/core/icons.js 注入并跟随 currentColor） */
+    .ico {
+        width: 1em; height: 1em; flex: none;
+        vertical-align: -0.14em;
+        color: inherit;
+        pointer-events: none;
+    }
+    .icon-btn .ico, .tbtn .ico, .btn .ico { width: 14px; height: 14px; vertical-align: -0.16em; margin-right: 2px; }
+    .row .ebtn .ico, .row .delbtn .ico { width: 13px; height: 13px; vertical-align: middle; margin: 0; }
+    .row.add-row .ico { width: 13px; height: 13px; margin-right: 3px; }
+    .layer-row .eye .ico { width: 15px; height: 15px; vertical-align: middle; }
+    .layer-row .act .ico { width: 11px; height: 11px; vertical-align: -0.05em; margin-right: 2px; }
+
     #tree-search-mode {
         width: 66px; flex: none; appearance: none; -webkit-appearance: none;
         padding: 7px 20px 7px 8px; text-align: left; cursor: pointer;
@@ -81,8 +94,16 @@
     .tree-row:hover { background: rgba(var(--tint-rgb, 255, 255, 255), 0.05); }
     .tree-row.selected { background: rgba(var(--accent-3-rgb, 99, 102, 241), 0.22); color: var(--text, #e2e8f0); }
     .tree-row .arrow {
-        width: 14px; text-align: center; color: var(--text-3, #64748b); font-size: 10px; flex: none;
+        width: 14px; height: 14px; flex: none; color: var(--text-3, #64748b);
+        display: inline-flex; align-items: center; justify-content: center;
     }
+    .tree-row .arrow.tri::before, .row .tw.tri::before {
+        content: ""; display: inline-block; width: 0; height: 0;
+        border-left: 5px solid currentColor;
+        border-top: 4px solid transparent; border-bottom: 4px solid transparent;
+        transition: transform 0.12s ease;
+    }
+    .tree-row .arrow.tri.open::before, .row .tw.tri.open::before { transform: rotate(90deg); }
     .tree-row .nm { overflow: hidden; text-overflow: ellipsis; }
     .tree-row .mark { color: var(--warn, #f59e0b); flex: none; }
     .tree-row .cdot { width: 7px; height: 7px; border-radius: 50%; flex: none; box-shadow: 0 0 4px rgba(var(--scrim-rgb, 6, 8, 12), 0.5); }
@@ -158,10 +179,12 @@
     .row:hover { background: rgba(var(--tint-rgb, 255, 255, 255), 0.04); }
     .row .indent { flex: none; }
     .row .tw {
-        width: 16px; text-align: center; color: var(--info, #7be2f7); cursor: pointer;
-        font-size: 11px; flex: none; user-select: none;
+        width: 16px; height: 100%; color: var(--info, #7be2f7); cursor: pointer;
+        flex: none; user-select: none;
+        display: inline-flex; align-items: center; justify-content: center;
     }
     .row .k { font-weight: bold; color: var(--text, #e2e8f0); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; flex: none; max-width: 42%; }
+    .row .k .ico { width: 12px; height: 12px; vertical-align: -0.12em; margin-right: 2px; }
     .row .k.mod { color: var(--warn, #f59e0b); }
     .row .k.uns { color: var(--info, #7dd3fc); }
     .row .v { flex: 1; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text-3, #94a3b8); }
@@ -183,13 +206,13 @@
     .row .ebtn.uns:hover { background: var(--info, #0369a1); }
     .row .delbtn {
         border: none; border-radius: 6px; font-family: inherit; font-size: 11.5px; font-weight: bold;
-        padding: 3px 7px; cursor: pointer; flex: none; color: var(--text, #fff);
-        background: var(--danger, #ef4444);
+        padding: 3px 0; cursor: pointer; flex: none; color: var(--text, #fff);
+        background: var(--danger, #ef4444); width: 30px; text-align: center;
     }
     .row .delbtn:hover { background: var(--danger, #dc2626); }
     .row.add-row { cursor: pointer; color: var(--info, #7dd3fc); font-size: 12px; border-bottom-style: dashed; }
     .row.add-row:hover { background: rgba(var(--info-rgb, 56, 189, 248), 0.10); }
-    .row.add-row .addbtn { font-weight: bold; }
+    .row.add-row .addbtn { font-weight: bold; display: inline-flex; align-items: center; }
     .row.anim-in { animation: rowIn 0.16s ease; }
     .row.anim-out { animation: rowOut 0.16s ease forwards; }
     @keyframes rowIn { from { opacity: 0; transform: translateY(-14px); } to { opacity: 1; transform: none; } }
@@ -325,10 +348,10 @@
         <!-- 左侧: 文件树 + 修改记录文件面板 -->
         <aside class="left">
             <div class="panel-title">
-                <span>📁 文件目录</span>
+                <span><svg class="ico" data-icon="all-application.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 文件目录</span>
                 <div style="display:flex; gap:6px;">
-                    <button class="icon-btn" id="tree-replace">🔁 替换全局</button>
-                    <button class="icon-btn" id="tree-refresh">↻ 刷新</button>
+                    <button class="icon-btn" id="tree-replace"><svg class="ico" data-icon="translate.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 替换全局</button>
+                    <button class="icon-btn" id="tree-refresh"><svg class="ico" data-icon="refresh.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 刷新</button>
                 </div>
             </div>
             <div style="display:flex; gap:6px; align-items:center;">
@@ -341,19 +364,19 @@
             <div class="tree-box" id="tree"></div>
 
             <div class="panel-title">
-                <span>📄 修改记录</span>
+                <span><svg class="ico" data-icon="write.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 修改记录</span>
             </div>
             <div class="layer-box" id="layers"></div>
             <div style="display:flex; gap:6px;">
                 <input type="text" id="layer-new" placeholder="新修改记录文件 (如: 剧情补全)">
-                <button class="tbtn" id="layer-add" style="flex:none;">➕ 新建</button>
+                <button class="tbtn" id="layer-add" style="flex:none;"><svg class="ico" data-icon="file-addition-one.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 新建</button>
             </div>
         </aside>
 
         <!-- 右侧: 编辑器 -->
         <section class="right">
             <div class="info-bar">
-                <div class="file-label" id="file-label">📄 未选择文件</div>
+                <div class="file-label" id="file-label"><svg class="ico" data-icon="file-staff-one.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 未选择文件</div>
                 <div class="count-label" id="count-label"></div>
             </div>
 
@@ -366,9 +389,9 @@
                 <label><input type="checkbox" id="only-modified"> 仅显示已修改</label>
                 <label><input type="checkbox" id="show-hidden"> 显示隐藏键</label>
                 <span style="flex:1;"></span>
-                <button class="tbtn" id="btn-replace-cur">🔁 替换当前</button>
-                <button class="tbtn" id="btn-expand-all">⊞ 全部展开</button>
-                <button class="tbtn" id="btn-collapse-all">⊟ 全部折叠</button>
+                <button class="tbtn" id="btn-replace-cur"><svg class="ico" data-icon="translate.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 替换当前</button>
+                <button class="tbtn" id="btn-expand-all"><svg class="ico" data-icon="add.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 全部展开</button>
+                <button class="tbtn" id="btn-collapse-all"><svg class="ico" data-icon="reduce-one.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 全部折叠</button>
             </div>
 
             <div class="body-box">
@@ -380,19 +403,19 @@
                         <div id="json-hl" aria-hidden="true"></div>
                     </div>
                     <div class="json-bar">
-                        <button class="btn btn-green" id="json-apply">✔ 应用并保存</button>
-                        <button class="btn" id="json-reload">↻ 重新载入</button>
+                        <button class="btn btn-green" id="json-apply"><svg class="ico" data-icon="check-one.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 应用并保存</button>
+                        <button class="btn" id="json-reload"><svg class="ico" data-icon="refresh.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 重新载入</button>
                         <div class="status" id="json-status"></div>
                     </div>
                 </div>
             </div>
 
             <div class="bottom-bar">
-                <button class="btn btn-green" id="btn-save">💾 保存当前文件</button>
-                <button class="btn btn-primary" id="btn-save-all">💾 保存所有文件</button>
-                <button class="btn btn-orange" id="btn-reset-cur">🔄 重置当前文件</button>
-                <button class="btn btn-red" id="btn-reset-all">🗑 清空全部修改</button>
-                <button class="btn btn-purple" id="btn-open-dir">📂 打开修改目录</button>
+                <button class="btn btn-green" id="btn-save"><svg class="ico" data-icon="save-one.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 保存当前文件</button>
+                <button class="btn btn-primary" id="btn-save-all"><svg class="ico" data-icon="save-one.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 保存所有文件</button>
+                <button class="btn btn-orange" id="btn-reset-cur"><svg class="ico" data-icon="refresh.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 重置当前文件</button>
+                <button class="btn btn-red" id="btn-reset-all"><svg class="ico" data-icon="close.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 清空全部修改</button>
+                <button class="btn btn-purple" id="btn-open-dir"><svg class="ico" data-icon="folder-download.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 打开修改目录</button>
                 <div class="status" id="status"></div>
             </div>
         </section>
@@ -404,13 +427,13 @@
     <div class="modal wide">
         <h3 id="edit-title">编辑字段</h3>
         <div class="m-path" id="edit-path"></div>
-        <div class="f-label">📖 原始值 (只读参考)</div>
+        <div class="f-label"><svg class="ico" data-icon="bookmark-one.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 原始值 (只读参考)</div>
         <pre id="edit-orig"></pre>
-        <div class="f-label" id="edit-new-label">✏ 新值 (类型: 文本)</div>
+        <div class="f-label" id="edit-new-label"><svg class="ico" data-icon="write.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 新值 (类型: 文本)</div>
         <textarea id="edit-new" spellcheck="false"></textarea>
         <div class="m-btns">
-            <button class="btn btn-green" id="edit-save">💾 保存修改</button>
-            <button class="btn btn-orange" id="edit-reset">🗑 撤销此修改</button>
+            <button class="btn btn-green" id="edit-save"><svg class="ico" data-icon="save-one.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 保存修改</button>
+            <button class="btn btn-orange" id="edit-reset"><svg class="ico" data-icon="close.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 撤销此修改</button>
             <button class="btn" id="edit-cancel">取消</button>
         </div>
     </div>
@@ -419,14 +442,14 @@
 <!-- 添加自定义键对话框 -->
 <div class="overlay" id="add-overlay">
     <div class="modal small">
-        <h3>➕ 添加自定义键</h3>
+        <h3><svg class="ico" data-icon="add.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 添加自定义键</h3>
         <div class="m-path" id="add-path"></div>
-        <div class="f-label">键名（原版不存在的键；值只能是字符串）</div>
+        <div class="f-label">键名</div>
         <input type="text" id="add-key" placeholder="例如: CustomNote" autocomplete="off">
-        <div class="f-label">值（仅字符串，不支持对象/数组/数字等结构）</div>
+        <div class="f-label">值</div>
         <textarea id="add-value" style="height:96px;" spellcheck="false"></textarea>
         <div class="m-btns">
-            <button class="btn btn-green" id="add-save">➕ 写入修改记录</button>
+            <button class="btn btn-green" id="add-save"><svg class="ico" data-icon="check-one.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 确定</button>
             <button class="btn" id="add-cancel">取消</button>
         </div>
     </div>
@@ -450,7 +473,7 @@
 <!-- 全局值替换对话框 -->
 <div class="overlay" id="replace-overlay">
     <div class="modal small">
-        <h3>🔁 全局值替换</h3>
+        <h3><svg class="ico" data-icon="translate.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 全局值替换</h3>
         <div class="f-label">待替换值 (来自值搜索, 不可编辑)</div>
         <input type="text" id="replace-from" readonly>
         <div class="f-label">替换为</div>
@@ -459,7 +482,7 @@
             只处理值搜索命中的文件, 所有字符串值中的匹配内容都会被替换 (不区分大小写)。
         </div>
         <div class="m-btns">
-            <button class="btn btn-green" id="replace-ok">✔ 替换</button>
+            <button class="btn btn-green" id="replace-ok"><svg class="ico" data-icon="check-one.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 替换</button>
             <button class="btn" id="replace-cancel">取消</button>
         </div>
     </div>
@@ -468,7 +491,7 @@
 <!-- 当前文件值替换对话框 -->
 <div class="overlay" id="replace-cur-overlay">
     <div class="modal small">
-        <h3>🔁 替换当前文件</h3>
+        <h3><svg class="ico" data-icon="translate.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 替换当前文件</h3>
         <div class="f-label">待替换值</div>
         <input type="text" id="replace-cur-from">
         <div class="f-label">替换为</div>
@@ -477,12 +500,13 @@
             只处理当前正在编辑的文件, 所有字符串值中的匹配内容都会被替换 (不区分大小写)。
         </div>
         <div class="m-btns">
-            <button class="btn btn-green" id="replace-cur-ok">✔ 替换</button>
+            <button class="btn btn-green" id="replace-cur-ok"><svg class="ico" data-icon="check-one.svg" viewBox="0 0 48 48" fill="none" aria-hidden="true"></svg> 替换</button>
             <button class="btn" id="replace-cur-cancel">取消</button>
         </div>
     </div>
 </div>
 
+<script src="../app/js/core/icons.js"></script>
 <script>
 "use strict";
 let api = null;
@@ -569,7 +593,7 @@ function buildTree(container, nodes, depth, parentMatch) {
         row.className = "tree-row";
         if (node.type === "file") {
             row.style.paddingLeft = (depth * 14 + 6) + "px";
-            row.innerHTML = `<span class="arrow"></span><span class="nm">📄 ${esc(node.name)}</span>`;
+            row.innerHTML = `<span class="arrow"></span><span class="nm">${iconSvg('fileStaffOne')} ${esc(node.name)}</span>`;
             if (node.has_changes) {
                 const colors = node.colors || [];
                 colors.slice(0, 3).forEach(c => {
@@ -589,11 +613,12 @@ function buildTree(container, nodes, depth, parentMatch) {
         arrow.className = "arrow";
         const name = document.createElement("span");
         name.className = "nm";
-        name.textContent = "📂 " + node.name;
+        name.innerHTML = iconSvg('folderDownload') + ' ' + esc(node.name);
         row.appendChild(arrow);
         row.appendChild(name);
         const folded = state.treeCollapsed.has(node.path);
-        arrow.textContent = folded ? "▶" : "▼";
+        arrow.classList.add("tri");
+        if (!folded) arrow.classList.add("open");
         const kidsDiv = document.createElement("div");
         kidsDiv.className = "tree-kids";
         kidsDiv.style.display = folded ? "none" : "";
@@ -670,7 +695,7 @@ function renderLayers() {
         // 隐藏/显示: 纯前端显示辅助, 该记录文件的修改标记在编辑列表中不再显示
         const eye = document.createElement("span");
         eye.className = "eye" + (hidden ? " off" : "");
-        eye.textContent = hidden ? "◌" : "👁";
+        eye.innerHTML = iconSvg(hidden ? 'previewClose' : 'eye');
         eye.addEventListener("click", (e) => {
             e.stopPropagation();
             if (hidden) state.hiddenLayers.delete(l.marker);
@@ -681,7 +706,7 @@ function renderLayers() {
         // 禁用/启用: 持久化, 禁用后其修改不参与合并视图
         const dis = document.createElement("span");
         dis.className = "eye" + (l.disabled ? " off" : "");
-        dis.textContent = l.disabled ? "⛔" : "🔓";
+        dis.innerHTML = iconSvg(l.disabled ? 'protect' : 'unlock');
         dis.addEventListener("click", async (e) => {
             e.stopPropagation();
             const r = await api.set_layer_disabled(l.marker, !l.disabled);
@@ -701,7 +726,7 @@ function renderLayers() {
         cnt.textContent = l.count ? `${l.count} 文件` : "";
         const act = document.createElement("span");
         act.className = "act";
-        act.textContent = l.active ? "● 编辑目标" : "";
+        act.innerHTML = l.active ? iconSvg('checkOne') + ' 编辑目标' : "";
         if (l.active) act.style.color = color;
         const ren = document.createElement("button");
         ren.className = "mini";
@@ -769,7 +794,18 @@ function askModal({ title, msg, input, placeholder, defaultValue }) {
         inp.value = defaultValue || "";
         inp.placeholder = placeholder || "";
         ov.classList.add("show");
-        const done = (val) => { ov.classList.remove("show"); resolve(val); };
+        let settled = false;
+        const done = (val) => {
+            if (settled) return;
+            settled = true;
+            ov.removeEventListener("click", onBg);
+            ov.classList.remove("show");
+            resolve(val);
+        };
+        const onBg = (e) => {
+            if (e.target === ov) done(input ? null : false);
+        };
+        ov.addEventListener("click", onBg);
         $("modal-ok").onclick = () => done(input ? inp.value.trim() : true);
         $("modal-cancel").onclick = () => done(input ? null : false);
         if (input) setTimeout(() => { inp.focus(); inp.select(); }, 60);
@@ -794,7 +830,7 @@ async function openFile(node) {
         return;
     }
     state.currentRelative = node.path;
-    $("file-label").textContent = "📄 " + node.path;
+    $("file-label").innerHTML = iconSvg("fileStaffOne") + " " + esc(node.path);
     state.collapsed = new Set();
     $("only-modified").checked = false;
     $("show-hidden").checked = false;
@@ -944,19 +980,14 @@ function makeRow(i, e) {
         row.appendChild(tw);
         const add = document.createElement("span");
         add.className = "addbtn";
-        add.textContent = e.t;
+        add.innerHTML = iconSvg("add") + " " + esc(e.t);
         row.appendChild(add);
-        const hint = document.createElement("span");
-        hint.className = "cnt";
-        hint.textContent = "值只能是字符串";
-        row.appendChild(hint);
         row.addEventListener("click", () => openAddDialog(e.target));
         return row;
     }
     if (e.c) {
         const tw = document.createElement("span");
-        tw.className = "tw";
-        tw.textContent = e.e ? "▼" : "▶";
+        tw.className = "tw tri" + (e.e ? " open" : "");
         tw.addEventListener("click", () => toggleContainer(i, e));
         row.appendChild(tw);
         const k = document.createElement("span");
@@ -975,7 +1006,7 @@ function makeRow(i, e) {
         row.appendChild(tw);
         const k = document.createElement("span");
         k.className = "k" + (m ? " mod" : "") + (e.u ? " uns" : "");
-        k.textContent = "🔑 " + e.t + (e.x ? " [自定义]" : "");
+        k.innerHTML = iconSvg("key") + " " + esc(e.t + (e.x ? " [自定义]" : ""));
         row.appendChild(k);
         const v = document.createElement("span");
         v.className = "v" + (m ? " mod" : "") + (e.u ? " uns" : "");
@@ -996,26 +1027,27 @@ function makeRow(i, e) {
             ro.textContent = "[只读·id]";
             row.appendChild(ro);
         } else {
-            const btn = document.createElement("button");
-            btn.className = "ebtn" + (m ? " mod" : "") + (e.u ? " uns" : "");
-            btn.textContent = "🔧";
-            btn.addEventListener("click", () => openEditDialog(i, e));
-            row.appendChild(btn);
             if (e.x) {
                 const del = document.createElement("button");
                 del.className = "delbtn";
-                del.textContent = "✕";
-                del.title = "删除自定义键（原版键不可删除）";
+                del.innerHTML = iconSvg("close");
+                del.title = "删除自定义键";
                 del.addEventListener("click", () => deleteCustomKey(e));
                 row.appendChild(del);
             }
+            const btn = document.createElement("button");
+            btn.className = "ebtn" + (m ? " mod" : "") + (e.u ? " uns" : "");
+            btn.innerHTML = iconSvg("settingConfig");
+            btn.title = "编辑";
+            btn.addEventListener("click", () => openEditDialog(i, e));
+            row.appendChild(btn);
         }
     }
     return row;
 }
 async function deleteCustomKey(e) {
     const ok = await askConfirm("删除自定义键",
-        `确定删除自定义键 '${e.t}' 吗？\n只会从 changes.json 中移除这个自定义键，原版内容不受影响。`);
+        `确定删除自定义键 '${e.t}' 吗？\n只会从修改记录中移除这个自定义键，原版内容不受影响。`);
     if (!ok) return;
     const r = await api.remove_custom_key(e.p);
     if (r.ok) {
@@ -1097,10 +1129,10 @@ async function applyFilters(preserveScroll) {
 function updateCountLabel() {
     const lbl = $("count-label");
     const parts = [];
-    if (state.modifiedCount > 0) parts.push(`✏ 已修改 ${state.modifiedCount} 项`);
+    if (state.modifiedCount > 0) parts.push(iconSvg("write") + ` 已修改 ${state.modifiedCount} 项`);
     if (state.unsavedCount > 0) parts.push(`未保存 ${state.unsavedCount} 处 (需点击 [保存] 写入修改记录)`);
     if (state.total > 0) parts.push(`共 ${state.total} 条`);
-    lbl.textContent = parts.join(" · ");
+    lbl.innerHTML = parts.join(" · ");
 }
 function setStatus(t) { $("status").textContent = t; }
 
@@ -1111,10 +1143,10 @@ function openEditDialog(i, e) {
     $("edit-title").textContent = `编辑字段: ${e.t}`;
     $("edit-path").textContent = "路径: " + e.p + (e.x ? "（自定义键，原版不存在）" : "");
     $("edit-orig").textContent = e.x ? "（自定义键，原版不存在）" : e.v;
-    $("edit-new-label").textContent = e.x
-        ? "✏ 新值 (类型: 文本 str，自定义键只能是字符串)"
-        : "✏ 新值 (类型: " + guessType(e.v) + ")";
-    $("edit-reset").textContent = e.x ? "🗑 删除自定义键" : "🗑 撤销此修改";
+    $("edit-new-label").innerHTML = iconSvg("write") + " " + (e.x
+        ? "新值 (类型: 文本)"
+        : "新值 (类型: " + guessType(e.v) + ")");
+    $("edit-reset").innerHTML = (e.x ? iconSvg("close") + " 删除自定义键" : iconSvg("refresh") + " 撤销此修改");
     $("edit-new").value = e.v;
     $("edit-overlay").classList.add("show");
     $("edit-new").focus();
@@ -1172,6 +1204,12 @@ $("edit-reset").addEventListener("click", async () => {
     applyFilters(false);
 });
 $("edit-cancel").addEventListener("click", () => $("edit-overlay").classList.remove("show"));
+$("edit-overlay").addEventListener("click", (e) => {
+    if (e.target === $("edit-overlay")) {
+        $("edit-overlay").classList.remove("show");
+        editCtx = null;
+    }
+});
 
 /* ─────────── JSON 高亮编辑器 (虚拟行渲染) ─────────── */
 const JSON_LINE_H = 20;

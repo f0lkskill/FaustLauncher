@@ -83,7 +83,7 @@ def compute_diff(original, modified, _count=None):
                 if item_id in id_to_orig:
                     sub, n = compute_diff(id_to_orig[item_id], item, _count)
                     if sub is not None:
-                        changes_list.append({"id": item_id, "changes": sub, "action": "modified"})
+                        changes_list.append({"id": item_id, "changes": sub})
             return (changes_list if changes_list else None, _count[0] if _count is not None else -1)
         else:
             positions = {}
